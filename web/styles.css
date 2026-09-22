@@ -224,6 +224,8 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .sd-modal:not(.exporting) .react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent) !important; stroke-dasharray: 5 4; }
 .react-flow__handle { width: 8px; height: 8px; background: var(--paper); border: 1px solid var(--accent); opacity: 0; transition: opacity 0.1s; }
 .react-flow__node:hover .react-flow__handle, .react-flow__handle.connectingfrom, .react-flow__handle.connectingto { opacity: 1; }
+.sd-modal .react-flow__handle { width: 10px; height: 10px; cursor: pointer; }
+.sd-modal .react-flow__handle:hover { background: var(--accent); }
 .sd-modal:not(.exporting) .react-flow__node.selected .sd-node { outline: 1px dashed var(--accent); outline-offset: 4px; }
 .react-flow__resize-control.handle { width: 7px; height: 7px; background: var(--accent); border: none; border-radius: 1px; }
 .react-flow__resize-control.line { border-color: transparent; }

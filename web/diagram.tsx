@@ -1,5 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Position, NodeResizer, BaseEdge,
   EdgeLabelRenderer, ConnectionMode, MarkerType, SelectionMode, addEdge, getSmoothStepPath, useNodesState, useEdgesState,
@@ -43,16 +42,21 @@ const OUTLINE: Record<string, React.ReactNode> = {
   database: <path d="M1,10 A49,9 0 0 0 99,10 A49,9 0 0 0 1,10 V90 A49,9 0 0 0 99,90 V10" />,
 }
 
-type NData = { shape: string; label: string; sub?: string; tag?: string; accent?: boolean }
+type NData = { shape: string; label: string; sub?: string; tag?: string; accent?: boolean; editing?: boolean }
 type EData = { dashed?: boolean; accent?: boolean; editing?: boolean }
 type FNode = Node<NData, 'shape'>
 type FEdge = Edge<EData>
 
 const ReadOnly = createContext(false)
+// Editor-only: add a default node connected to `id` on `side` (clicking a connection dot).
+const Spawn = createContext<((id: string, side?: string) => void) | null>(null)
 
 function ShapeNode({ id, data, selected }: NodeProps<FNode>) {
   const readOnly = useContext(ReadOnly)
-  const [editing, setEditing] = useState(false)
+  const spawn = useContext(Spawn)
+  const { updateNodeData } = useReactFlow()
+  const [editing, setEditing] = useState(!!data.editing) // spawned nodes open with the label in focus
+  const stopEditing = () => { setEditing(false); if (data.editing) updateNodeData(id, { editing: undefined }) }
   const s = data.shape
   return (
     <div className={`sd-node sd-${s}${data.accent ? ' accent' : ''}`} onDoubleClick={(e) => {
@@ -63,22 +67,23 @@ function ShapeNode({ id, data, selected }: NodeProps<FNode>) {
     }}>
       {!readOnly && <NodeResizer isVisible={selected} minWidth={16} minHeight={16} />}
       {OUTLINE[s] && <svg className="sd-outline" viewBox="0 0 100 100" preserveAspectRatio="none">{OUTLINE[s]}</svg>}
-      {editing ? <EditForm id={id} data={data} done={() => setEditing(false)} /> : <>
+      {editing ? <EditForm id={id} data={data} done={stopEditing} next={spawn ? () => spawn(id) : undefined} /> : <>
         {data.tag && <span className="sd-tag">{data.tag}</span>}
         {data.label && <div className="sd-label">{data.label}</div>}
         {data.sub && <div className="sd-sub">{data.sub}</div>}
       </>}
       {(['t', 'r', 'b', 'l'] as const).map((p) => (
-        <Handle key={p} id={p} type="source" position={{ t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }[p]} />
+        <Handle key={p} id={p} type="source" position={{ t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }[p]}
+          onClick={spawn && !CONTAINERS.includes(s) ? () => spawn(id, p) : undefined} />
       ))}
     </div>
   )
 }
 
-function EditForm({ id, data, done }: { id: string; data: NData; done: () => void }) {
+function EditForm({ id, data, done, next }: { id: string; data: NData; done: () => void; next?: () => void }) {
   const { updateNodeData } = useReactFlow()
   const [v, setV] = useState({ label: data.label, sub: data.sub ?? '', tag: data.tag ?? '' })
-  const commit = (e?: FormEvent) => {
+  const commit = (e?: { preventDefault(): void }) => {
     e?.preventDefault()
     updateNodeData(id, { label: v.label, sub: v.sub || undefined, tag: v.tag || undefined })
     done()
@@ -86,8 +91,18 @@ function EditForm({ id, data, done }: { id: string; data: NData; done: () => voi
   return (
     <form className="sd-edit nodrag nowheel" onSubmit={commit}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) commit() }}
-      onKeyDown={(e) => { if (e.key === 'Escape') done() }}>
-      <input autoFocus placeholder="Label" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} />
+      onKeyDown={(e) => {
+        e.stopPropagation() // React Flow's node a11y handler swallows Enter
+        const input = (e.target as Element).tagName === 'INPUT'
+        if (e.key === 'Escape') done()
+        else if (e.key === 'Enter' && (input || e.metaKey || e.ctrlKey)) commit(e)
+      }}>
+      <input autoFocus onFocus={(e) => e.target.select()} placeholder="Label" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })}
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab' || e.shiftKey || !next) return
+          commit(e) // Tab: keep typing the next step
+          next()
+        }} />
       <textarea placeholder={data.shape === 'entity' ? 'Fields, one per line' : 'Subtitle (optional)'} rows={data.shape === 'entity' ? 4 : 1}
         value={v.sub} onChange={(e) => setV({ ...v, sub: e.target.value })} />
       <input placeholder="Tag (optional)" value={v.tag} onChange={(e) => setV({ ...v, tag: e.target.value })} />
@@ -299,6 +314,46 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
     if (e) setEdges((es) => es.map((x) => (x.id === e.id ? { ...x, data: { ...x.data, editing: true } } : x)))
   }
   const straighten = () => setNodes((ns) => straightened(ns, edges))
+
+  // New default node next to `fromId`, connected from its `side` handle, label opened for typing.
+  // Side defaults to the one the node already flows out of, else right.
+  const spawn = useCallback((fromId: string, side?: string) => {
+    const from = rf.getNode(fromId) as FNode | undefined
+    if (!from || CONTAINERS.includes(from.data.shape)) return
+    const all = rf.getNodes() as FNode[]
+    const s = side ?? (rf.getEdges() as FEdge[]).find((e) => e.source === fromId)?.sourceHandle ?? 'r'
+    const shape = KINDS[kind].def
+    const [w, h] = SIZE[shape]
+    const f = dims(from), c = mid(from)
+    const [dx, dy] = ({ r: [1, 0], l: [-1, 0], b: [0, 1], t: [0, -1] } as Record<string, number[]>)[s]
+    let x = dx ? c.x + dx * (f.w / 2 + 80 + w / 2) : c.x
+    let y = dy ? c.y + dy * (f.h / 2 + 64 + h / 2) : c.y
+    const taken = (x: number, y: number) => all.some((n) => !CONTAINERS.includes(n.data.shape)
+      && Math.abs(mid(n).x - x) < (dims(n).w + w) / 2 + 8 && Math.abs(mid(n).y - y) < (dims(n).h + h) / 2 + 8)
+    for (let i = 0; i < 12 && taken(x, y); i++) { if (dx) y += h + 32; else x += w + 32 } // slide sideways to a free spot
+    const node = { ...newNode(shape, x - w / 2, y - h / 2), selected: true }
+    node.data = { ...node.data, editing: true }
+    // rf.* shares React Flow's update queue with updateNodeData, so a label commit can't re-select the old node
+    rf.setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), node])
+    rf.setEdges((es) => [...es.map((e) => ({ ...e, selected: false })),
+      { id: `e-${node.id}`, source: fromId, target: node.id, sourceHandle: s, targetHandle: opposite[s], ...edgeLook({}) }])
+    const r = document.querySelector('.sd-modal .react-flow')!.getBoundingClientRect()
+    const p = rf.flowToScreenPosition({ x, y })
+    if (p.x < r.left + w || p.x > r.right - w || p.y < r.top + h || p.y > r.bottom - h)
+      rf.setCenter(x, y, { zoom: rf.getZoom(), duration: 250 })
+  }, [rf, kind])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || (e.target as Element).closest('input, textarea')) return
+      const sel = rf.getNodes().filter((n) => n.selected)
+      if (sel.length !== 1) return
+      e.preventDefault()
+      spawn(sel[0].id)
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [rf, spawn])
   const toggle = (key: 'accent' | 'dashed') => {
     if (key === 'accent') setNodes((ns) => ns.map((n) => (n.selected ? { ...n, data: { ...n.data, accent: !n.data.accent } } : n)))
     setEdges((es) => es.map((e) => (e.selected ? { ...e, ...edgeLook({ ...e.data, [key]: !e.data?.[key] }) } : e)))
@@ -319,12 +374,13 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
         <button onClick={editLabel} title="Label the selected arrow (or double-click it)">Label</button>
         <button onClick={straighten} title="Line up selected nodes, or the ends of selected arrows, so arrows run straight">Straighten</button>
         <span className="hint">
-          dbl-click canvas <b>+{KINDS[kind].def}</b> · dbl-click node/arrow edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>Del</kbd> delete
+          dbl-click canvas <b>+{KINDS[kind].def}</b> · <kbd>Tab</kbd> / click dot: add connected · dbl-click edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>Del</kbd> delete
         </span>
         <span className="grow" />
         <button onClick={onCancel}>Cancel</button>
         <button className="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
+      <Spawn.Provider value={spawn}>
       <ReactFlow
         nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
         nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose} elevateNodesOnSelect={false}
@@ -334,13 +390,14 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
           const onCanvas = t.classList.contains('react-flow__pane') || (t.closest('.sd-zone, .sd-lane') && !t.closest('.sd-label'))
           if (onCanvas) addAt(KINDS[kind].def, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }))
         }}
-        zoomOnDoubleClick={false} selectionOnDrag panOnDrag={[1, 2]} panOnScroll selectionMode={SelectionMode.Partial}
+        zoomOnDoubleClick={false} connectOnClick={false} selectionOnDrag panOnDrag={[1, 2]} panOnScroll selectionMode={SelectionMode.Partial}
         multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
         snapToGrid snapGrid={[8, 8]} deleteKeyCode={['Backspace', 'Delete']} fitView={init.nodes.length > 0} fitViewOptions={{ maxZoom: 1.2 }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1} />
         <Controls showInteractive={false} />
       </ReactFlow>
+      </Spawn.Provider>
     </div>
   )
 }
