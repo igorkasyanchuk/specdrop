@@ -1,0 +1,89 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { aiPrompt, api, copy, createTask, fmtDate, taskLink, upload } from './api.ts'
+
+const res = (data: unknown, status = 200, statusText = 'OK') =>
+  ({ ok: status < 400, status, statusText, json: async () => { if (data === undefined) throw new Error('no json'); return data } })
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('api', () => {
+  it('GETs without a body and returns JSON', async () => {
+    const fetch = vi.fn(async () => res({ a: 1 }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await api('/x')).toEqual({ a: 1 })
+    expect(fetch).toHaveBeenCalledWith('/x', { method: 'GET', headers: undefined, body: undefined })
+  })
+
+  it('sends JSON bodies', async () => {
+    const fetch = vi.fn(async () => res({}))
+    vi.stubGlobal('fetch', fetch)
+    await api('/x', { method: 'POST', body: { b: 2 } })
+    expect(fetch).toHaveBeenCalledWith('/x', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"b":2}' })
+  })
+
+  it('throws the server error with status', async () => {
+    vi.stubGlobal('fetch', async () => res({ error: 'nope' }, 403))
+    await expect(api('/x')).rejects.toMatchObject({ message: 'nope', status: 403 })
+  })
+
+  it('falls back to statusText when the body is not JSON', async () => {
+    vi.stubGlobal('fetch', async () => res(undefined, 500, 'Server Error'))
+    await expect(api('/x')).rejects.toMatchObject({ message: 'Server Error', status: 500 })
+  })
+})
+
+describe('upload', () => {
+  it('posts form data and returns the result', async () => {
+    const fetch = vi.fn(async (_u: string, init: RequestInit) => { expect(init.body).toBeInstanceOf(FormData); return res({ url: '/files/a', name: 'a', size: 1 }) })
+    vi.stubGlobal('fetch', fetch)
+    expect(await upload('t1', new File(['x'], 'a'))).toEqual({ url: '/files/a', name: 'a', size: 1 })
+    expect(fetch.mock.calls[0][0]).toBe('/api/tasks/t1/files')
+  })
+
+  it('throws on failure', async () => {
+    vi.stubGlobal('fetch', async () => res({ error: 'too big' }, 413))
+    await expect(upload('t1', new File(['x'], 'a'))).rejects.toThrow('too big')
+    vi.stubGlobal('fetch', async () => res(undefined, 500, 'boom'))
+    await expect(upload('t1', new File(['x'], 'a'))).rejects.toThrow('boom')
+  })
+})
+
+describe('createTask', () => {
+  it('creates a blank task and navigates to it', async () => {
+    const fetch = vi.fn(async () => res({ id: 'n1' }))
+    vi.stubGlobal('fetch', fetch)
+    vi.stubGlobal('location', { href: '' })
+    await createTask('p1')
+    expect(fetch).toHaveBeenCalledWith('/api/projects/p1/tasks', { method: 'POST', headers: undefined, body: undefined })
+    expect(location.href).toBe('/t/n1')
+  })
+
+  it('passes template and date suffix', async () => {
+    const fetch = vi.fn(async (_u: string, _i: RequestInit) => res({ id: 'n2' }))
+    vi.stubGlobal('fetch', fetch)
+    vi.stubGlobal('location', { href: '' })
+    await createTask('p1', 'tpl')
+    const body = JSON.parse(fetch.mock.calls[0][1].body as string)
+    expect(body.template).toBe('tpl')
+    expect(typeof body.suffix).toBe('string')
+    expect(location.href).toBe('/t/n2')
+  })
+})
+
+describe('helpers', () => {
+  it('builds links and prompts', () => {
+    expect(taskLink('abc')).toBe(`${location.origin}/t/abc`)
+    expect(aiPrompt('abc')).toContain(taskLink('abc'))
+  })
+
+  it('copies via the clipboard', async () => {
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    await copy('hi')
+    expect(writeText).toHaveBeenCalledWith('hi')
+  })
+
+  it('formats dates', () => {
+    expect(fmtDate('2026-01-02T03:04:00Z')).toMatch(/2026/)
+  })
+})

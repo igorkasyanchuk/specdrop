@@ -73,7 +73,7 @@ export function Projects() {
         <button className="primary" onClick={create}>+ new project</button>
       </header>
       <Search q={q} setQ={setQ} noun="projects" />
-      {shown === undefined ? <p className="muted">Loading…</p> : !shown?.length ? (
+      {rows === undefined ? <p className="muted">Loading…</p> : rows === null ? <p className="error">couldn’t load projects — reload to retry.</p> : !shown?.length ? (
         <p className="empty">{q ? 'nothing matches.' : 'no projects yet — a project groups the tasks of one app, repo or client.'}</p>
       ) : (
         <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`}
@@ -135,9 +135,9 @@ export function ProjectPage({ id }: { id: string }) {
 
 function TemplateMenu({ projectId }: { projectId: string }) {
   const [templates, setTemplates] = useState<Row[] | null>(null)
-  useEffect(() => { api<Row[]>('/api/templates').then(setTemplates).catch(() => setTemplates([])) }, [])
+  const load = (open: boolean) => { if (open) api<Row[]>('/api/templates').then(setTemplates).catch(() => setTemplates([])) }
   return (
-    <Popover label="⋯" title="More options">
+    <Popover label="⋯" title="More options" onToggle={load}>
       <p className="menu-head">create from template</p>
       {templates === null ? <p className="menu-note">loading…</p>
         : templates.length === 0 ? <p className="menu-note">no templates yet</p>
@@ -192,10 +192,10 @@ export function Admin() {
   const [error, setError] = useState('')
   const [resetting, setResetting] = useState<UserRow | null>(null)
   const load = () => {
-    api<Stats>('/api/admin/stats').then(setStats)
-    api<UserRow[]>('/api/users').then(setUsers)
+    api<Stats>('/api/admin/stats').then(setStats).catch((e) => setError(e.message))
+    api<UserRow[]>('/api/users').then(setUsers).catch((e) => setError(e.message))
   }
-  useEffect(load, [])
+  useEffect(() => { if (me.admin) load() }, [])
   const [askDelete, dialog] = useDelete('user', 'Their projects, tasks, templates and files are removed for good.',
     async (r) => { await api(`/api/users/${r.id}`, { method: 'DELETE' }); load() })
 
@@ -255,7 +255,7 @@ export function Admin() {
               <span className="actions">
                 <button onClick={() => setResetting(u)}>{u.id === me.id ? 'change password' : 'reset password'}</button>
                 {u.id !== me.id && <button onClick={() => toggleRole(u)}>{u.admin ? 'make user' : 'make admin'}</button>}
-                {u.id !== me.id && <button onClick={() => askDelete(u as unknown as Row)}>delete</button>}
+                {u.id !== me.id && <button onClick={() => askDelete({ ...u, title: u.email, updated_at: u.created_at })}>delete</button>}
               </span>
             </li>
           ))}

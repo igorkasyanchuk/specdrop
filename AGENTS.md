@@ -18,7 +18,7 @@ server/index.ts        starts the server
 server/app.ts          all routes, auth, uploads, static serving (exports `app` for tests)
 server/db.ts           schema + migrations, password hashing, first-boot bootstrap, task/run helpers
 server/markdown.ts     BlockNote JSON → Markdown for agents; shared Diagram/Task/Run types
-server/markdown.test.ts
+server/*.test.ts, web/*.test.tsx   vitest; web/test-setup.ts holds jsdom polyfills
 web/main.tsx           router: loads /api/me, redirects to /login unless the page is a public /t/:id
 web/shell.tsx          page frame: logo + breadcrumbs, account menu, ⌘K search palette
 web/pages.tsx          Projects, ProjectPage (⋯ template menu), Templates, Admin dashboard, Login
@@ -35,7 +35,8 @@ skill/specdrop/SKILL.md  agent skill, served at /skill/SKILL.md, installed by /i
 
 ```bash
 ADMIN_PASSWORD=dev npm run dev   # API on :3000 (PORT pinned), Vite on :5173 with proxy
-npm test                         # node:test, server/*.test.ts
+npm test                         # vitest: server (node) + web (jsdom) projects
+npm run coverage                 # fails under 90% lines/statements/functions, 80% branches
 npm run typecheck
 npm run build                    # vite → dist/
 docker build -t specdrop . && docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=x specdrop
@@ -65,7 +66,7 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 
 ## Access model (deliberate)
 
-- **Users:** email + password, session is the user id in an HMAC-signed `sid` cookie. Each user sees and edits only their own projects, tasks and templates; `owned()` in `server/app.ts` 404s anything else.
+- **Users:** email + password. Session is an HMAC-signed `sid` cookie `userId:stamp`, where the stamp is derived from the password hash, so changing a password ends the other sessions. The key is `SESSION_SECRET` or a random one in `DATA_DIR/session.secret`. Each user sees and edits only their own projects, tasks and templates; `owned()` in `server/app.ts` 404s anything else.
 - **Admins:** additionally manage users (`/api/users`) and see `/api/admin/stats`. An admin can't change their own role or delete themselves.
 - Upgrading a pre-users DB: bootstrap gives all existing tasks to the first admin and moves loose tasks into an "Inbox" project.
 - **Anyone with the task UUID:** can read the task and write output (runs, items, uploads), with no tokens. This is the product decision; don't add write tokens unless asked.

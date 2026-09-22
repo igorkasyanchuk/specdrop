@@ -81,7 +81,9 @@ export function ConfirmDialog({ title, body, action, onConfirm, onClose }: {
 }
 
 // Button + dropdown panel; closes on outside click and Esc.
-export function Popover({ label, title, className = '', children }: { label: ReactNode; title?: string; className?: string; children: ReactNode }) {
+export function Popover({ label, title, className = '', onToggle, children }: {
+  label: ReactNode; title?: string; className?: string; onToggle?: (open: boolean) => void; children: ReactNode
+}) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -94,7 +96,7 @@ export function Popover({ label, title, className = '', children }: { label: Rea
   }, [open])
   return (
     <div className={`menu ${className}`} ref={ref}>
-      <button aria-label={title} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{label}</button>
+      <button aria-label={title} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(!open); onToggle?.(!open) }}>{label}</button>
       {open && <div className="menu-pop" role="menu" onClick={(e) => { if ((e.target as Element).closest('a, button')) setOpen(false) }}>{children}</div>}
     </div>
   )

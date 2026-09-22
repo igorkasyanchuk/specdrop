@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { TaskPage } from './task.tsx'
+import { MeContext } from './shell.tsx'
+
+vi.mock('./editor.tsx', () => ({
+  InputEditor: ({ taskId, initial, editable, onChange }: { taskId: string; initial: unknown[]; editable: boolean; onChange: (v: unknown[]) => void }) => (
+    <div data-testid="editor" data-task={taskId} data-editable={String(editable)}>
+      {JSON.stringify(initial)}
+      <button onClick={() => onChange([{ type: 'paragraph' }])}>edit input</button>
+    </div>
+  ),
+}))
+vi.mock('./diagram.tsx', () => ({ DiagramView: ({ value }: { value: { kind: string } }) => <p>diagram {value.kind}</p> }))
+
+const when = '2026-01-02T03:04:00Z'
+const task = { id: 't1', title: 'Fix bug', status: 'ready', input: [{ type: 'heading' }] }
+let payload: any
+let fetch: ReturnType<typeof vi.fn>
+const writeText = vi.fn(async () => {})
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  payload = { task, runs: [], owner: true, project: { id: 'p1', title: 'Alpha' } }
+  fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => ({}) }
+    if (payload instanceof Error) return { ok: false, status: (payload as any).status, statusText: payload.message, json: async () => ({}) }
+    expect(url).toBe('/api/tasks/t1')
+    return { ok: true, status: 200, json: async () => structuredClone(payload) }
+  })
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+})
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); writeText.mockClear() })
+
+const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const open = async (template = false) => {
+  const r = render(<MeContext.Provider value={{ id: 'u1', email: 'a@x', admin: 0 }}><TaskPage id="t1" template={template} /></MeContext.Provider>)
+  await tick()
+  return r
+}
+const gets = () => fetch.mock.calls.filter(([, i]) => !i?.method || i.method === 'GET').length
+const puts = () => fetch.mock.calls.filter(([, i]) => i?.method === 'PUT').map(([, i]) => JSON.parse(i.body))
+
+describe('TaskPage load', () => {
+  it('shows loading, then the task', async () => {
+    render(<TaskPage id="t1" />)
+    screen.getByText('Loading…')
+    await tick()
+    screen.getByDisplayValue('Fix bug')
+  })
+
+  it('404', async () => {
+    payload = Object.assign(new Error('Not Found'), { status: 404 })
+    await open()
+    screen.getByText('404')
+    screen.getByText(/no such task/)
+  })
+
+  it('500 with message', async () => {
+    payload = Object.assign(new Error('Server Error'), { status: 500 })
+    await open()
+    screen.getByText('error: Server Error')
+  })
+
+  it('ignores responses after unmount', async () => {
+    const r = render(<TaskPage id="t1" />)
+    r.unmount()
+    await tick()
+    payload = Object.assign(new Error('x'), { status: 500 })
+    const r2 = render(<TaskPage id="t1" />)
+    r2.unmount()
+    await tick()
+  })
+})
+
+describe('TaskPage owner', () => {
+  it('edits title, status and input with autosave', async () => {
+    await open()
+    expect(screen.getByText('Alpha').getAttribute('href')).toBe('/p/p1')
+    screen.getByText('Fix bug', { selector: '.crumb' })
+    screen.getByText('saved')
+    screen.getByText(/type/, { selector: 'p.hint' })
+    expect(screen.getByTestId('editor').dataset.editable).toBe('true')
+
+    fireEvent.change(screen.getByDisplayValue('Fix bug'), { target: { value: '' } })
+    screen.getByText('Untitled task', { selector: '.crumb' })
+    fireEvent.click(screen.getByText('edit input'))
+    await tick(700)
+    expect(puts()).toEqual([{ title: '', input: [{ type: 'paragraph' }] }])
+    screen.getByText('saved')
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'done' } })
+    await tick()
+    expect(puts()[1]).toEqual({ status: 'done' })
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['draft', 'ready', 'in progress', 'done', 'failed'])
+  })
+
+  it('untitled project crumb; no project → no crumbs', async () => {
+    payload.project = { id: 'p1', title: '' }
+    const r = await open()
+    screen.getByText('Untitled project')
+    r.unmount()
+    payload.project = null
+    const { container } = await open()
+    expect(container.querySelectorAll('.crumbs li')).toHaveLength(0)
+  })
+
+  it('copy buttons and empty-output prompt', async () => {
+    await open()
+    await act(async () => { fireEvent.click(screen.getByText('copy link')) })
+    expect(writeText).toHaveBeenLastCalledWith(`${location.origin}/t/t1`)
+    await act(async () => { fireEvent.click(screen.getByText('copy prompt for ai')) })
+    const prompt = (writeText.mock.calls.at(-1) as unknown as [string])[0]
+    expect(prompt).toContain('/t/t1')
+    writeText.mockClear()
+    fireEvent.click(screen.getByText(prompt, { selector: 'pre' }))
+    expect(writeText).toHaveBeenCalledWith(prompt)
+  })
+})
+
+describe('TaskPage viewer and template', () => {
+  it('read-only for non-owners', async () => {
+    payload.owner = false
+    payload.task = { ...task, title: '', status: 'in_progress' }
+    await open()
+    screen.getByText('Untitled task', { selector: 'h1' })
+    screen.getByText('in progress')
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByText('saved')).toBeNull()
+    expect(screen.queryByText(/type/, { selector: 'p.hint' })).toBeNull()
+    expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+  })
+
+  it('template: no status, sharing, output or polling', async () => {
+    payload.task = { ...task, title: '' }
+    await open(true)
+    screen.getByText(/^template ·/)
+    expect(screen.getByText('templates').getAttribute('href')).toBe('/templates')
+    screen.getByText('Untitled template', { selector: '.crumb' })
+    expect(screen.getByPlaceholderText('Untitled template')).toBeTruthy()
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByText('copy link')).toBeNull()
+    expect(screen.queryByText('output')).toBeNull()
+    await tick(10000)
+    expect(gets()).toBe(1)
+  })
+})
+
+describe('polling', () => {
+  it('polls every 5s while visible, keeps local edits, survives poll errors', async () => {
+    await open()
+    fireEvent.change(screen.getByDisplayValue('Fix bug'), { target: { value: 'Local' } })
+    payload.task = { ...task, title: 'Server', status: 'done' }
+    payload.runs = [{ id: 'r1234567890', status: 'done', summary: '', created_at: when, finished_at: null, items: [] }]
+    await tick(5000)
+    expect(gets()).toBe(2)
+    screen.getByDisplayValue('Local')
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
+    screen.getByText('run r123456')
+
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    await tick(5000)
+    expect(gets()).toBe(2)
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+
+    payload = Object.assign(new Error('down'), { status: 502 })
+    await tick(5000)
+    expect(gets()).toBe(3)
+    screen.getByDisplayValue('Local')
+  })
+})
+
+describe('output', () => {
+  const item = (id: number, kind: string, data: unknown) => ({ id, kind, data, created_at: when })
+
+  it('renders runs newest first with every item kind', async () => {
+    payload.runs = [
+      { id: 'older00', status: 'failed', summary: 'first try', created_at: when, finished_at: when, items: [
+        item(1, 'log', { text: 'hello log' }),
+        item(2, 'markdown', { text: '# Title\n\n| a |\n|---|\n| b |' }),
+        item(3, 'markdown', {}),
+        item(4, 'link', { url: 'https://x.io', title: 'X site' }),
+        item(5, 'link', { url: 'https://y.io' }),
+        item(6, 'image', { url: '/files/a.png', caption: 'shot' }),
+        item(7, 'image', { url: '/files/b.png', name: 'b.png' }),
+        item(8, 'image', { url: '/files/c.png' }),
+        item(9, 'file', { url: '/files/f.txt', name: 'f.txt', size: 12 }),
+        item(10, 'file', { url: '/files/g.zip', name: 'g.zip', size: 4096 }),
+        item(11, 'diagram', { diagram: { kind: 'state', nodes: [], edges: [] } }),
+        item(12, 'html', { html: '<b>hi</b>', title: 'Report' }),
+        item(13, 'html', {}),
+        item(14, 'bogus', { text: 'never' }),
+      ] },
+      { id: 'newer00', status: 'done', summary: '', created_at: when, finished_at: null, items: [] },
+    ]
+    const { container } = await open()
+    expect([...container.querySelectorAll('.run-id')].map((e) => e.textContent)).toEqual(['run newer00', 'run older00'])
+    screen.getByText('first try')
+    screen.getByText('hello log')
+    screen.getByRole('heading', { name: 'Title' })
+    expect(container.querySelector('.md table')).not.toBeNull()
+    expect(screen.getByText('↗ X site').getAttribute('href')).toBe('https://x.io')
+    expect(screen.getByText('↗ X site').getAttribute('rel')).toBe('noopener noreferrer')
+    screen.getByText('↗ https://y.io')
+    expect(screen.getByAltText('shot').getAttribute('src')).toBe('/files/a.png')
+    screen.getByText('shot', { selector: 'figcaption' })
+    screen.getByText('b.png', { selector: 'figcaption' })
+    expect(container.querySelectorAll('figcaption')).toHaveLength(2)
+    screen.getByText('12 B')
+    screen.getByText('4 KB')
+    expect(screen.getByText(/g\.zip/).getAttribute('download')).toBe('g.zip')
+    screen.getByText('diagram state')
+    const frames = container.querySelectorAll('iframe')
+    expect(frames).toHaveLength(2)
+    frames.forEach((f) => expect(f.getAttribute('sandbox')).toBe('allow-scripts allow-popups'))
+    expect(frames[0].getAttribute('srcdoc')).toBe('<b>hi</b>')
+    expect(frames[0].title).toBe('Report')
+    expect(frames[1].title).toBe('HTML output')
+    screen.getByText('HTML', { selector: 'summary' })
+    expect(screen.queryByText('never')).toBeNull()
+  })
+
+  it('tolerates malformed items', async () => {
+    payload.runs = [{ id: 'bad0000', status: 'done', summary: '', created_at: when, finished_at: null, items: [
+      item(1, 'log', { text: { nested: true } }),
+      item(2, 'link', { url: 'https://z.io', title: { x: 1 } }),
+      item(3, 'image', { url: '/files/z.png', caption: ['a'] }),
+      item(4, 'file', { url: '/files/z', name: { n: 1 } }),
+      item(5, 'html', { html: 42, title: { t: 1 } }),
+      item(6, 'log', {}),
+    ] }]
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { container } = await open()
+    expect(container.querySelector('.error-page')).toBeNull()
+    expect(container.querySelectorAll('.run-body > *')).toHaveLength(6)
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('42')
+  })
+})

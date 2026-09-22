@@ -1,0 +1,67 @@
+import { test, expect, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+// A DB from before users/projects/templates existed: tasks has none of the later columns.
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'specdrop-legacy-'))
+const legacy = new DatabaseSync(path.join(DATA_DIR, 'specdrop.db'))
+legacy.exec(`create table tasks (id text primary key, title text not null default '', status text not null default 'draft',
+  input text not null default '[]', created_at text not null, updated_at text not null);
+  insert into tasks (id, title, created_at, updated_at) values ('old-1', 'Old', '2025-01-01', '2025-01-01');`)
+legacy.close()
+Object.assign(process.env, { DATA_DIR, ADMIN_EMAIL: 'boss@x.dev', ADMIN_PASSWORD: 'bosspass1' })
+delete process.env.SESSION_SECRET
+const { db, bootstrap, sessionSecret } = await import('./db.ts')
+
+test('migrations add the later columns', () => {
+  const cols = (db.prepare('pragma table_info(tasks)').all() as { name: string }[]).map((c) => c.name)
+  expect(cols).toEqual(expect.arrayContaining(['template', 'user_id', 'project_id']))
+})
+
+test('reopening a migrated DB is a no-op', async () => {
+  vi.resetModules()
+  const again = await import('./db.ts')
+  expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(9)
+  again.db.close()
+  vi.resetModules()
+})
+
+test('bootstrap without a password creates nobody', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  bootstrap('x', '')
+  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ADMIN_PASSWORD/))
+  expect(db.prepare('select count(*) as n from users').get()).toEqual({ n: 0 })
+  warn.mockRestore()
+})
+
+test('first boot adopts legacy tasks into an Inbox; later boots are no-ops', () => {
+  bootstrap('Boss@X.dev', 'bosspass1')
+  const admin = db.prepare('select * from users').get() as any
+  expect(admin).toMatchObject({ email: 'boss@x.dev', admin: 1 })
+  const inbox = db.prepare('select * from projects').get() as any
+  expect(inbox).toMatchObject({ user_id: admin.id, title: 'Inbox' })
+  expect(db.prepare(`select user_id, project_id from tasks where id = 'old-1'`).get()).toEqual({ user_id: admin.id, project_id: inbox.id })
+  bootstrap('other@x.dev', 'otherpass1')
+  expect(db.prepare('select count(*) as n from users').get()).toEqual({ n: 1 })
+})
+
+test('session secret is generated once, private, and reused', async () => {
+  const file = path.join(DATA_DIR, 'session.secret')
+  const { app } = await import('./app.ts')
+  expect(fs.existsSync(file)).toBe(true)
+  expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+  const secret = fs.readFileSync(file, 'utf8')
+  expect(secret).toMatch(/^[0-9a-f]{64}$/)
+  expect(sessionSecret()).toBe(secret)
+  expect(fs.readFileSync(file, 'utf8')).toBe(secret)
+
+  const res = await app.request('/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boss@x.dev', password: 'bosspass1' }),
+  })
+  const cookie = res.headers.get('set-cookie')!.split(';')[0]
+  const me = await (await app.request('/api/me', { headers: { cookie } })).json() as any
+  expect(me.user.email).toBe('boss@x.dev')
+  expect(me.user).not.toHaveProperty('password')
+})

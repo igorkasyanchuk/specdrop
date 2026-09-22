@@ -8,12 +8,12 @@ import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { taskToMarkdown } from './markdown.ts'
 import {
-  UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, verifyPassword,
+  UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, verifyPassword,
 } from './db.ts'
 import type { User } from './db.ts'
 
 const PASSWORD = process.env.ADMIN_PASSWORD ?? ''
-const SECRET = process.env.SESSION_SECRET || createHash('sha256').update('specdrop:' + PASSWORD).digest('hex')
+const SECRET = process.env.SESSION_SECRET || sessionSecret()
 const MAX_FILE = Number(process.env.MAX_FILE_MB ?? 50) * 1024 * 1024
 const MAX_TASK = Number(process.env.MAX_TASK_MB ?? 500) * 1024 * 1024
 const ROOT = path.resolve(import.meta.dirname, '..')
@@ -59,10 +59,18 @@ const baseUrl = (c: Context) => {
   return `${proto}://${c.req.header('x-forwarded-host') ?? c.req.header('host')}`
 }
 
+// Session = signed `userId:stamp`; the stamp comes from the password hash, so a password change ends other sessions.
+const stamp = (hash: string) => createHash('sha256').update(hash).digest('hex').slice(0, 16)
+const startSession = (c: Context, id: string, hash: string) => setSignedCookie(c, 'sid', `${id}:${stamp(hash)}`, SECRET, {
+  httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30, secure: baseUrl(c).startsWith('https'),
+})
 async function currentUser(c: Context): Promise<User | null> {
-  const id = await getSignedCookie(c, SECRET, 'sid')
-  if (!id) return null
-  return (db.prepare('select id, email, admin, created_at from users where id = ?').get(id) as User | undefined) ?? null
+  const [id, sig] = String(await getSignedCookie(c, SECRET, 'sid') || '').split(':')
+  const row = id && db.prepare('select id, email, admin, created_at, password from users where id = ?').get(id) as
+    (User & { password: string }) | undefined
+  if (!row || sig !== stamp(row.password)) return null
+  const { password, ...user } = row
+  return user
 }
 const me = (c: Context) => c.get('user' as never) as User
 
@@ -93,9 +101,7 @@ app.post('/api/login', async (c) => {
     nextLoginAt = Date.now() + 1000
     return c.json({ error: 'Wrong email or password' }, 401)
   }
-  await setSignedCookie(c, 'sid', row.id, SECRET, {
-    httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30, secure: baseUrl(c).startsWith('https'),
-  })
+  await startSession(c, row.id, row.password)
   return c.json({ ok: true })
 })
 app.post('/api/logout', (c) => { deleteCookie(c, 'sid', { path: '/' }); return c.json({ ok: true }) })
@@ -163,7 +169,11 @@ app.patch('/api/users/:id', auth, async (c) => {
   const { password, admin } = await json<{ password?: string; admin?: boolean }>(c)
   if (password !== undefined && String(password).length < 8) return c.json({ error: 'Password must be at least 8 characters' }, 400)
   if (admin !== undefined && self) return c.json({ error: 'Can’t change your own role' }, 400)
-  if (password !== undefined) db.prepare('update users set password = ? where id = ?').run(hashPassword(String(password)), id)
+  if (password !== undefined) {
+    const hash = hashPassword(String(password))
+    db.prepare('update users set password = ? where id = ?').run(hash, id)
+    if (self) await startSession(c, id, hash)
+  }
   if (admin !== undefined) db.prepare('update users set admin = ? where id = ?').run(admin ? 1 : 0, id)
   return c.json({ ok: true })
 })
@@ -287,7 +297,8 @@ app.get('/api/tasks/:id', async (c) => {
   const t = await task(c)
   const owner = !!t.user_id && t.user_id === (await currentUser(c))?.id
   const project = owner && t.project_id ? db.prepare('select id, title from projects where id = ?').get(t.project_id) : null
-  return c.json({ task: t, runs: getRuns(t.id), owner, project })
+  const { user_id, project_id, ...pub } = t
+  return c.json({ task: pub, runs: getRuns(t.id), owner, project })
 })
 
 app.get('/api/tasks/:id/md', async (c) => {
@@ -355,7 +366,7 @@ app.post('/api/tasks/:id/runs/:runId/items', bodyLimit({ maxSize: MAX_FILE + 102
   const info = db.prepare('insert into items (run_id, kind, data, created_at) values (?, ?, ?, ?)')
     .run(r.id, kind, JSON.stringify(data), now())
   db.prepare('update tasks set updated_at = ? where id = ?').run(now(), t.id)
-  return c.json({ id: Number(info.lastInsertRowid), kind, ...data })
+  return c.json({ ...data, id: Number(info.lastInsertRowid), kind })
 })
 
 // ---------- files: sandboxed so uploaded html/svg can never run on this origin ----------

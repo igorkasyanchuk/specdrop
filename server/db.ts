@@ -40,6 +40,13 @@ db.exec('create index if not exists tasks_project on tasks(project_id); create i
 
 export const now = () => new Date().toISOString()
 
+// Signs session cookies unless SESSION_SECRET is set. Random and kept in DATA_DIR so restarts keep sessions.
+export function sessionSecret() {
+  const file = path.join(DATA_DIR, 'session.secret')
+  if (!fs.existsSync(file)) fs.writeFileSync(file, randomBytes(32).toString('hex'), { mode: 0o600 })
+  return fs.readFileSync(file, 'utf8').trim()
+}
+
 export type User = { id: string; email: string; admin: number; created_at: string }
 
 export function hashPassword(password: string) {

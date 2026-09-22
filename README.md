@@ -29,7 +29,7 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 |---|---|---|
 | `ADMIN_EMAIL` | `admin` | first admin's login, created on first boot |
 | `ADMIN_PASSWORD` | — | first admin's password (only used while there are no users) |
-| `SESSION_SECRET` | derived from password | set it so sessions don't depend on `ADMIN_PASSWORD` |
+| `SESSION_SECRET` | random, kept in `DATA_DIR/session.secret` | cookie signing key |
 | `PUBLIC_URL` | from request headers | e.g. `https://specdrop.example.com`; used in links given to agents |
 | `DATA_DIR` | `/data` | SQLite DB + uploads — mount a volume here |
 | `MAX_FILE_MB` / `MAX_TASK_MB` | `50` / `500` | upload limits |

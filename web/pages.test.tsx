@@ -1,0 +1,315 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { Admin, Login, ProjectPage, Projects, Templates } from './pages.tsx'
+import { MeContext } from './shell.tsx'
+import type { Me } from './shell.tsx'
+
+type Reply = unknown | ((body: any) => unknown)
+class Fail { status: number; error: string; constructor(status: number, error: string) { this.status = status; this.error = error } }
+let routes: Record<string, Reply>
+let calls: { key: string; body: any }[]
+const loc = { href: '', pathname: '/', origin: 'http://sd' }
+const me: Me = { id: 'u1', email: 'ann@x.io', admin: 1 }
+const when = '2026-01-02T03:04:00Z'
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  routes = {}
+  calls = []
+  loc.href = ''
+  vi.stubGlobal('location', loc)
+  vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => {}) } })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${url}`
+    const body = init?.body ? JSON.parse(init.body as string) : undefined
+    calls.push({ key, body })
+    let r = routes[key] ?? {}
+    if (typeof r === 'function') r = await r(body)
+    if (r instanceof Fail) return { ok: false, status: r.status, statusText: 'x', json: async () => ({ error: r.error }) }
+    return { ok: true, status: 200, statusText: 'OK', json: async () => r }
+  }))
+})
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const mount = async (ui: ReactNode, user: Me = me) => {
+  const r = render(<MeContext.Provider value={user}>{ui}</MeContext.Provider>)
+  await tick()
+  return r
+}
+const called = (key: string) => calls.filter((c) => c.key === key)
+const confirmDelete = async (action: string) => {
+  const dlg = document.querySelector('dialog')!
+  await act(async () => { fireEvent.click(within(dlg).getByText(action)) })
+}
+
+describe('Projects', () => {
+  const rows = [
+    { id: 'p1', title: 'Alpha', description: 'web app', tasks: 1, updated_at: when },
+    { id: 'p2', title: '', tasks: 3, updated_at: when },
+  ]
+
+  it('lists, filters, creates and deletes', async () => {
+    routes['GET /api/projects'] = rows
+    routes['POST /api/projects'] = { id: 'new' }
+    render(<MeContext.Provider value={me}><Projects /></MeContext.Provider>)
+    screen.getByText('Loading…')
+    await tick()
+    screen.getByText('1 task')
+    screen.getByText('3 tasks')
+    screen.getByText('Untitled project')
+    screen.getByText('web app')
+    expect(screen.getByText('Alpha').closest('a')!.getAttribute('href')).toBe('/p/p1')
+    screen.getByText('curl -fsSL http://sd/install.sh | sh')
+
+    fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: 'WEB' } })
+    expect(screen.queryByText('Untitled project')).toBeNull()
+    fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: 'zzz' } })
+    screen.getByText('nothing matches.')
+    fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: '' } })
+
+    fireEvent.click(screen.getAllByText('delete')[1])
+    screen.getByText('delete “Untitled project”?')
+    await confirmDelete('delete project')
+    expect(called('DELETE /api/projects/p2')).toHaveLength(1)
+    expect(screen.queryByText('Untitled project')).toBeNull()
+    screen.getByText('Alpha')
+
+    await act(async () => { fireEvent.click(screen.getByText('+ new project')) })
+    expect(loc.href).toBe('/p/new')
+  })
+
+  it('empty state', async () => {
+    routes['GET /api/projects'] = []
+    await mount(<Projects />)
+    screen.getByText(/no projects yet/)
+  })
+})
+
+describe('ProjectPage', () => {
+  const data = (tasks: unknown[] = [{ id: 't1', title: 'Do it', status: 'in_progress', updated_at: when }, { id: 't2', title: '', status: 'draft', updated_at: when }]) =>
+    ({ project: { id: 'p1', title: 'Alpha', description: 'desc' }, tasks })
+
+  it('404s a missing project', async () => {
+    routes['GET /api/projects/p1?q='] = new Fail(404, 'nope')
+    await mount(<ProjectPage id="p1" />)
+    screen.getByText('404')
+    screen.getByText(/no such project/)
+  })
+
+  it('shows loading first', () => {
+    render(<ProjectPage id="p1" />)
+    screen.getByText('Loading…')
+  })
+
+  it('edits with autosave, lists and deletes tasks, searches', async () => {
+    routes['GET /api/projects/p1?q='] = data()
+    routes['GET /api/projects/p1?q=zz'] = data([])
+    routes['GET /api/templates'] = []
+    await mount(<ProjectPage id="p1" />)
+    screen.getByText('in progress')
+    screen.getByText('Untitled task')
+    expect(screen.getByText('Do it').closest('a')!.getAttribute('href')).toBe('/t/t1')
+
+    fireEvent.change(screen.getByPlaceholderText('Untitled project'), { target: { value: '' } })
+    fireEvent.change(screen.getByDisplayValue('desc'), { target: { value: 'new desc' } })
+    screen.getByText('saving…')
+    expect(screen.getByText('Untitled project', { selector: '.crumb' }))
+    await tick(700)
+    expect(called('PUT /api/projects/p1')[0].body).toEqual({ title: '', description: 'new desc' })
+    screen.getByText('saved')
+
+    fireEvent.click(screen.getAllByText('delete')[0])
+    screen.getByText('delete “Do it”?')
+    await confirmDelete('delete task')
+    expect(called('DELETE /api/tasks/t1')).toHaveLength(1)
+    expect(screen.queryByText('Do it')).toBeNull()
+
+    fireEvent.change(screen.getByPlaceholderText('grep tasks…'), { target: { value: 'zz' } })
+    await tick(250)
+    screen.getByText('nothing matches.')
+    fireEvent.change(screen.getByPlaceholderText('grep tasks…'), { target: { value: '' } })
+    routes['GET /api/projects/p1?q='] = data([])
+    await tick()
+    screen.getByText(/no tasks yet/)
+  })
+
+  it('creates tasks blank or from a template', async () => {
+    routes['GET /api/projects/p1?q='] = data()
+    routes['GET /api/templates'] = [{ id: 'tp1', title: 'Bug' }, { id: 'tp2', title: '' }]
+    routes['POST /api/projects/p1/tasks'] = { id: 'n1' }
+    await mount(<ProjectPage id="p1" />)
+    await act(async () => { fireEvent.click(screen.getByText('+ new task')) })
+    expect(called('POST /api/projects/p1/tasks')[0].body).toBeUndefined()
+    expect(loc.href).toBe('/t/n1')
+
+    fireEvent.click(screen.getByTitle('More options'))
+    await tick()
+    screen.getByText('Untitled template')
+    expect(screen.getByText('manage templates →').getAttribute('href')).toBe('/templates')
+    await act(async () => { fireEvent.click(screen.getByText('Bug')) })
+    expect(called('POST /api/projects/p1/tasks')[1].body).toMatchObject({ template: 'tp1' })
+  })
+
+  it('template menu: loading, empty on error', async () => {
+    routes['GET /api/projects/p1?q='] = data()
+    let fail!: () => void
+    routes['GET /api/templates'] = () => new Promise((_, rej) => { fail = () => rej(new Error('x')) })
+    await mount(<ProjectPage id="p1" />)
+    expect(called('GET /api/templates')).toHaveLength(0)
+    fireEvent.click(screen.getByTitle('More options'))
+    screen.getByText('loading…')
+    await act(async () => fail())
+    screen.getByText('no templates yet')
+    fireEvent.click(screen.getByTitle('More options'))
+    expect(called('GET /api/templates')).toHaveLength(1)
+  })
+
+  it('deletes the project', async () => {
+    routes['GET /api/projects/p1?q='] = data()
+    await mount(<ProjectPage id="p1" />)
+    fireEvent.click(screen.getByText('delete project'))
+    screen.getByText('delete “Alpha”?')
+    fireEvent.click(within(document.querySelector('dialog')!).getByText('cancel'))
+    expect(document.querySelector('dialog')).toBeNull()
+    fireEvent.click(screen.getByText('delete project'))
+    await confirmDelete('delete project')
+    expect(called('DELETE /api/projects/p1')).toHaveLength(1)
+    expect(loc.href).toBe('/')
+  })
+})
+
+describe('Templates', () => {
+  it('lists, searches, creates and deletes', async () => {
+    routes['GET /api/templates?q='] = [{ id: 'tp1', title: 'Bug', updated_at: when }, { id: 'tp2', title: '', updated_at: when }]
+    routes['GET /api/templates?q=zz'] = []
+    routes['POST /api/templates'] = { id: 'tp3' }
+    render(<MeContext.Provider value={me}><Templates /></MeContext.Provider>)
+    screen.getByText('Loading…')
+    await tick()
+    expect(screen.getByText('Bug').closest('a')!.getAttribute('href')).toBe('/templates/tp1')
+    fireEvent.click(screen.getAllByText('delete')[0])
+    await confirmDelete('delete template')
+    expect(called('DELETE /api/tasks/tp1')).toHaveLength(1)
+    expect(screen.queryByText('Bug')).toBeNull()
+
+    fireEvent.change(screen.getByPlaceholderText('grep templates…'), { target: { value: 'zz' } })
+    await tick(250)
+    screen.getByText('nothing matches.')
+
+    await act(async () => { fireEvent.click(screen.getByText('+ new template')) })
+    expect(loc.href).toBe('/templates/tp3')
+  })
+
+  it('empty state', async () => {
+    routes['GET /api/templates?q='] = []
+    await mount(<Templates />)
+    screen.getByText(/no templates yet/)
+  })
+})
+
+describe('Admin', () => {
+  const stats = (storage: number, admins = 1) => ({
+    users: 2, admins, projects: 3, tasks: 4, templates: 1, runs: 5, items: 6, storage,
+    tasksByStatus: { draft: 2, in_progress: 1 }, runsByStatus: {},
+    activity: [{ day: '2026-01-02', tasks: 1, runs: 3 }, { day: '2026-01-03', tasks: 0, runs: 0 }],
+  })
+  const users = [
+    { id: 'u1', email: 'ann@x.io', admin: 1, created_at: when, projects: 1, tasks: 2, last_active: when },
+    { id: 'u2', email: 'bob@x.io', admin: 0, created_at: when, projects: 0, tasks: 0, last_active: null },
+    { id: 'u3', email: 'cat@x.io', admin: 1, created_at: when, projects: 0, tasks: 0, last_active: null },
+  ]
+
+  beforeEach(() => {
+    routes['GET /api/admin/stats'] = stats(0)
+    routes['GET /api/users'] = users
+  })
+
+  it('404s non-admins without loading', async () => {
+    await mount(<Admin />, { ...me!, admin: 0 })
+    screen.getByText('404')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('shows load errors', async () => {
+    routes['GET /api/admin/stats'] = new Fail(403, 'forbidden')
+    await mount(<Admin />)
+    screen.getByText('forbidden')
+  })
+
+  it.each([[500, '500 B'], [2048, '2 KB'], [3 * 1024 ** 2, '3.0 MB'], [2 * 1024 ** 3, '2.00 GB']])('storage %d → %s', async (n, text) => {
+    routes['GET /api/admin/stats'] = stats(n, 2)
+    await mount(<Admin />)
+    screen.getByText(text)
+    screen.getByText('2 admins')
+  })
+
+  it('shows stats and manages users', async () => {
+    await mount(<Admin />)
+    screen.getByText('1 admin')
+    screen.getByText('6 output items')
+    expect(screen.getByTitle('2026-01-02: 1 tasks, 3 runs').querySelector<HTMLElement>('.bar-runs')!.style.height).toBe('75%')
+    screen.getByText('in progress')
+    screen.getByText('(you)')
+    expect(screen.getAllByText(/^joined/)).toHaveLength(2)
+    screen.getByText(/^active/)
+
+    const row = (email: string) => within(screen.getByText(email).closest('li')!)
+    expect(row('ann@x.io').queryByText('make user')).toBeNull()
+    await act(async () => { fireEvent.click(row('bob@x.io').getByText('make admin')) })
+    expect(called('PATCH /api/users/u2')[0].body).toEqual({ admin: true })
+    await act(async () => { fireEvent.click(row('cat@x.io').getByText('make user')) })
+    expect(called('PATCH /api/users/u3')[0].body).toEqual({ admin: false })
+
+    fireEvent.click(row('ann@x.io').getByText('change password'))
+    screen.getByText('new password for ann@x.io')
+    fireEvent.click(within(document.querySelector('dialog')!).getByText('cancel'))
+    fireEvent.click(row('bob@x.io').getByText('reset password'))
+    screen.getByText('new password for bob@x.io')
+    fireEvent.click(within(document.querySelector('dialog')!).getByText('cancel'))
+
+    fireEvent.click(row('bob@x.io').getByText('delete'))
+    screen.getByText('delete “bob@x.io”?')
+    await confirmDelete('delete user')
+    expect(called('DELETE /api/users/u2')).toHaveLength(1)
+    expect(called('GET /api/users').length).toBeGreaterThan(3)
+  })
+
+  it('adds users and shows errors', async () => {
+    routes['GET /api/users'] = []
+    routes['POST /api/users'] = new Fail(400, 'email taken')
+    const { container } = await mount(<Admin />)
+    fireEvent.change(screen.getByPlaceholderText('email'), { target: { value: 'dan@x.io' } })
+    fireEvent.change(screen.getByPlaceholderText(/initial password/), { target: { value: 'password1' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    await act(async () => { fireEvent.submit(container.querySelector('form.add-user')!) })
+    screen.getByText('email taken')
+    expect(called('POST /api/users')[0].body).toEqual({ email: 'dan@x.io', password: 'password1', admin: true })
+
+    routes['POST /api/users'] = { id: 'u9' }
+    await act(async () => { fireEvent.submit(container.querySelector('form.add-user')!) })
+    expect(screen.queryByText('email taken')).toBeNull()
+    expect((screen.getByPlaceholderText('email') as HTMLInputElement).value).toBe('')
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+  })
+})
+
+describe('Login', () => {
+  it('logs in and redirects', async () => {
+    const { container } = await mount(<Login />, null)
+    fireEvent.change(screen.getByPlaceholderText('email'), { target: { value: 'ann@x.io' } })
+    fireEvent.change(screen.getByPlaceholderText('password'), { target: { value: 'pw' } })
+    await act(async () => { fireEvent.submit(container.querySelector('form')!) })
+    expect(called('POST /api/login')[0].body).toEqual({ email: 'ann@x.io', password: 'pw' })
+    expect(loc.href).toBe('/')
+  })
+
+  it('shows the error', async () => {
+    routes['POST /api/login'] = new Fail(401, 'wrong email or password')
+    const { container } = await mount(<Login />, null)
+    await act(async () => { fireEvent.submit(container.querySelector('form')!) })
+    screen.getByText('wrong email or password')
+    expect(loc.href).toBe('')
+  })
+})

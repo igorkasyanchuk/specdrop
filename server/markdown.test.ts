@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { blocksToMarkdown, taskToMarkdown } from './markdown.ts'
 
@@ -39,4 +39,71 @@ test('task markdown includes API instructions with absolute urls', () => {
   const md = taskToMarkdown({ id: 'abc', title: 'T', status: 'draft', input: [], created_at: '', updated_at: '' }, [], 'https://h')
   assert.match(md, /^# T\n/)
   assert.match(md, /curl -s -X POST https:\/\/h\/api\/tasks\/abc\/runs/)
+})
+
+test('every block type and edge case', () => {
+  const md = blocksToMarkdown([
+    { type: 'heading', content: [t('c', { code: true }), t('i', { italic: true }), t('s', { strike: true }), t(''), { type: 'text' }] },
+    { type: 'quote', content: [t('q')] },
+    { type: 'codeBlock', props: { language: 'js' }, content: [t('x()')] },
+    { type: 'codeBlock', content: [t('y')] },
+    { type: 'image', props: { url: 'https://e/i.png' } },
+    { type: 'image', props: { url: '/i.png', caption: 'cap' } },
+    { type: 'file', props: { url: '/f', name: 'f.pdf', caption: 'spec' } },
+    { type: 'video', props: { url: 'https://e/v' } },
+    { type: 'audio' },
+    { type: 'table', content: { rows: [{ cells: [[t('a')], { content: [t('b')] }] }, { cells: [[t('1')], [t('2')]] }] } },
+    { type: 'table', content: {} },
+    { type: 'table' },
+    { type: 'diagram', props: { data: 'not json' } },
+    { type: 'diagram', props: { data: JSON.stringify({ kind: 'state', nodes: [{ id: 'a', shape: 's', label: '', tag: 'T', accent: true, sub: 'l1\nl2' }, { id: 'b', shape: 's', label: 'B' }], edges: [{ from: 'a', to: 'b', dashed: true }, { from: 'a', to: 'zz' }] }) } },
+    { type: 'diagram', props: { data: JSON.stringify({ kind: 'er', nodes: [{ id: 'n', shape: 'x', label: 'N' }], edges: [] }) } },
+    { type: 'sketch', props: { data: 'bad', png: '/p.png' } },
+    { type: 'sketch', props: { data: JSON.stringify({ shapes: [] }) } },
+    { type: 'paragraph', content: { rows: [] }, children: [
+      { type: 'numberedListItem', content: [t('a')] },
+      { type: 'numberedListItem', content: [t('b')] },
+      { type: 'paragraph', content: [t('p')] },
+      { type: 'numberedListItem', content: [t('c')] },
+    ] },
+  ] as any, 'https://h')
+  assert.equal(md, [
+    '### `c`_i_~~s~~',
+    '',
+    '> q',
+    '',
+    '```js\nx()\n```',
+    '',
+    '```\ny\n```',
+    '',
+    '![image](https://e/i.png)',
+    '',
+    '![cap](https://h/i.png)',
+    '',
+    'Attachment: [f.pdf](https://h/f) — spec',
+    '',
+    'Attachment: [file](https://e/v)',
+    '',
+    'Attachment: [file](undefined)',
+    '',
+    '| a | b |\n| --- | --- |\n| 1 | 2 |',
+    '',
+    '```text\nDiagram type: state\nNodes:\n- [s] a (tag: T, highlighted)\n    l1\n    l2\n- [s] B\nEdges:\n- a --> B\n- a -> zz\n```',
+    '',
+    '```text\nDiagram type: er\nNodes:\n- [x] N\n```',
+    '',
+    'Sketch (hand drawing): https://h/p.png',
+    '',
+    '  1. a\n  2. b\n  p\n  1. c',
+  ].join('\n'))
+})
+
+test('task markdown lists previous runs', () => {
+  const md = taskToMarkdown({ id: 'abc', title: '', status: 'done', input: [], created_at: '', updated_at: '' }, [
+    { id: 'r1', status: 'done', summary: 'shipped', created_at: '2026-01-01', finished_at: null, items: [] },
+    { id: 'r2', status: 'failed', summary: '', created_at: '2026-01-02', finished_at: null, items: [] },
+  ], 'https://h')
+  assert.match(md, /^# Untitled task\n/)
+  assert.match(md, /_\(empty\)_/)
+  assert.match(md, /- 2026-01-01 — done: shipped\n- 2026-01-02 — failed\n/)
 })

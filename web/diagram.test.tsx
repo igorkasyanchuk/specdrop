@@ -1,0 +1,355 @@
+import { beforeAll, describe, expect, test, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import type { Node, Edge } from '@xyflow/react'
+import { toPng } from 'html-to-image'
+import { DiagramEditor, DiagramView, layout, straightened, toFlow } from './diagram.tsx'
+import type { Diagram } from './diagram.tsx'
+
+vi.mock('html-to-image', () => ({ toPng: vi.fn(async () => 'data:image/png;base64,AA==') }))
+
+// React Flow measures nodes through ResizeObserver + offsetWidth; jsdom reports nothing.
+beforeAll(() => {
+  globalThis.ResizeObserver = class {
+    cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    observe(target: HTMLElement) {
+      this.cb([{ target, contentRect: { width: target.offsetWidth, height: target.offsetHeight } } as any], this as any)
+    }
+    unobserve() {}
+    disconnect() {}
+  } as any
+  const size = (dim: 'width' | 'height', fallback: number) => function (this: HTMLElement) {
+    return parseFloat(this.style[dim]) || (this.classList.contains('react-flow') ? fallback : 10)
+  }
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: size('width', 1000) })
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: size('height', 800) })
+})
+
+const sample: Diagram = {
+  kind: 'flowchart',
+  nodes: [
+    { id: 'a', shape: 'terminal', label: 'Start' },
+    { id: 'b', shape: 'decision', label: 'Ok?', tag: 'Q', sub: 'maybe', accent: true },
+    { id: 'c', shape: 'process', label: 'Do', x: 600, y: 0, w: 100, h: 40 },
+  ],
+  edges: [{ from: 'a', to: 'b', label: 'go' }, { id: 'x', from: 'b', to: 'c', dashed: true, accent: true }],
+}
+
+type N = Node<any, 'shape'>
+const n = (id: string, x: number, y: number, extra: Partial<N> = {}): N =>
+  ({ id, type: 'shape', position: { x, y }, width: 100, height: 40, data: { shape: 'process', label: id }, ...extra })
+
+describe('layout', () => {
+  test('layers unplaced nodes left to right, keeps placed ones', () => {
+    const d = layout({
+      kind: 'flowchart',
+      nodes: [
+        { id: 'a', shape: 'process', label: '' }, { id: 'b', shape: 'process', label: '' },
+        { id: 'c', shape: 'process', label: '' }, { id: 'p', shape: 'process', label: '', x: 5, y: 6 },
+        { id: 'z', shape: 'zone', label: '' },
+      ],
+      edges: [{ from: 'a', to: 'b' }, { from: 'a', to: 'c' }, { from: 'b', to: 'c' }],
+    })
+    expect(d.nodes.map((n) => [n.id, n.x, n.y])).toEqual([['a', 0, 0], ['b', 240, 0], ['c', 240, 120], ['p', 5, 6], ['z', 0, 120]])
+  })
+
+  test('cycles start from the first node; missing arrays tolerated', () => {
+    const d = layout({ kind: 'state', nodes: [{ id: 'a', shape: 'state', label: '' }, { id: 'b', shape: 'state', label: '' }],
+      edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }] })
+    expect(d.nodes.map((n) => n.x)).toEqual([0, 240])
+    expect(layout({ kind: 'er' } as Diagram)).toEqual({ kind: 'er', nodes: [], edges: [] })
+  })
+})
+
+describe('toFlow', () => {
+  test('picks handle sides from relative position, drops dangling edges', () => {
+    const { nodes, edges } = toFlow({
+      kind: 'flowchart',
+      nodes: [
+        { id: 'a', shape: 'process', label: 'A', x: 0, y: 0 }, { id: 'r', shape: 'process', label: 'R', x: 400, y: 0 },
+        { id: 'l', shape: 'process', label: 'L', x: -400, y: 0 }, { id: 'd', shape: 'process', label: 'D', x: 0, y: 400 },
+        { id: 'u', shape: 'mystery', label: undefined as any, x: 0, y: -400, w: 10, h: 20 },
+      ],
+      edges: [
+        { from: 'a', to: 'r' }, { from: 'a', to: 'l' }, { from: 'a', to: 'd' }, { from: 'a', to: 'u' },
+        { from: 'a', to: 'r', fromSide: 'b', toSide: 'b' }, { from: 'a', to: 'ghost' },
+      ],
+    })
+    expect(edges.map((e) => `${e.sourceHandle}${e.targetHandle}`)).toEqual(['rl', 'lr', 'bt', 'tb', 'bb'])
+    expect(nodes[4]).toMatchObject({ width: 10, height: 20, data: { label: '' } })
+  })
+})
+
+describe('straightened', () => {
+  const sel = { selected: true }
+  test('2+ selected nodes line up on the axis they spread along', () => {
+    const row = straightened([n('a', 0, 0, sel), n('b', 300, 50, sel), n('z', 0, 0, { ...sel, data: { shape: 'zone' } })], [])
+    expect(row.map((x) => x.position)).toEqual([{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 0, y: 0 }])
+    const col = straightened([n('a', 0, 300, sel), n('b', 30, 0, sel)], [])
+    expect(col.map((x) => x.position)).toEqual([{ x: 30, y: 300 }, { x: 30, y: 0 }])
+  })
+
+  test('1 selected node aligns to its first neighbour', () => {
+    const e = [{ id: 'e', source: 'b', target: 'a' }] as Edge[]
+    expect(straightened([n('a', 0, 0, sel), n('b', 300, 50)], e)[0].position).toEqual({ x: 0, y: 50 })
+    expect(straightened([n('a', 0, 0), n('b', 30, 300, sel)], e)[1].position).toEqual({ x: 0, y: 300 })
+    const lonely = [n('a', 0, 0, sel)]
+    expect(straightened(lonely, [])).toEqual(lonely)
+  })
+
+  test('otherwise selected arrows pull their target in line; measured sizes used', () => {
+    const nodes = [n('a', 0, 0), n('b', 300, 50, { width: undefined, height: undefined, measured: { width: 100, height: 40 } }), n('c', 0, 0, { width: undefined })]
+    const edges = [{ id: '1', source: 'a', target: 'b', selected: true }, { id: '2', source: 'a', target: 'gone', selected: true }, { id: '3', source: 'a', target: 'c' }] as Edge[]
+    expect(straightened(nodes, edges).map((x) => x.position)).toEqual([{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 0, y: 0 }])
+  })
+})
+
+describe('DiagramView', () => {
+  test('read-only: no editing, no resize handles', () => {
+    const { container } = render(<DiagramView value={sample} />)
+    expect(container.querySelectorAll('.react-flow__node')).toHaveLength(3)
+    fireEvent.doubleClick(screen.getByText('Start'))
+    fireEvent.doubleClick(screen.getByText('go'))
+    expect(container.querySelector('input')).toBeNull()
+    expect(container.querySelector('.react-flow__resize-control')).toBeNull()
+    expect((container.firstChild as HTMLElement).style.height).toBe('170px')
+  })
+
+  test('tall diagrams cap the height', () => {
+    const { container } = render(<DiagramView value={{ kind: 'x', nodes: [{ id: 'a', shape: 'lane', label: 'L', x: 0, y: 0, h: 900 }], edges: [] }} />)
+    expect((container.firstChild as HTMLElement).style.height).toBe('520px')
+  })
+})
+
+function setup(value: Diagram = sample) {
+  const onSave = vi.fn(async (_d: Diagram, _png: Blob | null) => {})
+  const onCancel = vi.fn()
+  const r = render(<DiagramEditor value={value} onSave={onSave} onCancel={onCancel} />)
+  const node = (id: string) => r.container.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!
+  const edge = (id: string) => r.container.querySelector<HTMLElement>(`.react-flow__edge[data-id="${id}"]`)!
+  const select = (id: string) => fireEvent.keyDown(node(id), { key: 'Enter' })
+  const saved = async () => {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+    return onSave.mock.calls.at(-1)!
+  }
+  const ids = () => [...r.container.querySelectorAll('.react-flow__node')].map((e) => e.getAttribute('data-id'))
+  return { ...r, onSave, onCancel, node, edge, select, saved, ids }
+}
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const tab = (opts = {}) => fireEvent.keyDown(document.body, { key: 'Tab', ...opts })
+
+describe('DiagramEditor', () => {
+  const png = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('png'))
+
+  test('saves the diagram and a PNG of it', async () => {
+    png()
+    const { saved, container } = setup()
+    const [d, blob] = await saved()
+    expect(d.kind).toBe('flowchart')
+    expect(d.nodes.map((n) => [n.id, n.x, n.y, n.w, n.h])).toEqual([['a', 0, 0, 140, 44], ['b', 240, 0, 150, 90], ['c', 600, 0, 100, 40]])
+    expect(d.nodes[1]).toMatchObject({ tag: 'Q', sub: 'maybe', accent: true })
+    expect(d.edges).toEqual([
+      { id: 'e0', from: 'a', to: 'b', fromSide: 'r', toSide: 'l', label: 'go', dashed: undefined, accent: undefined },
+      { id: 'x', from: 'b', to: 'c', fromSide: 'r', toSide: 'l', label: undefined, dashed: true, accent: true },
+    ])
+    expect(await blob!.text()).toBe('png')
+    const opts = vi.mocked(toPng).mock.calls.at(-1)![1]!
+    const handle = container.querySelector('.react-flow__handle')!
+    expect(opts.filter!(handle as HTMLElement)).toBe(false)
+    expect(opts.filter!(container.querySelector<HTMLElement>('.sd-label')!)).toBe(true)
+    expect(opts.filter!(document.createTextNode('x') as any)).toBe(true)
+    expect(container.querySelector('.sd-modal')!.classList.contains('exporting')).toBe(false)
+  })
+
+  test('export failure or empty diagram saves without a PNG; unknown kind falls back to flowchart', async () => {
+    vi.mocked(toPng).mockRejectedValueOnce(new Error('canvas'))
+    const a = setup()
+    expect((await a.saved())[1]).toBeNull()
+    a.unmount()
+    const b = setup({ kind: 'nope', nodes: [], edges: [] })
+    expect(screen.getByText('Flowchart')).toBeTruthy()
+    expect(await b.saved()).toEqual([{ kind: 'flowchart', nodes: [], edges: [] }, null])
+    click('Cancel')
+    expect(b.onCancel).toHaveBeenCalled()
+  })
+
+  test('toolbar and double-click add default shapes', async () => {
+    const { container, ids, saved } = setup({ kind: 'architecture', nodes: [], edges: [] })
+    click('+ database')
+    click('+ zone')
+    expect(ids()).toHaveLength(2)
+    fireEvent.doubleClick(container.querySelector('.react-flow__pane')!, { clientX: 100, clientY: 100 })
+    expect(ids()).toHaveLength(3)
+    fireEvent.doubleClick(container.querySelector('.sd-zone')!) // inside a zone: adds a node
+    expect(ids()).toHaveLength(4)
+    fireEvent.doubleClick(container.querySelector('.react-flow__controls')!) // not canvas
+    expect(ids()).toHaveLength(4)
+    const [d] = await saved()
+    expect(d.nodes.map((n) => n.shape)).toEqual(['database', 'zone', 'service', 'service'])
+    expect(d.nodes[0]).toMatchObject({ label: 'Database', tag: 'DB', w: 130, h: 84 })
+  })
+
+  test('double-click edits a label; Enter commits, Escape cancels, blur inside keeps editing', async () => {
+    const { container, saved } = setup()
+    fireEvent.doubleClick(screen.getByText('Start'))
+    const form = () => container.querySelector('form.sd-edit') as HTMLFormElement
+    const [label, sub, tag] = [...form().querySelectorAll('input, textarea')] as HTMLInputElement[]
+    expect(sub.placeholder).toBe('Subtitle (optional)')
+    fireEvent.change(label, { target: { value: 'Begin' } })
+    fireEvent.change(sub, { target: { value: 'here' } })
+    fireEvent.change(tag, { target: { value: 'T' } })
+    fireEvent.blur(label, { relatedTarget: sub })
+    fireEvent.keyDown(sub, { key: 'Enter' }) // newline in textarea
+    fireEvent.keyDown(label, { key: 'Tab', shiftKey: true })
+    expect(form()).toBeTruthy()
+    fireEvent.keyDown(label, { key: 'Enter' })
+    expect(form()).toBeNull()
+    expect((await saved())[0].nodes[0]).toMatchObject({ label: 'Begin', sub: 'here', tag: 'T' })
+
+    fireEvent.doubleClick(screen.getByText('Begin'))
+    fireEvent.change(form().querySelector('input')!, { target: { value: 'Nope' } })
+    fireEvent.keyDown(form().querySelector('input')!, { key: 'Escape' })
+    expect(screen.getByText('Begin')).toBeTruthy()
+
+    fireEvent.doubleClick(screen.getByText('Ok?'))
+    fireEvent.change(form().querySelector('textarea')!, { target: { value: '' } })
+    fireEvent.change(form().querySelectorAll('input')[1], { target: { value: '' } })
+    fireEvent.keyDown(form().querySelector('textarea')!, { key: 'Enter', ctrlKey: true })
+    expect((await saved())[0].nodes[1]).toMatchObject({ sub: undefined, tag: undefined })
+
+    fireEvent.doubleClick(screen.getByText('Do'))
+    fireEvent.change(form().querySelector('input')!, { target: { value: 'Done' } })
+    fireEvent.blur(form().querySelector('input')!)
+    expect(screen.getByText('Done')).toBeTruthy()
+
+    fireEvent.doubleClick(screen.getByText('Done'))
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    expect(form()).toBeNull()
+  })
+
+  test('entity fields, containers and text-less shapes', () => {
+    const { container } = setup({
+      kind: 'er', edges: [],
+      nodes: [{ id: 'e', shape: 'entity', label: 'users', x: 0, y: 0 }, { id: 'z', shape: 'zone', label: 'Zone', x: 0, y: 300 },
+        { id: 'i', shape: 'initial', label: '', x: 500, y: 0 }],
+    })
+    fireEvent.doubleClick(container.querySelector('.sd-initial')!)
+    expect(container.querySelector('form')).toBeNull()
+    fireEvent.doubleClick(screen.getByText('Zone'))
+    expect(container.querySelector('form')).toBeTruthy()
+    fireEvent.keyDown(container.querySelector('form input')!, { key: 'Escape' })
+    fireEvent.doubleClick(screen.getByText('users'))
+    expect(container.querySelector('textarea')!.placeholder).toBe('Fields, one per line')
+  })
+
+  test('Tab spawns a connected node and keeps typing; dots spawn on their side', async () => {
+    const { container, select, ids, node, saved } = setup()
+    tab() // nothing selected
+    expect(ids()).toHaveLength(3)
+    select('a')
+    tab()
+    expect(ids()).toHaveLength(4)
+    const input = () => container.querySelector('form.sd-edit input') as HTMLInputElement
+    fireEvent.change(input(), { target: { value: 'Next' } })
+    fireEvent.keyDown(input(), { key: 'Tab' })
+    expect(ids()).toHaveLength(5)
+    expect(screen.getByText('Next')).toBeTruthy()
+    fireEvent.keyDown(input(), { key: 'Escape' })
+    fireEvent.doubleClick(screen.getByText('go'))
+    const edgeInput = container.querySelector('.sd-edge-label input')!
+    fireEvent.keyDown(edgeInput, { key: 'Tab' }) // typing elsewhere: not a canvas shortcut
+    fireEvent.blur(edgeInput)
+    expect(ids()).toHaveLength(5)
+
+    fireEvent.click(node('c').querySelector('[data-handleid="b"]')!)
+    fireEvent.click(node('c').querySelector('[data-handleid="t"]')!)
+    fireEvent.click(node('c').querySelector('[data-handleid="l"]')!)
+    fireEvent.click(node('c').querySelector('[data-handleid="l"]')!) // same spot taken: slides down
+    const [d] = await saved()
+    expect(d.nodes).toHaveLength(9)
+    const spawned = d.edges.filter((e) => e.from === 'c')
+    expect(spawned.map((e) => `${e.fromSide}${e.toSide}`)).toEqual(['bt', 'tb', 'lr', 'lr'])
+    const [l1, l2] = spawned.slice(2).map((e) => d.nodes.find((n) => n.id === e.to)!)
+    expect(l1.x).toBe(l2.x)
+    expect(l2.y).toBeGreaterThan(l1.y!)
+    expect(d.edges.find((e) => e.from === 'a' && e.to !== 'b')!.fromSide).toBe('r') // follows a's existing flow
+  })
+
+  test('spawn stays put when the new node is on screen, and never from containers', () => {
+    const { container, select, ids, node } = setup({ kind: 'swimlane', edges: [],
+      nodes: [{ id: 'l', shape: 'lane', label: 'Lane', x: 0, y: 0 }, { id: 'p', shape: 'process', label: 'P', x: 0, y: 0 }] })
+    const rf = container.querySelector('.react-flow')!
+    vi.spyOn(rf, 'getBoundingClientRect').mockReturnValue({ left: -5000, top: -5000, right: 5000, bottom: 5000, x: -5000, y: -5000, width: 10000, height: 10000 } as DOMRect)
+    expect(node('l').querySelector('.react-flow__handle')!.getAttribute('onclick')).toBeNull()
+    fireEvent.click(node('l').querySelector('.react-flow__handle')!)
+    select('l')
+    tab()
+    expect(ids()).toHaveLength(2)
+    select('p')
+    tab()
+    expect(ids()).toHaveLength(3)
+  })
+
+  test('edge labels: double-click to edit, Enter saves, Escape reverts, blank clears', async () => {
+    const { container, edge, saved } = setup()
+    const input = () => container.querySelector('.sd-edge-label input') as HTMLInputElement
+    fireEvent.doubleClick(screen.getByText('go'))
+    fireEvent.change(input(), { target: { value: 'went' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(screen.getByText('went')).toBeTruthy()
+    fireEvent.doubleClick(screen.getByText('went'))
+    fireEvent.change(input(), { target: { value: 'xx' } })
+    fireEvent.keyDown(input(), { key: 'Escape' })
+    expect(screen.getByText('went')).toBeTruthy()
+    fireEvent.doubleClick(edge('x'))
+    expect(input().value).toBe('')
+    fireEvent.change(input(), { target: { value: 'yes' } })
+    fireEvent.keyDown(input(), { key: 'a' })
+    fireEvent.blur(input())
+    fireEvent.doubleClick(screen.getByText('went'))
+    fireEvent.change(input(), { target: { value: '  ' } })
+    fireEvent.blur(input())
+    expect((await saved())[0].edges.map((e) => e.label)).toEqual([undefined, 'yes'])
+  })
+
+  test('Label, Accent, Dashed and Straighten act on the selection', async () => {
+    const { container, edge, select, saved } = setup()
+    click('Label') // no edge selected
+    expect(container.querySelector('.sd-edge-label input')).toBeNull()
+    fireEvent.click(edge('e0'))
+    click('Label')
+    expect(container.querySelector('.sd-edge-label input')).toBeTruthy()
+    fireEvent.blur(container.querySelector('.sd-edge-label input')!)
+    fireEvent.click(edge('e0'))
+    click('Accent')
+    click('Dashed')
+    click('Straighten')
+    select('a')
+    click('Accent')
+    let [d] = await saved()
+    expect(d.edges[0]).toMatchObject({ accent: true, dashed: true, label: 'go' })
+    expect(d.nodes[0].accent).toBe(true)
+    expect(d.nodes[1].y).toBe(-23) // b's centre lined up with a's
+
+    fireEvent.keyDown(document.body, { key: 'Meta' })
+    select('c')
+    fireEvent.keyUp(document.body, { key: 'Meta' })
+    click('Straighten')
+    ;[d] = await saved()
+    expect(d.nodes[2].y).toBe(2) // c lined up with a (the leftmost of the selection)
+  })
+
+  test('dragging from one dot to another connects them', async () => {
+    const { node, saved } = setup({ kind: 'flowchart', edges: [],
+      nodes: [{ id: 'a', shape: 'process', label: 'A', x: 0, y: 0 }, { id: 'b', shape: 'process', label: 'B', x: 400, y: 0 }] })
+    const from = node('a').querySelector('[data-handleid="r"]')!, to = node('b').querySelector('[data-handleid="l"]')!
+    const at = vi.fn(() => from as Element)
+    document.elementFromPoint = at
+    fireEvent.mouseDown(from, { button: 0, clientX: 1, clientY: 1 })
+    at.mockReturnValue(to)
+    fireEvent.mouseMove(document, { clientX: 200, clientY: 1 })
+    fireEvent.mouseUp(document, { clientX: 200, clientY: 1 })
+    const [d] = await saved()
+    expect(d.edges).toMatchObject([{ from: 'a', to: 'b', fromSide: 'r', toSide: 'l' }])
+  })
+})

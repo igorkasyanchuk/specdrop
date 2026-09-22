@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
+import { useContext } from 'react'
+
+vi.mock('./task.tsx', () => ({ TaskPage: ({ id, template }: { id: string; template?: boolean }) => <p>{template ? 'template' : 'task'} {id}</p> }))
+vi.mock('./pages.tsx', async () => {
+  const { MeContext } = await import('./shell.tsx')
+  return {
+    Admin: () => <p>admin</p>,
+    Login: () => <p>login</p>,
+    ProjectPage: ({ id }: { id: string }) => <p>project {id}</p>,
+    Projects: () => <p>projects {useContext(MeContext)?.email}</p>,
+    Templates: () => <p>templates</p>,
+  }
+})
+
+const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
+const user = { id: 'u1', email: 'ann@x.io', admin: 1 }
+
+afterEach(() => { vi.unstubAllGlobals(); document.getElementById('root')?.remove() })
+
+const visit = async (pathname: string, me: typeof user | null = user) => {
+  const replace = vi.fn()
+  vi.stubGlobal('location', { pathname, replace, origin: 'http://x' })
+  vi.stubGlobal('fetch', vi.fn(async () => me ? res({ user: me }) : res({ error: 'no' }, 401)))
+  const { App } = await import('./main.tsx')
+  const r = render(<App />)
+  expect(r.container.innerHTML).toBe('')
+  await act(async () => {})
+  return { ...r, replace }
+}
+
+describe('App routing', () => {
+  it.each([
+    ['/', 'projects ann@x.io'],
+    ['/login', 'login'],
+    ['/p/abc-1', 'project abc-1'],
+    ['/t/t-1', 'task t-1'],
+    ['/templates', 'templates'],
+    ['/templates/tp1', 'template tp1'],
+    ['/admin', 'admin'],
+  ])('%s → %s', async (path, text) => {
+    await visit(path)
+    screen.getByText(text)
+  })
+
+  it('unknown path → 404', async () => {
+    await visit('/nope')
+    screen.getByText('404')
+  })
+
+  it('public task works logged out', async () => {
+    await visit('/t/t-2', null)
+    screen.getByText('task t-2')
+  })
+
+  it('login page works logged out', async () => {
+    await visit('/login', null)
+    screen.getByText('login')
+  })
+
+  it('private pages redirect to /login when logged out', async () => {
+    const { replace, container } = await visit('/', null)
+    expect(replace).toHaveBeenCalledWith('/login')
+    expect(container.innerHTML).toBe('')
+  })
+
+  it('mounts into #root when present', async () => {
+    vi.resetModules()
+    const root = document.createElement('div')
+    root.id = 'root'
+    document.body.append(root)
+    vi.stubGlobal('location', { pathname: '/login', replace() {} })
+    vi.stubGlobal('fetch', vi.fn(async () => res({ user })))
+    await act(async () => { await import('./main.tsx') })
+    await act(async () => {})
+    expect(root.textContent).toBe('login')
+  })
+})

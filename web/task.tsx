@@ -110,31 +110,34 @@ function RunView({ run }: { run: Run }) {
   )
 }
 
+// untrusted JSON: an object where text belongs would crash the whole page
+const str = (v: unknown) => (v == null ? '' : String(v))
+
 function OutputItem({ item: { kind, data, created_at } }: { item: Item }) {
   switch (kind) {
     case 'log':
-      return <div className="log"><time>{new Date(created_at).toLocaleTimeString()}</time>{data.text}</div>
+      return <div className="log"><time>{new Date(created_at).toLocaleTimeString()}</time>{str(data.text)}</div>
     case 'markdown':
-      return <div className="md"><Markdown remarkPlugins={[remarkGfm]}>{String(data.text ?? '')}</Markdown></div>
+      return <div className="md"><Markdown remarkPlugins={[remarkGfm]}>{str(data.text)}</Markdown></div>
     case 'link':
-      return <a className="out-link" href={data.url} target="_blank" rel="noopener noreferrer">↗ {data.title || data.url}</a>
+      return <a className="out-link" href={data.url} target="_blank" rel="noopener noreferrer">↗ {str(data.title) || str(data.url)}</a>
     case 'image':
       return (
         <figure className="out-image">
-          <a href={data.url} target="_blank" rel="noopener noreferrer"><img src={data.url} alt={data.caption || data.name} /></a>
-          {(data.caption || data.name) && <figcaption>{data.caption || data.name}</figcaption>}
+          <a href={data.url} target="_blank" rel="noopener noreferrer"><img src={data.url} alt={str(data.caption) || str(data.name)} /></a>
+          {(data.caption || data.name) && <figcaption>{str(data.caption) || str(data.name)}</figcaption>}
         </figure>
       )
     case 'file':
-      return <a className="out-file" href={data.url} download={data.name}>⤓ {data.name} <span className="muted">{data.size < 1024 ? `${data.size} B` : `${Math.round(data.size / 1024)} KB`}</span></a>
+      return <a className="out-file" href={data.url} download={str(data.name)}>⤓ {str(data.name)} <span className="muted">{data.size < 1024 ? `${data.size} B` : `${Math.round(data.size / 1024)} KB`}</span></a>
     case 'diagram':
       return <div className="out-diagram"><DiagramView value={data.diagram} /></div>
     case 'html':
       return (
         <details className="out-html" open>
-          <summary>{data.title || 'HTML'}</summary>
+          <summary>{str(data.title) || 'HTML'}</summary>
           {/* no allow-same-origin: AI-written HTML can't touch this site's cookies or API */}
-          <iframe sandbox="allow-scripts allow-popups" srcDoc={String(data.html ?? '')} title={data.title || 'HTML output'} />
+          <iframe sandbox="allow-scripts allow-popups" srcDoc={str(data.html)} title={str(data.title) || 'HTML output'} />
         </details>
       )
     default:
