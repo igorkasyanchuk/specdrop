@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TaskPage } from './task.tsx'
-import { CopyButton, Status } from './ui.tsx'
+import { CopyButton, Logo, Status } from './ui.tsx'
 import { api, fmtDate, taskLink } from './api.ts'
 import './styles.css'
 
@@ -32,16 +32,19 @@ function Home() {
   return (
     <main className="page">
       <nav className="topbar">
-        <span className="eyebrow">Tasks for AI agents</span>
+        <Logo href="/" />
+        <span className="eyebrow">specs for ai agents</span>
         <span className="grow" />
-        <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>Log out</button>
+        <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
       </nav>
       <header className="task-head">
-        <h1>specdrop</h1>
-        <button className="primary" onClick={create}>+ New task</button>
+        <h1>tasks</h1>
+        <button className="primary" onClick={create}>+ new task</button>
       </header>
-      <input className="search" placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
-      {rows === null ? <p className="muted">Loading…</p> : rows.length === 0 ? <p className="empty">No tasks yet.</p> : (
+      <div className="search-wrap">
+        <input className="search" placeholder="grep tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {rows === null ? <p className="muted">Loading…</p> : rows.length === 0 ? <p className="empty">no tasks yet — hit “new task”.</p> : (
         <ul className="task-list">
           {rows.map((r) => (
             <li key={r.id}>
@@ -49,17 +52,17 @@ function Home() {
               <Status value={r.status} />
               <span className="mono muted when">{fmtDate(r.updated_at)}</span>
               <span className="actions">
-                <CopyButton label="Copy link" text={taskLink(r.id)} />
-                <button onClick={() => remove(r)}>Delete</button>
+                <CopyButton label="copy link" text={taskLink(r.id)} />
+                <button onClick={() => remove(r)}>delete</button>
               </span>
             </li>
           ))}
         </ul>
       )}
       <section className="install">
-        <p className="eyebrow section-label">Install the agent skill</p>
+        <p className="eyebrow section-label">install the agent skill</p>
         <pre>{install}</pre>
-        <p className="hint">Installs into <code>~/.claude/skills/specdrop</code>. <a href="/skill/SKILL.md" target="_blank">View SKILL.md</a> <CopyButton label="Copy command" text={install} /></p>
+        <p className="hint">Installs into <code>~/.claude/skills/specdrop</code>. <a href="/skill/SKILL.md" target="_blank">View SKILL.md</a> <CopyButton label="copy" text={install} /></p>
       </section>
     </main>
   )
@@ -74,10 +77,11 @@ function Login() {
   }
   return (
     <main className="page login">
-      <h1>specdrop</h1>
+      <Logo />
+      <p>admin login</p>
       <form onSubmit={submit}>
-        <input type="password" autoFocus placeholder="Admin password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <button className="primary" type="submit">Log in</button>
+        <input type="password" autoFocus placeholder="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <button className="primary" type="submit">log in</button>
       </form>
       {error && <p className="error">{error}</p>}
     </main>

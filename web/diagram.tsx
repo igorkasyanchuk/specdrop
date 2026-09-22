@@ -1,22 +1,24 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Position, NodeResizer,
-  ConnectionMode, MarkerType, addEdge, useNodesState, useEdgesState, useReactFlow, getNodesBounds, getViewportForBounds,
+  ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Position, NodeResizer, BaseEdge,
+  EdgeLabelRenderer, ConnectionMode, MarkerType, SelectionMode, addEdge, getSmoothStepPath, useNodesState, useEdgesState,
+  useReactFlow, getNodesBounds, getViewportForBounds,
 } from '@xyflow/react'
-import type { Node, Edge, NodeProps, Connection } from '@xyflow/react'
+import type { Node, Edge, NodeProps, EdgeProps, Connection, XYPosition } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { toPng } from 'html-to-image'
 import type { Diagram, DiagramEdge } from '../server/markdown.ts'
 
 export type { Diagram }
 
-export const KINDS: Record<string, { title: string; shapes: string[] }> = {
-  flowchart: { title: 'Flowchart', shapes: ['terminal', 'process', 'decision', 'io', 'note'] },
-  architecture: { title: 'Architecture', shapes: ['service', 'database', 'queue', 'external', 'zone'] },
-  state: { title: 'State machine', shapes: ['initial', 'state', 'final'] },
-  er: { title: 'ER / data model', shapes: ['entity'] },
-  swimlane: { title: 'Swimlane', shapes: ['lane', 'process', 'decision', 'terminal'] },
+// def: shape added by double-clicking empty canvas
+export const KINDS: Record<string, { title: string; shapes: string[]; def: string }> = {
+  flowchart: { title: 'Flowchart', shapes: ['terminal', 'process', 'decision', 'io', 'note'], def: 'process' },
+  architecture: { title: 'Architecture', shapes: ['service', 'database', 'queue', 'external', 'zone'], def: 'service' },
+  state: { title: 'State machine', shapes: ['initial', 'state', 'final'], def: 'state' },
+  er: { title: 'ER / data model', shapes: ['entity'], def: 'entity' },
+  swimlane: { title: 'Swimlane', shapes: ['lane', 'process', 'decision', 'terminal'], def: 'process' },
 }
 
 const SIZE: Record<string, [number, number]> = {
@@ -42,7 +44,7 @@ const OUTLINE: Record<string, React.ReactNode> = {
 }
 
 type NData = { shape: string; label: string; sub?: string; tag?: string; accent?: boolean }
-type EData = { dashed?: boolean; accent?: boolean }
+type EData = { dashed?: boolean; accent?: boolean; editing?: boolean }
 type FNode = Node<NData, 'shape'>
 type FEdge = Edge<EData>
 
@@ -53,7 +55,12 @@ function ShapeNode({ id, data, selected }: NodeProps<FNode>) {
   const [editing, setEditing] = useState(false)
   const s = data.shape
   return (
-    <div className={`sd-node sd-${s}${data.accent ? ' accent' : ''}`} onDoubleClick={() => !readOnly && !NO_TEXT.includes(s) && setEditing(true)}>
+    <div className={`sd-node sd-${s}${data.accent ? ' accent' : ''}`} onDoubleClick={(e) => {
+      if (readOnly || NO_TEXT.includes(s)) return
+      if (CONTAINERS.includes(s) && !(e.target as Element).closest('.sd-label')) return // canvas adds a node inside
+      e.stopPropagation()
+      setEditing(true)
+    }}>
       {!readOnly && <NodeResizer isVisible={selected} minWidth={16} minHeight={16} />}
       {OUTLINE[s] && <svg className="sd-outline" viewBox="0 0 100 100" preserveAspectRatio="none">{OUTLINE[s]}</svg>}
       {editing ? <EditForm id={id} data={data} done={() => setEditing(false)} /> : <>
@@ -91,11 +98,42 @@ function EditForm({ id, data, done }: { id: string; data: NData; done: () => voi
 
 const nodeTypes = { shape: ShapeNode }
 
+function LabelEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, label, data, style, markerEnd }: EdgeProps<FEdge>) {
+  const readOnly = useContext(ReadOnly)
+  const { setEdges } = useReactFlow<FNode, FEdge>()
+  const [path, x, y] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, borderRadius: 6 })
+  const editing = !readOnly && data?.editing
+  const set = (patch: Partial<FEdge>) => setEdges((es) => es.map((e) => (e.id === id ? { ...e, ...patch, data: { ...e.data, editing: false } } : e)))
+  return (
+    <>
+      <BaseEdge path={path} style={style} markerEnd={markerEnd} interactionWidth={18} />
+      {(label || editing) && (
+        <EdgeLabelRenderer>
+          <div className={`sd-edge-label nodrag nopan${data?.accent ? ' accent' : ''}`}
+            style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
+            onDoubleClick={() => !readOnly && setEdges((es) => es.map((e) => (e.id === id ? { ...e, data: { ...e.data, editing: true } } : e)))}>
+            {editing
+              ? <input autoFocus defaultValue={(label as string) ?? ''} placeholder="label"
+                  onBlur={(e) => set({ label: e.target.value.trim() || undefined })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                    if (e.key === 'Escape') { e.currentTarget.value = (label as string) ?? ''; e.currentTarget.blur() }
+                  }} />
+              : label}
+          </div>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  )
+}
+
+const edgeTypes = { label: LabelEdge }
+
 const edgeLook = (d: EData) => ({
-  type: 'smoothstep',
+  type: 'label',
   data: d,
-  style: { stroke: d.accent ? 'var(--accent)' : 'var(--muted)', strokeWidth: d.accent ? 1.6 : 1.2, strokeDasharray: d.dashed ? '5 4' : undefined },
-  markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: d.accent ? 'var(--accent)' : 'var(--muted)' },
+  style: { stroke: d.accent ? 'var(--accent)' : 'var(--edge)', strokeWidth: d.accent ? 1.6 : 1.2, strokeDasharray: d.dashed ? '5 4' : undefined },
+  markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: d.accent ? 'var(--accent)' : 'var(--edge)' },
 })
 
 function newNode(shape: string, x: number, y: number, id = crypto.randomUUID().slice(0, 8)): FNode {
@@ -170,6 +208,43 @@ function fromFlow(kind: string, nodes: FNode[], edges: FEdge[]): Diagram {
   }
 }
 
+const dims = (n: FNode) => ({ w: n.width ?? n.measured?.width ?? 0, h: n.height ?? n.measured?.height ?? 0 })
+const mid = (n: FNode) => ({ x: n.position.x + dims(n).w / 2, y: n.position.y + dims(n).h / 2 })
+
+// Move nodes so connected handles share an axis and smoothstep arrows draw as one straight segment.
+// 2+ nodes selected: line them up on a row/column (whichever they already spread along), anchored on the first.
+// 1 node selected: align it to its first neighbour. Otherwise: align each selected arrow's target to its source.
+export function straightened(nodes: FNode[], edges: FEdge[]): FNode[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const moves = new Map<string, { x?: number; y?: number }>()
+  const align = (move: FNode, to: FNode) => {
+    const a = mid(to), b = mid(move)
+    moves.set(move.id, Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? { y: a.y } : { x: a.x })
+  }
+  const sel = nodes.filter((n) => n.selected && !CONTAINERS.includes(n.data.shape))
+  if (sel.length >= 2) {
+    const xs = sel.map((n) => mid(n).x), ys = sel.map((n) => mid(n).y)
+    const row = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys)
+    const anchor = sel.reduce((a, n) => ((row ? mid(n).x < mid(a).x : mid(n).y < mid(a).y) ? n : a))
+    for (const n of sel) moves.set(n.id, row ? { y: mid(anchor).y } : { x: mid(anchor).x })
+  } else if (sel.length === 1) {
+    const e = edges.find((e) => e.source === sel[0].id || e.target === sel[0].id)
+    const other = e && byId.get(e.source === sel[0].id ? e.target : e.source)
+    if (other) align(sel[0], other)
+  } else {
+    for (const e of edges.filter((e) => e.selected)) {
+      const s = byId.get(e.source), t = byId.get(e.target)
+      if (s && t) align(t, s)
+    }
+  }
+  return nodes.map((n) => {
+    const m = moves.get(n.id)
+    if (!m) return n
+    const { w, h } = dims(n)
+    return { ...n, position: { x: m.x != null ? m.x - w / 2 : n.position.x, y: m.y != null ? m.y - h / 2 : n.position.y } }
+  })
+}
+
 async function exportPng(nodes: FNode[]): Promise<Blob | null> {
   const el = document.querySelector<HTMLElement>('.sd-modal .react-flow__viewport')
   if (!el || !nodes.length) return null
@@ -210,13 +285,20 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
   const kind = KINDS[value.kind] ? value.kind : 'flowchart'
 
   const onConnect = useCallback((c: Connection) => setEdges((es) => addEdge({ ...c, ...edgeLook({}) }, es)), [setEdges])
-  const add = (shape: string) => {
+  const addAt = (shape: string, p: XYPosition) => {
     const [w, h] = SIZE[shape]
-    const r = document.querySelector('.sd-modal .react-flow')!.getBoundingClientRect()
-    const shift = (nodes.length % 8) * 24 // cascade so new nodes don't stack exactly
-    const p = rf.screenToFlowPosition({ x: r.x + r.width / 2 + shift, y: r.y + r.height / 2 + shift })
     setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { ...newNode(shape, p.x - w / 2, p.y - h / 2), selected: true }])
   }
+  const add = (shape: string) => {
+    const r = document.querySelector('.sd-modal .react-flow')!.getBoundingClientRect()
+    const shift = (nodes.length % 8) * 24 // cascade so new nodes don't stack exactly
+    addAt(shape, rf.screenToFlowPosition({ x: r.x + r.width / 2 + shift, y: r.y + r.height / 2 + shift }))
+  }
+  const editLabel = () => {
+    const e = edges.find((x) => x.selected)
+    if (e) setEdges((es) => es.map((x) => (x.id === e.id ? { ...x, data: { ...x.data, editing: true } } : x)))
+  }
+  const straighten = () => setNodes((ns) => straightened(ns, edges))
   const toggle = (key: 'accent' | 'dashed') => {
     if (key === 'accent') setNodes((ns) => ns.map((n) => (n.selected ? { ...n, data: { ...n.data, accent: !n.data.accent } } : n)))
     setEdges((es) => es.map((e) => (e.selected ? { ...e, ...edgeLook({ ...e.data, [key]: !e.data?.[key] }) } : e)))
@@ -234,19 +316,27 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
         <span className="sep" />
         <button onClick={() => toggle('accent')} title="Highlight selected nodes/edges">Accent</button>
         <button onClick={() => toggle('dashed')} title="Dashed selected edges">Dashed</button>
-        <span className="hint">Double-click to edit · drag from a dot to connect · Backspace deletes</span>
+        <button onClick={editLabel} title="Label the selected arrow (or double-click it)">Label</button>
+        <button onClick={straighten} title="Line up selected nodes, or the ends of selected arrows, so arrows run straight">Straighten</button>
+        <span className="hint">
+          dbl-click canvas <b>+{KINDS[kind].def}</b> · dbl-click node/arrow edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>Del</kbd> delete
+        </span>
         <span className="grow" />
         <button onClick={onCancel}>Cancel</button>
         <button className="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
       <ReactFlow
         nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
-        nodeTypes={nodeTypes} connectionMode={ConnectionMode.Loose} elevateNodesOnSelect={false}
-        onEdgeDoubleClick={(_, e) => {
-          const label = prompt('Arrow label', (e.label as string) ?? '')
-          if (label !== null) setEdges((es) => es.map((x) => (x.id === e.id ? { ...x, label } : x)))
+        nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose} elevateNodesOnSelect={false}
+        onEdgeDoubleClick={(_, e) => setEdges((es) => es.map((x) => (x.id === e.id ? { ...x, data: { ...x.data, editing: true } } : x)))}
+        onDoubleClick={(e) => {
+          const t = e.target as Element
+          const onCanvas = t.classList.contains('react-flow__pane') || (t.closest('.sd-zone, .sd-lane') && !t.closest('.sd-label'))
+          if (onCanvas) addAt(KINDS[kind].def, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }))
         }}
-        snapToGrid snapGrid={[8, 8]} deleteKeyCode={['Backspace', 'Delete']} fitView fitViewOptions={{ maxZoom: 1.2 }}
+        zoomOnDoubleClick={false} selectionOnDrag panOnDrag={[1, 2]} panOnScroll selectionMode={SelectionMode.Partial}
+        multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
+        snapToGrid snapGrid={[8, 8]} deleteKeyCode={['Backspace', 'Delete']} fitView={init.nodes.length > 0} fitViewOptions={{ maxZoom: 1.2 }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1} />
         <Controls showInteractive={false} />
@@ -264,7 +354,7 @@ export function DiagramView({ value }: { value: Diagram }) {
       <div className="sd-view" style={{ height }}>
         <ReactFlowProvider>
           <ReactFlow
-            nodes={nodes} edges={edges} nodeTypes={nodeTypes} connectionMode={ConnectionMode.Loose}
+            nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             fitView fitViewOptions={{ maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
             panOnDrag={false} zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} preventScrolling={false}
           >

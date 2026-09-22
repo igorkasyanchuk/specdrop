@@ -9,7 +9,8 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 ## Features
 
 - Block editor (BlockNote): headings, checklists, code, quotes, tables, images, file attachments — type `/`
-- Diagram blocks in five types — flowchart, architecture, state machine, ER, swimlane — drawn with drag & connect. Visual style from [diagram-design](https://github.com/cathrynlavery/diagram-design)
+- Diagram blocks in five types — flowchart, architecture, state machine, ER, swimlane: double-click to add, drag to connect, labelled arrows, one-click straighten, box-select + Del
+- Sketch blocks: freehand pen, lines, arrows, boxes, ellipses, text, eraser, undo
 - Every task has a public, unguessable link (UUID). The link gives read access and lets anyone post output
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live

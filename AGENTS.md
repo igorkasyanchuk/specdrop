@@ -19,10 +19,11 @@ server/markdown.ts     BlockNote JSON → Markdown for agents; shared Diagram/Ta
 server/markdown.test.ts
 web/main.tsx           Home (task list), Login, router
 web/task.tsx           task page: title/status, input editor, output runs, 5s polling
-web/editor.tsx         BlockNote setup, custom `diagram` block, slash menu items
-web/diagram.tsx        diagram editor/viewer, shapes, auto-layout, PNG export
+web/editor.tsx         BlockNote setup, `modalBlock` (diagram + sketch blocks), slash menu items
+web/diagram.tsx        diagram editor/viewer, shapes, labelled edges, straighten, auto-layout, PNG export
+web/sketch.tsx         freehand sketch editor/viewer (pen, line, arrow, box, ellipse, text, eraser), PNG export
 web/api.ts, web/ui.tsx small helpers
-web/styles.css         design tokens (palette/fonts from cathrynlavery/diagram-design)
+web/styles.css         design tokens: indie-terminal look, Geist + Geist Mono, one orange accent, light/dark
 skill/specdrop/SKILL.md  agent skill, served at /skill/SKILL.md, installed by /install.sh
 ```
 
@@ -50,6 +51,7 @@ Local dev data lives in `./data` (gitignored). The local admin password is whate
 - `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
 - `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
 - Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 50) and `MAX_TASK_MB` (default 500).
+- Sketch block data: `{w, h, shapes[{t: pen|line|arrow|rect|ellipse|text, c: palette key, w, p: number[], text?}]}`; agents get its PNG + any text.
 - Diagram format `{kind, nodes[{id, shape, label, sub?, tag?, accent?, x?, y?, w?, h?}], edges[{from, to, label?, dashed?, accent?, fromSide?, toSide?}]}`:
   - `kind` is one of `flowchart | architecture | state | er | swimlane`, with shapes per kind listed in `KINDS` in `web/diagram.tsx`;
   - nodes without `x`/`y` are auto-laid out.

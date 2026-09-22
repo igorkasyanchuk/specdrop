@@ -13,6 +13,7 @@ test('blocks to markdown', () => {
     { type: 'numberedListItem', content: [t('one')] },
     { type: 'numberedListItem', content: [t('two')] },
     { type: 'image', props: { url: '/files/a/b/c.png', name: 'c.png' } },
+    { type: 'sketch', props: { png: '/files/s.png', data: JSON.stringify({ shapes: [{ t: 'pen', p: [1, 2] }, { t: 'text', p: [0, 0], text: 'login' }] }) } },
     { type: 'diagram', props: { data: JSON.stringify({ kind: 'flowchart', nodes: [{ id: 'a', shape: 'process', label: 'A' }, { id: 'b', shape: 'decision', label: 'B?' }], edges: [{ from: 'a', to: 'b', label: 'go' }] }), png: '/files/d.png' } },
   ] as any, 'https://h')
   assert.equal(md, [
@@ -27,6 +28,8 @@ test('blocks to markdown', () => {
     '2. two',
     '',
     '![c.png](https://h/files/a/b/c.png)',
+    '',
+    'Sketch (hand drawing): https://h/files/s.png\nText in sketch: login',
     '',
     '```text\nDiagram type: flowchart\nNodes:\n- [process] A\n- [decision] B?\nEdges:\n- A -> B? : go\n```\nDiagram image: https://h/files/d.png',
   ].join('\n'))

@@ -70,6 +70,13 @@ function block(b: Block, depth: number, n: number, base: string): string {
       if (p.png) out += `\nDiagram image: ${base}${p.png}`
       break
     }
+    case 'sketch': {
+      let texts: string[] = []
+      try { texts = JSON.parse(p.data).shapes.filter((x: any) => x.t === 'text').map((x: any) => x.text) } catch {}
+      out = p.png ? `Sketch (hand drawing): ${base}${p.png}` : ''
+      if (out && texts.length) out += `\nText in sketch: ${texts.join(' · ')}`
+      break
+    }
     default: out = pad + text
   }
   const kids = childBlocks(b.children ?? [], depth + 1, base)

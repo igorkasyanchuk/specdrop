@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView } from './diagram.tsx'
 import { api, aiPrompt, copy, fmtDate, taskLink } from './api.ts'
-import { CopyButton, Status } from './ui.tsx'
+import { CopyButton, Logo, Status } from './ui.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
@@ -60,11 +60,11 @@ export function TaskPage({ id }: { id: string }) {
   return (
     <main className="page">
       <nav className="topbar">
-        {admin ? <a href="/" className="eyebrow">← specdrop</a> : <span className="eyebrow">specdrop</span>}
+        <Logo href={admin ? '/' : undefined} />
         <span className="grow" />
-        {admin && <span className={`save-state ${save}`}>{save === 'saving' ? 'Saving…' : save === 'error' ? 'Save failed' : 'Saved'}</span>}
-        <CopyButton label="Copy link" text={taskLink(id)} />
-        <CopyButton label="Copy prompt for AI" text={aiPrompt(id)} primary />
+        {admin && <span className={`save-state ${save}`}>{save === 'saving' ? 'saving…' : save === 'error' ? 'save failed' : 'saved'}</span>}
+        <CopyButton label="copy link" text={taskLink(id)} />
+        <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />
       </nav>
 
       <header className="task-head">
@@ -79,18 +79,18 @@ export function TaskPage({ id }: { id: string }) {
       </header>
 
       <section>
-        <p className="eyebrow section-label">Input</p>
+        <p className="eyebrow section-label">input</p>
         <div className="editor-wrap">
           <InputEditor taskId={id} initial={task.input} editable={admin} onChange={(input) => patch({ input })} />
         </div>
-        {admin && <p className="hint">Type <kbd>/</kbd> for blocks: headings, checklists, code, images, files, diagrams.</p>}
+        {admin && <p className="hint">type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch</p>}
       </section>
 
       <section>
-        <p className="eyebrow section-label">Output</p>
+        <p className="eyebrow section-label">output</p>
         {runs.length === 0
           ? <div className="empty">
-              No runs yet. Give your AI agent this prompt:
+              no runs yet. give your agent this prompt:
               <pre onClick={() => copy(aiPrompt(id))}>{aiPrompt(id)}</pre>
             </div>
           : [...runs].reverse().map((r) => <RunView key={r.id} run={r} />)}
@@ -103,11 +103,15 @@ function RunView({ run }: { run: Run }) {
   return (
     <article className="run">
       <header>
+        <span className="run-id">run {run.id.slice(0, 7)}</span>
         <Status value={run.status} />
+        <span className="grow" />
         <span className="mono muted">{fmtDate(run.created_at)}{run.finished_at && ` → ${fmtDate(run.finished_at)}`}</span>
       </header>
-      {run.summary && <p className="run-summary">{run.summary}</p>}
-      {run.items.map((it) => <OutputItem key={it.id} item={it} />)}
+      <div className="run-body">
+        {run.summary && <p className="run-summary">{run.summary}</p>}
+        {run.items.map((it) => <OutputItem key={it.id} item={it} />)}
+      </div>
     </article>
   )
 }
