@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TaskPage } from './task.tsx'
-import { CopyButton, ErrorBoundary, ErrorPage, Logo, Status } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, Status } from './ui.tsx'
 import { api, createTask, fmtDate, taskLink } from './api.ts'
 import './styles.css'
 
@@ -55,9 +55,8 @@ function List({ templates = false }: { templates?: boolean }) {
     const { id } = await api<{ id: string }>('/api/templates', { method: 'POST' })
     location.href = href(id)
   }
+  const [deleting, setDeleting] = useState<Row | null>(null)
   const remove = async (r: Row) => {
-    const note = templates ? ' Tasks already created from it are not affected.' : ''
-    if (!confirm(`Delete "${r.title || `Untitled ${noun}`}" and all its files? This cannot be undone.${note}`)) return
     await api(`/api/tasks/${r.id}`, { method: 'DELETE' })
     setRows((rs) => rs!.filter((x) => x.id !== r.id))
   }
@@ -95,11 +94,19 @@ function List({ templates = false }: { templates?: boolean }) {
                 {templates
                   ? <button onClick={() => createTask(r.id)}>use</button>
                   : <CopyButton label="copy link" text={taskLink(r.id)} />}
-                <button onClick={() => remove(r)}>delete</button>
+                <button onClick={() => setDeleting(r)}>delete</button>
               </span>
             </li>
           ))}
         </ul>
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title={`delete “${deleting.title || `Untitled ${noun}`}”?`}
+          body={`Its blocks and uploaded files are removed for good.${templates ? ' Tasks already created from it keep their copy.' : ' The shared link stops working.'}`}
+          action={`delete ${noun}`}
+          onConfirm={() => remove(deleting)}
+          onClose={() => setDeleting(null)} />
       )}
       {!templates && (
         <section className="install">

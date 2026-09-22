@@ -134,6 +134,19 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .login input { flex: 1; padding: 8px 10px; font-family: var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; outline: none; }
 .login input:focus { border-color: var(--accent); }
 
+/* confirm dialog */
+dialog.confirm {
+  width: min(420px, calc(100vw - 32px)); padding: 20px; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+}
+dialog.confirm::backdrop { background: rgba(0, 0, 0, 0.55); }
+.confirm-title { margin: 0 0 8px; font: 600 15px var(--mono); }
+.confirm-title::before { content: '! '; color: var(--bad); }
+.confirm-body { margin: 0; color: var(--soft); font-size: 14px; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
+button.danger:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
 /* ⋯ menu */
 .menu { position: relative; }
 .menu > button { font-size: 16px; line-height: 1; padding: 5px 10px; letter-spacing: 0.1em; }

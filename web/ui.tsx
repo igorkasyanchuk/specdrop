@@ -1,4 +1,4 @@
-import { Component, useState } from 'react'
+import { Component, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { copy } from './api.ts'
 
@@ -52,4 +52,30 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   state = { error: null as Error | null }
   static getDerivedStateFromError(error: Error) { return { error } }
   render() { return this.state.error ? <ErrorPage code={500} detail={this.state.error.message} /> : this.props.children }
+}
+
+// In-page confirm: window.confirm() is silently suppressed in some embedded browsers (returns false, no dialog).
+export function ConfirmDialog({ title, body, action, onConfirm, onClose }: {
+  title: string; body: string; action: string; onConfirm: () => Promise<void>; onClose: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { ref.current?.showModal() }, [])
+  const confirm = async () => {
+    setBusy(true)
+    try { await onConfirm(); onClose() } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+  return (
+    <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); if (!busy) onClose() }}
+      onClick={(e) => { if (e.target === ref.current && !busy) onClose() }}>
+      <p className="confirm-title">{title}</p>
+      <p className="confirm-body">{body}</p>
+      {error && <p className="error">{error}</p>}
+      <div className="confirm-actions">
+        <button autoFocus disabled={busy} onClick={onClose}>cancel</button>
+        <button className="danger" disabled={busy} onClick={confirm}>{busy ? 'working…' : action}</button>
+      </div>
+    </dialog>
+  )
 }
