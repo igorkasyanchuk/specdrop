@@ -18,6 +18,12 @@ export async function upload(taskId: string, file: File): Promise<{ url: string;
   return data
 }
 
+// template id → new task with its title, blocks and files
+export async function createTask(template?: string) {
+  const { id } = await api<{ id: string }>('/api/tasks', { method: 'POST', body: template ? { template } : undefined })
+  location.href = `/t/${id}`
+}
+
 export const taskLink = (id: string) => `${location.origin}/t/${id}`
 export const aiPrompt = (id: string) => `Use the specdrop skill to do this task and report results back to it: ${taskLink(id)}`
 export const copy = (text: string) => navigator.clipboard.writeText(text)

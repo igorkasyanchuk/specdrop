@@ -14,6 +14,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Every task has a public, unguessable link (UUID). The link gives read access and lets anyone post output
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
+- Templates: reusable specs (blocks + files); start a task from one via the ⋯ menu
 - One admin (password from env) creates and edits tasks
 
 ## Run
@@ -58,7 +59,7 @@ Public (anyone with the task id):
 | `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x` |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
 
-Admin (cookie): `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:id`.
+Admin (cookie): `GET/POST /api/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id` (tasks and templates).
 
 Uploaded files are served with `Content-Security-Policy: sandbox`, and HTML output is rendered in a sandboxed iframe without same-origin access, so anything an agent posts can't run as the site.
 

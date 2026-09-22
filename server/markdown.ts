@@ -9,7 +9,7 @@ export type Diagram = { kind: string; nodes: DiagramNode[]; edges: DiagramEdge[]
 
 export type Item = { id: number; kind: string; data: any; created_at: string }
 export type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
-export type Task = { id: string; title: string; status: string; input: Block[]; created_at: string; updated_at: string }
+export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; created_at: string; updated_at: string }
 
 function inline(content: Inline[] | undefined): string {
   if (!Array.isArray(content)) return ''

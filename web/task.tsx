@@ -3,7 +3,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView } from './diagram.tsx'
-import { api, aiPrompt, copy, fmtDate, taskLink } from './api.ts'
+import { api, aiPrompt, copy, createTask, fmtDate, taskLink } from './api.ts'
 import { CopyButton, ErrorPage, Logo, Status } from './ui.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
@@ -12,7 +12,8 @@ type Task = { id: string; title: string; status: string; input: unknown[] }
 
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
 
-export function TaskPage({ id }: { id: string }) {
+// template: same editor for /templates/:id — no status, sharing or output
+export function TaskPage({ id, template = false }: { id: string; template?: boolean }) {
   const [task, setTask] = useState<Task | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
   const [admin, setAdmin] = useState(false)
@@ -33,9 +34,9 @@ export function TaskPage({ id }: { id: string }) {
       setTask((t) => (t ? { ...t, status: d.task.status } : d.task))
     }).catch((e) => { if (alive && !loaded.current) setError(e) }) // later poll failures: keep showing the page
     load()
-    const t = setInterval(() => !document.hidden && load(), 5000)
+    const t = template ? undefined : setInterval(() => !document.hidden && load(), 5000)
     return () => { alive = false; clearInterval(t) }
-  }, [id])
+  }, [id, template])
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (Object.keys(pending.current).length) e.preventDefault() }
@@ -63,21 +64,27 @@ export function TaskPage({ id }: { id: string }) {
     <main className="page">
       <nav className="topbar">
         <Logo href={admin ? '/' : undefined} />
+        {template && <a href="/templates" className="eyebrow">← templates</a>}
         <span className="grow" />
         {admin && <span className={`save-state ${save}`}>{save === 'saving' ? 'saving…' : save === 'error' ? 'save failed' : 'saved'}</span>}
-        <CopyButton label="copy link" text={taskLink(id)} />
-        <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />
+        {template
+          ? <button className="primary" onClick={() => createTask(id)}>use template →</button>
+          : <>
+              <CopyButton label="copy link" text={taskLink(id)} />
+              <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />
+            </>}
       </nav>
 
+      {template && <p className="eyebrow template-tag">template · new tasks copy its title and blocks</p>}
       <header className="task-head">
         {admin
-          ? <input className="title-input" placeholder="Untitled task" value={task.title} onChange={(e) => patch({ title: e.target.value })} />
+          ? <input className="title-input" placeholder={template ? 'Untitled template' : 'Untitled task'} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
           : <h1>{task.title || 'Untitled task'}</h1>}
-        {admin
+        {!template && (admin
           ? <select className="status-select" value={task.status} onChange={(e) => patch({ status: e.target.value }, 0)}>
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
             </select>
-          : <Status value={task.status} />}
+          : <Status value={task.status} />)}
       </header>
 
       <section>
@@ -88,7 +95,7 @@ export function TaskPage({ id }: { id: string }) {
         {admin && <p className="hint">type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch</p>}
       </section>
 
-      <section>
+      {!template && <section>
         <p className="eyebrow section-label">output</p>
         {runs.length === 0
           ? <div className="empty">
@@ -96,7 +103,7 @@ export function TaskPage({ id }: { id: string }) {
               <pre onClick={() => copy(aiPrompt(id))}>{aiPrompt(id)}</pre>
             </div>
           : [...runs].reverse().map((r) => <RunView key={r.id} run={r} />)}
-      </section>
+      </section>}
     </main>
   )
 }

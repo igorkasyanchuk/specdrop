@@ -17,7 +17,7 @@ Task specs for AI agents. The admin writes a Notion-like spec (text, checklists,
 server/index.ts        all routes, DB schema, auth, uploads, static serving
 server/markdown.ts     BlockNote JSON → Markdown for agents; shared Diagram/Task/Run types
 server/markdown.test.ts
-web/main.tsx           Home (task list), Login, router
+web/main.tsx           List (tasks or templates), ⋯ template menu, Login, router
 web/task.tsx           task page: title/status, input editor, output runs, 5s polling
 web/editor.tsx         BlockNote setup, `modalBlock` (diagram + sketch blocks), slash menu items
 web/diagram.tsx        diagram editor/viewer, shapes, labelled edges, straighten, auto-layout, PNG export
@@ -47,7 +47,8 @@ Local dev data lives in `./data` (gitignored). The local admin password is whate
 
 ## Domain model
 
-- `tasks(id uuid, title, status, input JSON, …)`. `status` is one of `draft | ready | in_progress | done | failed`. `input` is the BlockNote document.
+- `tasks(id uuid, title, status, input JSON, template 0|1, …)`. `status` is one of `draft | ready | in_progress | done | failed`. `input` is the BlockNote document.
+- **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), admin-only (public routes 404 them), listed at `/api/templates`. `POST /api/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.
 - `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
 - `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
 - Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 50) and `MAX_TASK_MB` (default 500).

@@ -92,6 +92,7 @@ input, textarea { font: inherit; color: inherit; }
 .task-head h1 { flex: 1; }
 .title-input { flex: 1; min-width: 0; background: none; border: none; outline: none; padding: 0; }
 .title-input::placeholder { color: var(--soft); }
+.title-input:focus-visible { outline: none; }
 .save-state { font: 11px var(--mono); color: var(--soft); margin-right: 4px; }
 .save-state::before { content: '● '; color: var(--ok); }
 .save-state.saving::before { color: var(--accent); }
@@ -133,6 +134,21 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .login form { display: flex; gap: 8px; margin-top: 20px; }
 .login input { flex: 1; padding: 8px 10px; font-family: var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; outline: none; }
 .login input:focus { border-color: var(--accent); }
+
+/* ⋯ menu */
+.menu { position: relative; }
+.menu > button { font-size: 16px; line-height: 1; padding: 5px 10px; letter-spacing: 0.1em; }
+.menu-pop {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 240px; max-height: 60vh; overflow-y: auto;
+  display: flex; flex-direction: column; padding: 6px; background: var(--paper);
+  border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+}
+.menu-pop button, .menu-pop a { text-align: left; border: none; border-radius: 3px; padding: 7px 10px; font: 13px var(--mono); color: var(--ink); text-decoration: none; background: none; }
+.menu-pop button:hover, .menu-pop a:hover { background: var(--surface); color: var(--accent); }
+.menu-pop a { margin-top: 4px; padding-top: 9px; border-top: 1px dashed var(--line); border-radius: 0; color: var(--soft); }
+.menu-head, .menu-note { margin: 0; padding: 6px 10px; font: 11px var(--mono); color: var(--soft); }
+.menu-head::before { content: '// '; color: var(--accent); }
+.template-tag { margin: 0 0 10px; color: var(--accent); }
 
 /* 404 / 500 */
 .error-page .error-code { font: 700 clamp(88px, 18vw, 160px)/1 var(--mono); letter-spacing: -0.06em; margin: 8vh 0 12px; color: var(--ink); }

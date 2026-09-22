@@ -39,6 +39,9 @@ db.exec(`
   create index if not exists runs_task on runs(task_id);
   create index if not exists items_run on items(run_id);
 `)
+// Templates are tasks with template = 1: same editor and uploads, admin-only, never public.
+if (!(db.prepare('pragma table_info(tasks)').all() as { name: string }[]).some((col) => col.name === 'template'))
+  db.exec('alter table tasks add column template integer not null default 0')
 
 const TASK_STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
 const RUN_STATUSES = ['in_progress', 'done', 'failed']
@@ -126,15 +129,34 @@ const admin = async (c: Context, next: () => Promise<void>) => {
   await next()
 }
 
-app.get('/api/tasks', admin, (c) => {
+const list = (template: number) => (c: Context) => {
   const q = `%${c.req.query('q') ?? ''}%`
   return c.json(db.prepare(`select id, title, status, created_at, updated_at from tasks
-    where title like ? order by created_at desc`).all(q))
+    where template = ? and title like ? order by created_at desc`).all(template, q))
+}
+app.get('/api/tasks', admin, list(0))
+app.get('/api/templates', admin, list(1))
+
+// body.template: id of a template to copy title, blocks and files from
+app.post('/api/tasks', admin, async (c) => {
+  const body = await c.req.json<{ template?: string }>().catch(() => ({} as { template?: string }))
+  const id = randomUUID()
+  let title = '', input = '[]'
+  if (body.template) {
+    const tpl = getTask(body.template)
+    if (!tpl?.template) return c.json({ error: 'Template not found' }, 404)
+    const src = path.join(UPLOADS, tpl.id)
+    if (fs.existsSync(src)) fs.cpSync(src, path.join(UPLOADS, id), { recursive: true })
+    title = tpl.title
+    input = JSON.stringify(tpl.input).replaceAll(`/files/${tpl.id}/`, `/files/${id}/`)
+  }
+  db.prepare('insert into tasks (id, title, input, created_at, updated_at) values (?, ?, ?, ?, ?)').run(id, title, input, now(), now())
+  return c.json({ id })
 })
 
-app.post('/api/tasks', admin, (c) => {
+app.post('/api/templates', admin, (c) => {
   const id = randomUUID()
-  db.prepare('insert into tasks (id, created_at, updated_at) values (?, ?, ?)').run(id, now(), now())
+  db.prepare('insert into tasks (id, template, created_at, updated_at) values (?, 1, ?, ?)').run(id, now(), now())
   return c.json({ id })
 })
 
@@ -157,30 +179,30 @@ app.delete('/api/tasks/:id', admin, (c) => {
   return c.json({ ok: true })
 })
 
-// ---------- public: anyone with the task link ----------
-const task = (c: Context) => {
+// ---------- public: anyone with the task link (templates: admin only) ----------
+const task = async (c: Context) => {
   const t = getTask(c.req.param('id')!)
-  if (!t) throw new HttpError(404, 'Task not found')
+  if (!t || (t.template && !(await isAdmin(c)))) throw new HttpError(404, 'Task not found')
   return t
 }
 
-app.get('/api/tasks/:id', async (c) => c.json({ task: task(c), runs: getRuns(c.req.param('id')), admin: await isAdmin(c) }))
+app.get('/api/tasks/:id', async (c) => c.json({ task: await task(c), runs: getRuns(c.req.param('id')), admin: await isAdmin(c) }))
 
-app.get('/api/tasks/:id/md', (c) => {
-  const t = task(c)
+app.get('/api/tasks/:id/md', async (c) => {
+  const t = await task(c)
   c.header('content-type', 'text/markdown; charset=utf-8')
   return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
 })
 
 app.post('/api/tasks/:id/files', bodyLimit({ maxSize: MAX_FILE + 1024 * 1024 }), async (c) => {
-  const t = task(c)
+  const t = await task(c)
   const { file } = await c.req.parseBody()
   if (!(file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
   return c.json(await saveFile(t.id, file))
 })
 
 app.post('/api/tasks/:id/runs', async (c) => {
-  const t = task(c)
+  const t = await task(c)
   const body = await c.req.json<{ summary?: string }>().catch(() => ({} as { summary?: string }))
   const id = randomUUID()
   db.prepare('insert into runs (id, task_id, summary, created_at) values (?, ?, ?, ?)').run(id, t.id, String(body.summary ?? ''), now())
@@ -195,7 +217,7 @@ const run = (c: Context, taskId: string) => {
 }
 
 app.patch('/api/tasks/:id/runs/:runId', async (c) => {
-  const t = task(c)
+  const t = await task(c)
   const r = run(c, t.id)
   const body = await c.req.json<{ status?: string; summary?: string }>()
   if (body.status && !RUN_STATUSES.includes(body.status)) return c.json({ error: `status must be one of ${RUN_STATUSES}` }, 400)
@@ -207,7 +229,7 @@ app.patch('/api/tasks/:id/runs/:runId', async (c) => {
 })
 
 app.post('/api/tasks/:id/runs/:runId/items', bodyLimit({ maxSize: MAX_FILE + 1024 * 1024 }), async (c) => {
-  const t = task(c)
+  const t = await task(c)
   const r = run(c, t.id)
   let kind: string
   let data: Record<string, unknown>
@@ -267,7 +289,7 @@ app.get('/t/:id', async (c, next) => {
   const accept = c.req.header('accept') ?? ''
   if (accept.includes('text/html') && !accept.includes('text/markdown')) return next()
   const t = getTask(c.req.param('id'))
-  if (!t) return c.text('Task not found. Check the link — tasks can be deleted.', 404)
+  if (!t || t.template) return c.text('Task not found. Check the link — tasks can be deleted.', 404)
   c.header('content-type', 'text/markdown; charset=utf-8')
   return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
 })
@@ -278,8 +300,8 @@ app.use('/*', serveStatic({ root: DIST }))
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path
-  const task = p.match(/^\/t\/([\w-]+)$/)
-  const found = p === '/' || p === '/login' || (task && getTask(task[1]))
+  const page = p.match(/^\/(t|templates)\/([\w-]+)$/)
+  const found = ['/', '/login', '/templates'].includes(p) || (page && getTask(page[2])?.template === (page[1] === 'templates' ? 1 : 0))
   return c.html(fs.readFileSync(path.join(DIST, 'index.html'), 'utf8'), found ? 200 : 404)
 })
 
