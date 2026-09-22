@@ -1,6 +1,6 @@
 import { Component, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { copy } from './api.ts'
+import { api, copy } from './api.ts'
 
 export function Logo({ href }: { href?: string }) {
   const inner = <><span className="tilde">~/</span>specdrop<span className="cursor" /></>
@@ -79,3 +79,80 @@ export function ConfirmDialog({ title, body, action, onConfirm, onClose }: {
     </dialog>
   )
 }
+
+// Button + dropdown panel; closes on outside click and Esc.
+export function Popover({ label, title, className = '', children }: { label: ReactNode; title?: string; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    addEventListener('pointerdown', outside)
+    addEventListener('keydown', esc)
+    return () => { removeEventListener('pointerdown', outside); removeEventListener('keydown', esc) }
+  }, [open])
+  return (
+    <div className={`menu ${className}`} ref={ref}>
+      <button aria-label={title} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{label}</button>
+      {open && <div className="menu-pop" role="menu" onClick={(e) => { if ((e.target as Element).closest('a, button')) setOpen(false) }}>{children}</div>}
+    </div>
+  )
+}
+
+export function PasswordDialog({ userId, title, onClose }: { userId: string; title: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { ref.current?.showModal() }, [])
+  const submit = async (e: { preventDefault(): void }) => {
+    e.preventDefault()
+    setBusy(true)
+    try { await api(`/api/users/${userId}`, { method: 'PATCH', body: { password } }); onClose() } catch (err) { setError((err as Error).message); setBusy(false) }
+  }
+  return (
+    <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <form onSubmit={submit}>
+        <p className="confirm-title plain">{title}</p>
+        <input className="field" type="password" autoFocus minLength={8} required placeholder="new password (8+ chars)"
+          autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        {error && <p className="error">{error}</p>}
+        <div className="confirm-actions">
+          <button type="button" onClick={onClose}>cancel</button>
+          <button className="primary" disabled={busy}>{busy ? 'saving…' : 'save'}</button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+// Debounced PUT of partial fields; failed saves are kept and retried with the next change.
+export function useAutosave(url: string) {
+  const [state, setState] = useState<'saved' | 'saving' | 'error'>('saved')
+  const pending = useRef<Record<string, unknown>>({})
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (Object.keys(pending.current).length) e.preventDefault() }
+    addEventListener('beforeunload', warn)
+    return () => removeEventListener('beforeunload', warn)
+  }, [])
+  const save = (patch: Record<string, unknown>, delay = 700) => {
+    pending.current = { ...pending.current, ...patch }
+    setState('saving')
+    clearTimeout(timer.current)
+    timer.current = setTimeout(async () => {
+      const body = pending.current
+      pending.current = {}
+      try { await api(url, { method: 'PUT', body }); setState('saved') } catch {
+        pending.current = { ...body, ...pending.current }
+        setState('error')
+      }
+    }, delay)
+  }
+  return { save, state }
+}
+
+export const SaveState = ({ state }: { state: 'saved' | 'saving' | 'error' }) => (
+  <span className={`save-state ${state}`}>{state === 'saving' ? 'saving…' : state === 'error' ? 'save failed' : 'saved'}</span>
+)

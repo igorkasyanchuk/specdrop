@@ -1,0 +1,291 @@
+import { useContext, useEffect, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { api, createTask, fmtDate, taskLink } from './api.ts'
+import { MeContext, Shell } from './shell.tsx'
+import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, Popover, SaveState, Status, useAutosave } from './ui.tsx'
+
+type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number }
+
+// Debounced list loader with `q` search; `undefined` while loading, `null` when missing/forbidden.
+function useList<T>(url: (q: string) => string, q: string) {
+  const [data, setData] = useState<T | null | undefined>(undefined)
+  useEffect(() => {
+    const t = setTimeout(() => api<T>(url(q)).then(setData).catch(() => setData(null)), q ? 250 : 0)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q])
+  return [data, setData] as const
+}
+
+function Search({ q, setQ, noun }: { q: string; setQ: (q: string) => void; noun: string }) {
+  return (
+    <div className="search-wrap">
+      <input className="search" placeholder={`grep ${noun}…`} value={q} onChange={(e) => setQ(e.target.value)} />
+    </div>
+  )
+}
+
+function Rows({ rows, noun, href, meta, actions }: {
+  rows: Row[]; noun: string; href: (r: Row) => string; meta?: (r: Row) => ReactNode; actions: (r: Row) => ReactNode
+}) {
+  return (
+    <ul className="task-list">
+      {rows.map((r) => (
+        <li key={r.id}>
+          <a href={href(r)} className="task-title">
+            {r.title || <span className="muted">Untitled {noun}</span>}
+            {r.description && <span className="row-sub">{r.description}</span>}
+          </a>
+          {meta?.(r)}
+          <span className="mono muted when">{fmtDate(r.updated_at)}</span>
+          <span className="actions">{actions(r)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function useDelete(noun: string, body: string, remove: (r: Row) => Promise<void>) {
+  const [row, setRow] = useState<Row | null>(null)
+  const dialog = row && (
+    <ConfirmDialog title={`delete “${row.title || `Untitled ${noun}`}”?`} body={body} action={`delete ${noun}`}
+      onConfirm={() => remove(row)} onClose={() => setRow(null)} />
+  )
+  return [setRow, dialog] as const
+}
+
+// ---------- / : projects ----------
+export function Projects() {
+  const [q, setQ] = useState('')
+  const [rows, setRows] = useList<Row[]>(() => '/api/projects', '')
+  const shown = rows?.filter((r) => `${r.title} ${r.description}`.toLowerCase().includes(q.toLowerCase()))
+  const [askDelete, dialog] = useDelete('project', 'All its tasks, runs and uploaded files are removed for good. Shared task links stop working.',
+    async (r) => { await api(`/api/projects/${r.id}`, { method: 'DELETE' }); setRows((rs) => rs!.filter((x) => x.id !== r.id)) })
+  const create = async () => {
+    const { id } = await api<{ id: string }>('/api/projects', { method: 'POST', body: {} })
+    location.href = `/p/${id}`
+  }
+  const install = `curl -fsSL ${location.origin}/install.sh | sh`
+  return (
+    <Shell>
+      <header className="task-head">
+        <h1>projects</h1>
+        <button className="primary" onClick={create}>+ new project</button>
+      </header>
+      <Search q={q} setQ={setQ} noun="projects" />
+      {shown === undefined ? <p className="muted">Loading…</p> : !shown?.length ? (
+        <p className="empty">{q ? 'nothing matches.' : 'no projects yet — a project groups the tasks of one app, repo or client.'}</p>
+      ) : (
+        <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`}
+          meta={(r) => <span className="mono muted count">{r.tasks} task{r.tasks === 1 ? '' : 's'}</span>}
+          actions={(r) => <button onClick={() => askDelete(r)}>delete</button>} />
+      )}
+      {dialog}
+      <section className="install">
+        <p className="eyebrow section-label">install the agent skill</p>
+        <pre>{install}</pre>
+        <p className="hint">Installs into <code>~/.claude/skills/specdrop</code>. <a href="/skill/SKILL.md" target="_blank">View SKILL.md</a> <CopyButton label="copy" text={install} /></p>
+      </section>
+    </Shell>
+  )
+}
+
+// ---------- /p/:id : project ----------
+type ProjectData = { project: { id: string; title: string; description: string }; tasks: Row[] }
+
+export function ProjectPage({ id }: { id: string }) {
+  const [q, setQ] = useState('')
+  const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
+  const [project, setProject] = useState<ProjectData['project'] | null>(null)
+  const { save, state } = useAutosave(`/api/projects/${id}`)
+  useEffect(() => { if (data && !project) setProject(data.project) }, [data, project])
+  const [askDelete, dialog] = useDelete('task', 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
+    async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
+  const [deleteProject, setDeleteProject] = useState(false)
+
+  if (data === null) return <ErrorPage code={404} detail="no such project" />
+  if (!data || !project) return <Shell><p className="muted">Loading…</p></Shell>
+  const edit = (patch: Partial<ProjectData['project']>) => { setProject({ ...project, ...patch }); save(patch) }
+
+  return (
+    <Shell crumbs={[{ label: project.title || 'Untitled project' }]} actions={<SaveState state={state} />}>
+      <header className="task-head">
+        <input className="title-input" placeholder="Untitled project" value={project.title} onChange={(e) => edit({ title: e.target.value })} />
+        <button className="primary" onClick={() => createTask(id)}>+ new task</button>
+        <TemplateMenu projectId={id} />
+      </header>
+      <textarea className="description" rows={2} placeholder="What is this project? Agents don’t see this — it’s for you."
+        value={project.description} onChange={(e) => edit({ description: e.target.value })} />
+      <Search q={q} setQ={setQ} noun="tasks" />
+      {!data.tasks.length ? <p className="empty">{q ? 'nothing matches.' : 'no tasks yet — hit “new task” or start from a template (⋯).'}</p> : (
+        <Rows rows={data.tasks} noun="task" href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
+          actions={(r) => <><CopyButton label="copy link" text={taskLink(r.id)} /><button onClick={() => askDelete(r)}>delete</button></>} />
+      )}
+      {dialog}
+      <p className="danger-zone"><button onClick={() => setDeleteProject(true)}>delete project</button></p>
+      {deleteProject && (
+        <ConfirmDialog title={`delete “${project.title || 'Untitled project'}”?`} action="delete project"
+          body="All its tasks, runs and uploaded files are removed for good. Shared task links stop working."
+          onConfirm={async () => { await api(`/api/projects/${id}`, { method: 'DELETE' }); location.href = '/' }}
+          onClose={() => setDeleteProject(false)} />
+      )}
+    </Shell>
+  )
+}
+
+function TemplateMenu({ projectId }: { projectId: string }) {
+  const [templates, setTemplates] = useState<Row[] | null>(null)
+  useEffect(() => { api<Row[]>('/api/templates').then(setTemplates).catch(() => setTemplates([])) }, [])
+  return (
+    <Popover label="⋯" title="More options">
+      <p className="menu-head">create from template</p>
+      {templates === null ? <p className="menu-note">loading…</p>
+        : templates.length === 0 ? <p className="menu-note">no templates yet</p>
+        : templates.map((t) => <button key={t.id} role="menuitem" onClick={() => createTask(projectId, t.id)}>{t.title || 'Untitled template'}</button>)}
+      <a href="/templates" role="menuitem">manage templates →</a>
+    </Popover>
+  )
+}
+
+// ---------- /templates ----------
+export function Templates() {
+  const [q, setQ] = useState('')
+  const [rows, setRows] = useList<Row[]>((q) => `/api/templates?q=${encodeURIComponent(q)}`, q)
+  const [askDelete, dialog] = useDelete('template', 'Its blocks and uploaded files are removed for good. Tasks already created from it keep their copy.',
+    async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setRows((rs) => rs!.filter((x) => x.id !== r.id)) })
+  const create = async () => {
+    const { id } = await api<{ id: string }>('/api/templates', { method: 'POST' })
+    location.href = `/templates/${id}`
+  }
+  return (
+    <Shell crumbs={[{ label: 'templates' }]}>
+      <header className="task-head">
+        <h1>templates</h1>
+        <button className="primary" onClick={create}>+ new template</button>
+      </header>
+      <p className="hint">Start a task from a template with the ⋯ button in any project.</p>
+      <Search q={q} setQ={setQ} noun="templates" />
+      {rows === undefined ? <p className="muted">Loading…</p> : !rows?.length ? (
+        <p className="empty">{q ? 'nothing matches.' : 'no templates yet — create one with the blocks you reuse (checklists, sections, diagrams).'}</p>
+      ) : (
+        <Rows rows={rows} noun="template" href={(r) => `/templates/${r.id}`} actions={(r) => <button onClick={() => askDelete(r)}>delete</button>} />
+      )}
+      {dialog}
+    </Shell>
+  )
+}
+
+// ---------- /admin ----------
+type Stats = {
+  users: number; admins: number; projects: number; tasks: number; templates: number; runs: number; items: number; storage: number
+  tasksByStatus: Record<string, number>; runsByStatus: Record<string, number>; activity: { day: string; tasks: number; runs: number }[]
+}
+type UserRow = { id: string; email: string; admin: number; created_at: string; projects: number; tasks: number; last_active: string | null }
+
+const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`
+
+export function Admin() {
+  const me = useContext(MeContext)!
+  const [stats, setStats] = useState<Stats | null>(null)
+  const [users, setUsers] = useState<UserRow[] | null>(null)
+  const [form, setForm] = useState({ email: '', password: '', admin: false })
+  const [error, setError] = useState('')
+  const [resetting, setResetting] = useState<UserRow | null>(null)
+  const load = () => {
+    api<Stats>('/api/admin/stats').then(setStats)
+    api<UserRow[]>('/api/users').then(setUsers)
+  }
+  useEffect(load, [])
+  const [askDelete, dialog] = useDelete('user', 'Their projects, tasks, templates and files are removed for good.',
+    async (r) => { await api(`/api/users/${r.id}`, { method: 'DELETE' }); load() })
+
+  if (!me.admin) return <ErrorPage code={404} />
+  const add = async (e: FormEvent) => {
+    e.preventDefault()
+    try { await api('/api/users', { method: 'POST', body: form }); setForm({ email: '', password: '', admin: false }); setError(''); load() } catch (err) { setError((err as Error).message) }
+  }
+  const toggleRole = async (u: UserRow) => { await api(`/api/users/${u.id}`, { method: 'PATCH', body: { admin: !u.admin } }); load() }
+  const peak = Math.max(1, ...(stats?.activity ?? []).map((d) => d.tasks + d.runs))
+
+  return (
+    <Shell crumbs={[{ label: 'admin' }]}>
+      <header className="task-head"><h1>admin</h1></header>
+      {stats && (
+        <>
+          <div className="stats">
+            {([['users', `${stats.users}`, `${stats.admins} admin${stats.admins === 1 ? '' : 's'}`], ['projects', stats.projects, ''],
+              ['tasks', stats.tasks, `${stats.templates} templates`], ['agent runs', stats.runs, `${stats.items} output items`],
+              ['storage', bytes(stats.storage), 'uploads']] as const).map(([label, value, sub]) => (
+              <div key={label} className="stat"><span className="stat-label">{label}</span><span className="stat-value">{value}</span><span className="stat-sub">{sub}</span></div>
+            ))}
+          </div>
+          <p className="eyebrow section-label">last 14 days · tasks created + agent runs</p>
+          <div className="bars" role="img" aria-label="Tasks and runs per day, last 14 days">
+            {stats.activity.map((d) => (
+              <div key={d.day} className="bar" title={`${d.day}: ${d.tasks} tasks, ${d.runs} runs`}>
+                <span className="bar-runs" style={{ height: `${(d.runs / peak) * 100}%` }} />
+                <span className="bar-tasks" style={{ height: `${(d.tasks / peak) * 100}%` }} />
+                <span className="bar-day">{d.day.slice(8)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="legend"><i className="swatch tasks" /> tasks <i className="swatch runs" /> runs
+            <span className="grow" />
+            {Object.entries(stats.tasksByStatus).map(([k, v]) => <span key={k}><Status value={k} /> {v}</span>)}
+          </p>
+        </>
+      )}
+
+      <p className="eyebrow section-label">users</p>
+      <form className="add-user" onSubmit={add}>
+        <input className="field" placeholder="email" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+        <input className="field" type="password" placeholder="initial password (8+)" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        <label className="check"><input type="checkbox" checked={form.admin} onChange={(e) => setForm({ ...form, admin: e.target.checked })} /> admin</label>
+        <button className="primary">+ add user</button>
+      </form>
+      {error && <p className="error">{error}</p>}
+      {users && (
+        <ul className="task-list">
+          {users.map((u) => (
+            <li key={u.id}>
+              <span className="task-title">{u.email}{u.id === me.id && <span className="muted"> (you)</span>}</span>
+              <span className={`role ${u.admin ? 'admin' : ''}`}>{u.admin ? 'admin' : 'user'}</span>
+              <span className="mono muted count">{u.projects}p · {u.tasks}t</span>
+              <span className="mono muted when">{u.last_active ? `active ${fmtDate(u.last_active)}` : `joined ${fmtDate(u.created_at)}`}</span>
+              <span className="actions">
+                <button onClick={() => setResetting(u)}>{u.id === me.id ? 'change password' : 'reset password'}</button>
+                {u.id !== me.id && <button onClick={() => toggleRole(u)}>{u.admin ? 'make user' : 'make admin'}</button>}
+                {u.id !== me.id && <button onClick={() => askDelete(u as unknown as Row)}>delete</button>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {dialog}
+      {resetting && <PasswordDialog userId={resetting.id} title={`new password for ${resetting.email}`} onClose={() => setResetting(null)} />}
+    </Shell>
+  )
+}
+
+// ---------- /login ----------
+export function Login() {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    try { await api('/api/login', { method: 'POST', body: { email, password } }); location.href = '/' } catch (err) { setError((err as Error).message) }
+  }
+  return (
+    <main className="page login">
+      <Logo />
+      <p>log in · invite-only, ask your admin for an account</p>
+      <form onSubmit={submit}>
+        <input className="field" autoFocus autoComplete="username" inputMode="email" placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input className="field" type="password" autoComplete="current-password" placeholder="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <button className="primary" type="submit">log in</button>
+      </form>
+      {error && <p className="error">{error}</p>}
+    </main>
+  )
+}

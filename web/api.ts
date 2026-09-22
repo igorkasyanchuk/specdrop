@@ -19,9 +19,9 @@ export async function upload(taskId: string, file: File): Promise<{ url: string;
 }
 
 // template id → new task with its title, blocks and files
-export async function createTask(template?: string) {
+export async function createTask(projectId: string, template?: string) {
   const suffix = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  const { id } = await api<{ id: string }>('/api/tasks', { method: 'POST', body: template ? { template, suffix } : undefined })
+  const { id } = await api<{ id: string }>(`/api/projects/${projectId}/tasks`, { method: 'POST', body: template ? { template, suffix } : undefined })
   location.href = `/t/${id}`
 }
 

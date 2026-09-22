@@ -1,6 +1,6 @@
 # specdrop
 
-Task specs for AI agents. The admin writes a Notion-like spec (text, checklists, links, attachments, diagrams), shares the task link, and an AI agent reads the spec from that link and posts results back into the task's **Output**.
+Task specs for AI agents. A user writes a Notion-like spec (text, checklists, links, attachments, diagrams), shares the task link, and an AI agent reads the spec from that link and posts results back into the task's **Output**.
 
 - Repo: `igorkasyanchuk/specdrop` (private for now, open source later, MIT)
 - Production: https://specdrop.igorkasyanchuk.com, deployed with Coolify from `Dockerfile`. DNS is on Cloudflare.
@@ -8,16 +8,20 @@ Task specs for AI agents. The admin writes a Notion-like spec (text, checklists,
 ## Stack
 
 - **Server:** Node + Hono (`@hono/node-server`), built-in `node:sqlite`. It runs `.ts` directly through Node type stripping, so the server has no build step.
-- **Web:** Vite + React 19, BlockNote (Mantine UI) for the editor, `@xyflow/react` for diagrams, `react-markdown` + `remark-gfm` for output. No router: `web/main.tsx` switches on `location.pathname`.
+- **Web:** Vite + React 19, BlockNote (Mantine UI) for the editor, `@xyflow/react` for diagrams, `react-markdown` + `remark-gfm` for output. No router: `web/main.tsx` switches on `location.pathname` (`/`, `/p/:id`, `/t/:id`, `/templates[/:id]`, `/admin`, `/login`).
 - Frontend packages are `devDependencies`, because they are bundled into `dist/` and pruned from the image.
 
 ## Layout
 
 ```
-server/index.ts        all routes, DB schema, auth, uploads, static serving
+server/index.ts        starts the server
+server/app.ts          all routes, auth, uploads, static serving (exports `app` for tests)
+server/db.ts           schema + migrations, password hashing, first-boot bootstrap, task/run helpers
 server/markdown.ts     BlockNote JSON → Markdown for agents; shared Diagram/Task/Run types
 server/markdown.test.ts
-web/main.tsx           List (tasks or templates), ⋯ template menu, Login, router
+web/main.tsx           router: loads /api/me, redirects to /login unless the page is a public /t/:id
+web/shell.tsx          page frame: logo + breadcrumbs, account menu, ⌘K search palette
+web/pages.tsx          Projects, ProjectPage (⋯ template menu), Templates, Admin dashboard, Login
 web/task.tsx           task page: title/status, input editor, output runs, 5s polling
 web/editor.tsx         BlockNote setup, `modalBlock` (diagram + sketch blocks), slash menu items
 web/diagram.tsx        diagram editor/viewer, shapes, labelled edges, straighten, auto-layout, PNG export
@@ -37,7 +41,7 @@ npm run build                    # vite → dist/
 docker build -t specdrop . && docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=x specdrop
 ```
 
-Local dev data lives in `./data` (gitignored). The local admin password is whatever `ADMIN_PASSWORD` is set to (`dev` in `.claude/launch.json`).
+Local dev data lives in `./data` (gitignored). On first boot (no users) the server creates admin `ADMIN_EMAIL` (default `admin`) with `ADMIN_PASSWORD` (`dev` in `.claude/launch.json`); after that users live in the DB.
 
 ## Code rules
 
@@ -47,8 +51,10 @@ Local dev data lives in `./data` (gitignored). The local admin password is whate
 
 ## Domain model
 
-- `tasks(id uuid, title, status, input JSON, template 0|1, …)`. `status` is one of `draft | ready | in_progress | done | failed`. `input` is the BlockNote document.
-- **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), admin-only (public routes 404 them), listed at `/api/templates`. `POST /api/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.
+- `users(id, email unique nocase, password scrypt salt:hash, admin 0|1)`. Invite-only: admins create users at `/admin`; there is no signup.
+- `projects(id, user_id, title, description)`. User → Projects → Tasks, User → Templates.
+- `tasks(id uuid, user_id, project_id, title, status, input JSON, template 0|1, …)`. Tasks always have a project; templates never do. `status` is one of `draft | ready | in_progress | done | failed`. `input` is the BlockNote document.
+- **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), owner-only (public routes 404 them), listed at `/api/templates`. `POST /api/projects/:id/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.
 - `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
 - `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
 - Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 50) and `MAX_TASK_MB` (default 500).
@@ -59,7 +65,9 @@ Local dev data lives in `./data` (gitignored). The local admin password is whate
 
 ## Access model (deliberate)
 
-- **Admin:** one password (`ADMIN_PASSWORD`), stored as an HMAC-signed `sid` cookie. Only the admin can list, create, edit or delete tasks.
+- **Users:** email + password, session is the user id in an HMAC-signed `sid` cookie. Each user sees and edits only their own projects, tasks and templates; `owned()` in `server/app.ts` 404s anything else.
+- **Admins:** additionally manage users (`/api/users`) and see `/api/admin/stats`. An admin can't change their own role or delete themselves.
+- Upgrading a pre-users DB: bootstrap gives all existing tasks to the first admin and moves loose tasks into an "Inbox" project.
 - **Anyone with the task UUID:** can read the task and write output (runs, items, uploads), with no tokens. This is the product decision; don't add write tokens unless asked.
 - **Agent-facing Markdown:** available at `GET /api/tasks/:id/md` or `GET /t/:id` with a non-HTML `Accept`.
 
@@ -84,7 +92,7 @@ The agent API is documented in three places. Update all of them when routes or i
 ## Deploy (Coolify)
 
 Deploy settings: Dockerfile build pack, port `3000`, persistent storage at `/data`. Environment variables:
-- `ADMIN_PASSWORD`
+- `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, used only when the DB has no users)
 - `SESSION_SECRET`
 - `PUBLIC_URL=https://specdrop.igorkasyanchuk.com`
 

@@ -15,7 +15,8 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - Templates: reusable specs (blocks + files); start a task from one via the ⋯ menu
-- One admin (password from env) creates and edits tasks
+- Invite-only accounts (email + password), projects with tasks, breadcrumbs, ⌘K search
+- Admins add users and see a stats dashboard
 
 ## Run
 
@@ -26,8 +27,9 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 
 | env | default | |
 |---|---|---|
-| `ADMIN_PASSWORD` | — | required to log in |
-| `SESSION_SECRET` | derived from password | set it so changing the password doesn't have to log you out |
+| `ADMIN_EMAIL` | `admin` | first admin's login, created on first boot |
+| `ADMIN_PASSWORD` | — | first admin's password (only used while there are no users) |
+| `SESSION_SECRET` | derived from password | set it so sessions don't depend on `ADMIN_PASSWORD` |
 | `PUBLIC_URL` | from request headers | e.g. `https://specdrop.example.com`; used in links given to agents |
 | `DATA_DIR` | `/data` | SQLite DB + uploads — mount a volume here |
 | `MAX_FILE_MB` / `MAX_TASK_MB` | `50` / `500` | upload limits |
@@ -59,7 +61,9 @@ Public (anyone with the task id):
 | `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x` |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
 
-Admin (cookie): `GET/POST /api/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id` (tasks and templates).
+Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id`, `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id`, `GET /api/search?q=`.
+
+Admin: `GET/POST /api/users`, `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`.
 
 Uploaded files are served with `Content-Security-Policy: sandbox`, and HTML output is rendered in a sandboxed iframe without same-origin access, so anything an agent posts can't run as the site.
 
