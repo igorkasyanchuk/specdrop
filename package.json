@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "npm run dev:server & vite",
-    "dev:server": "node --watch --experimental-strip-types --disable-warning=ExperimentalWarning server/index.ts",
+    "dev:server": "PORT=3000 node --watch --experimental-strip-types --disable-warning=ExperimentalWarning server/index.ts",
     "build": "vite build",
     "start": "node --experimental-strip-types --disable-warning=ExperimentalWarning server/index.ts",
     "typecheck": "tsc --noEmit",
