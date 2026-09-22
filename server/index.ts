@@ -1,0 +1,266 @@
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID, timingSafeEqual, createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { Hono } from 'hono'
+import type { Context } from 'hono'
+import { serve } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
+import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
+import { bodyLimit } from 'hono/body-limit'
+import { taskToMarkdown } from './markdown.ts'
+import type { Run, Task } from './markdown.ts'
+
+const DATA_DIR = path.resolve(process.env.DATA_DIR ?? './data')
+const UPLOADS = path.join(DATA_DIR, 'uploads')
+const PASSWORD = process.env.ADMIN_PASSWORD ?? ''
+const SECRET = process.env.SESSION_SECRET || createHash('sha256').update('specdrop:' + PASSWORD).digest('hex')
+const MAX_FILE = Number(process.env.MAX_FILE_MB ?? 50) * 1024 * 1024
+const MAX_TASK = Number(process.env.MAX_TASK_MB ?? 500) * 1024 * 1024
+const ROOT = path.resolve(import.meta.dirname, '..')
+
+if (!PASSWORD) console.warn('ADMIN_PASSWORD is not set — admin login is disabled')
+fs.mkdirSync(UPLOADS, { recursive: true })
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'specdrop.db'))
+db.exec(`
+  pragma journal_mode = wal;
+  pragma foreign_keys = on;
+  create table if not exists tasks (
+    id text primary key, title text not null default '', status text not null default 'draft',
+    input text not null default '[]', created_at text not null, updated_at text not null);
+  create table if not exists runs (
+    id text primary key, task_id text not null references tasks(id) on delete cascade,
+    status text not null default 'in_progress', summary text not null default '',
+    created_at text not null, finished_at text);
+  create table if not exists items (
+    id integer primary key autoincrement, run_id text not null references runs(id) on delete cascade,
+    kind text not null, data text not null, created_at text not null);
+  create index if not exists runs_task on runs(task_id);
+  create index if not exists items_run on items(run_id);
+`)
+
+const TASK_STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
+const RUN_STATUSES = ['in_progress', 'done', 'failed']
+const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'diagram', 'html']
+const now = () => new Date().toISOString()
+
+const getTask = (id: string) => {
+  const row = db.prepare('select * from tasks where id = ?').get(id) as any
+  return row ? ({ ...row, input: JSON.parse(row.input) } as Task) : null
+}
+const getRuns = (taskId: string): Run[] => {
+  const runs = db.prepare('select * from runs where task_id = ? order by created_at').all(taskId) as any[]
+  const items = db.prepare(`select items.* from items join runs on runs.id = items.run_id
+    where runs.task_id = ? order by items.id`).all(taskId) as any[]
+  return runs.map((r) => ({
+    ...r,
+    items: items.filter((i) => i.run_id === r.id).map(({ run_id, ...i }) => ({ ...i, data: JSON.parse(i.data) })),
+  }))
+}
+const setTaskStatus = (id: string, status: string) =>
+  db.prepare('update tasks set status = ?, updated_at = ? where id = ?').run(status, now(), id)
+
+function dirSize(dir: string): number {
+  if (!fs.existsSync(dir)) return 0
+  return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .reduce((sum, e) => sum + fs.statSync(path.join(e.parentPath, e.name)).size, 0)
+}
+
+async function saveFile(taskId: string, file: File) {
+  if (file.size > MAX_FILE) throw new HttpError(413, `File larger than ${MAX_FILE / 1024 / 1024}MB`)
+  const dir = path.join(UPLOADS, taskId)
+  if (dirSize(dir) + file.size > MAX_TASK) throw new HttpError(413, 'Task storage quota exceeded')
+  const id = randomUUID()
+  const name = (file.name || 'file').replace(/[^\w.-]+/g, '_').slice(-100)
+  fs.mkdirSync(path.join(dir, id), { recursive: true })
+  fs.writeFileSync(path.join(dir, id, name), Buffer.from(await file.arrayBuffer()))
+  return { url: `/files/${taskId}/${id}/${name}`, name: file.name || name, size: file.size, mime: file.type }
+}
+
+class HttpError extends Error {
+  status: number
+  constructor(status: number, message: string) { super(message); this.status = status }
+}
+
+const baseUrl = (c: Context) => {
+  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '')
+  const proto = c.req.header('x-forwarded-proto') ?? new URL(c.req.url).protocol.slice(0, -1)
+  return `${proto}://${c.req.header('x-forwarded-host') ?? c.req.header('host')}`
+}
+const isAdmin = async (c: Context) => !!PASSWORD && (await getSignedCookie(c, SECRET, 'sid')) === 'admin'
+
+const app = new Hono()
+
+app.onError((err, c) => {
+  if (err instanceof HttpError) return c.json({ error: err.message }, err.status as any)
+  console.error(err)
+  return c.json({ error: 'Internal error' }, 500)
+})
+
+// ---------- auth ----------
+app.post('/api/login', async (c) => {
+  const { password } = await c.req.json<{ password?: string }>()
+  const a = createHash('sha256').update(String(password ?? '')).digest()
+  const b = createHash('sha256').update(PASSWORD).digest()
+  if (!PASSWORD || !timingSafeEqual(a, b)) return c.json({ error: 'Wrong password' }, 401)
+  await setSignedCookie(c, 'sid', 'admin', SECRET, {
+    httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30,
+    secure: baseUrl(c).startsWith('https'),
+  })
+  return c.json({ ok: true })
+})
+app.post('/api/logout', (c) => { deleteCookie(c, 'sid', { path: '/' }); return c.json({ ok: true }) })
+app.get('/api/me', async (c) => c.json({ admin: await isAdmin(c) }))
+
+// ---------- admin ----------
+const admin = async (c: Context, next: () => Promise<void>) => {
+  if (!(await isAdmin(c))) return c.json({ error: 'Unauthorized' }, 401)
+  await next()
+}
+
+app.get('/api/tasks', admin, (c) => {
+  const q = `%${c.req.query('q') ?? ''}%`
+  return c.json(db.prepare(`select id, title, status, created_at, updated_at from tasks
+    where title like ? order by created_at desc`).all(q))
+})
+
+app.post('/api/tasks', admin, (c) => {
+  const id = randomUUID()
+  db.prepare('insert into tasks (id, created_at, updated_at) values (?, ?, ?)').run(id, now(), now())
+  return c.json({ id })
+})
+
+app.put('/api/tasks/:id', admin, async (c) => {
+  const id = c.req.param('id')!
+  if (!getTask(id)) return c.json({ error: 'Not found' }, 404)
+  const body = await c.req.json<{ title?: string; input?: unknown[]; status?: string }>()
+  if (body.status && !TASK_STATUSES.includes(body.status)) return c.json({ error: 'Bad status' }, 400)
+  if (body.input !== undefined && !Array.isArray(body.input)) return c.json({ error: 'input must be an array' }, 400)
+  db.prepare(`update tasks set title = coalesce(?, title), input = coalesce(?, input),
+    status = coalesce(?, status), updated_at = ? where id = ?`).run(
+    body.title ?? null, body.input ? JSON.stringify(body.input) : null, body.status ?? null, now(), id)
+  return c.json({ ok: true })
+})
+
+app.delete('/api/tasks/:id', admin, (c) => {
+  const id = c.req.param('id')!
+  db.prepare('delete from tasks where id = ?').run(id)
+  fs.rmSync(path.join(UPLOADS, path.basename(id)), { recursive: true, force: true })
+  return c.json({ ok: true })
+})
+
+// ---------- public: anyone with the task link ----------
+const task = (c: Context) => {
+  const t = getTask(c.req.param('id')!)
+  if (!t) throw new HttpError(404, 'Task not found')
+  return t
+}
+
+app.get('/api/tasks/:id', async (c) => c.json({ task: task(c), runs: getRuns(c.req.param('id')), admin: await isAdmin(c) }))
+
+app.get('/api/tasks/:id/md', (c) => {
+  const t = task(c)
+  c.header('content-type', 'text/markdown; charset=utf-8')
+  return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
+})
+
+app.post('/api/tasks/:id/files', bodyLimit({ maxSize: MAX_FILE + 1024 * 1024 }), async (c) => {
+  const t = task(c)
+  const { file } = await c.req.parseBody()
+  if (!(file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
+  return c.json(await saveFile(t.id, file))
+})
+
+app.post('/api/tasks/:id/runs', async (c) => {
+  const t = task(c)
+  const body = await c.req.json<{ summary?: string }>().catch(() => ({} as { summary?: string }))
+  const id = randomUUID()
+  db.prepare('insert into runs (id, task_id, summary, created_at) values (?, ?, ?, ?)').run(id, t.id, String(body.summary ?? ''), now())
+  setTaskStatus(t.id, 'in_progress')
+  return c.json({ id })
+})
+
+const run = (c: Context, taskId: string) => {
+  const r = db.prepare('select * from runs where id = ? and task_id = ?').get(c.req.param('runId')!, taskId) as any
+  if (!r) throw new HttpError(404, 'Run not found')
+  return r
+}
+
+app.patch('/api/tasks/:id/runs/:runId', async (c) => {
+  const t = task(c)
+  const r = run(c, t.id)
+  const body = await c.req.json<{ status?: string; summary?: string }>()
+  if (body.status && !RUN_STATUSES.includes(body.status)) return c.json({ error: `status must be one of ${RUN_STATUSES}` }, 400)
+  const finished = body.status && body.status !== 'in_progress' ? now() : null
+  db.prepare('update runs set status = coalesce(?, status), summary = coalesce(?, summary), finished_at = coalesce(?, finished_at) where id = ?')
+    .run(body.status ?? null, body.summary ?? null, finished, r.id)
+  if (body.status) setTaskStatus(t.id, body.status)
+  return c.json({ ok: true })
+})
+
+app.post('/api/tasks/:id/runs/:runId/items', bodyLimit({ maxSize: MAX_FILE + 1024 * 1024 }), async (c) => {
+  const t = task(c)
+  const r = run(c, t.id)
+  let kind: string
+  let data: Record<string, unknown>
+  if ((c.req.header('content-type') ?? '').startsWith('multipart/')) {
+    const body = await c.req.parseBody()
+    if (!(body.file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
+    data = await saveFile(t.id, body.file)
+    kind = String(data.mime).startsWith('image/') ? 'image' : 'file'
+    if (typeof body.caption === 'string') data.caption = body.caption
+  } else {
+    ({ kind, ...data } = await c.req.json())
+    if (!ITEM_KINDS.includes(kind)) return c.json({ error: `kind must be one of ${ITEM_KINDS}` }, 400)
+    if ((kind === 'link' || kind === 'file' || kind === 'image') && !/^(https?:\/\/|\/files\/)/.test(String(data.url)))
+      return c.json({ error: 'url must be http(s)' }, 400)
+    if (kind === 'diagram' && !Array.isArray((data.diagram as any)?.nodes)) return c.json({ error: 'diagram.nodes required' }, 400)
+  }
+  const info = db.prepare('insert into items (run_id, kind, data, created_at) values (?, ?, ?, ?)')
+    .run(r.id, kind, JSON.stringify(data), now())
+  db.prepare('update tasks set updated_at = ? where id = ?').run(now(), t.id)
+  return c.json({ id: Number(info.lastInsertRowid), kind, ...data })
+})
+
+// ---------- files: sandboxed so uploaded html/svg can never run on this origin ----------
+app.use('/files/*', async (c, next) => {
+  await next()
+  c.header('content-security-policy', "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'")
+  c.header('x-content-type-options', 'nosniff')
+})
+app.use('/files/*', serveStatic({ root: path.relative(process.cwd(), UPLOADS), rewriteRequestPath: (p) => p.replace(/^\/files/, '') }))
+
+// ---------- skill ----------
+app.get('/skill/SKILL.md', (c) => {
+  c.header('content-type', 'text/markdown; charset=utf-8')
+  return c.body(fs.readFileSync(path.join(ROOT, 'skill/specdrop/SKILL.md'), 'utf8'))
+})
+app.get('/install.sh', (c) => {
+  c.header('content-type', 'text/plain; charset=utf-8')
+  return c.body(`#!/bin/sh
+set -e
+DIR="\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}/specdrop"
+mkdir -p "$DIR"
+curl -fsSL ${baseUrl(c)}/skill/SKILL.md -o "$DIR/SKILL.md"
+echo "specdrop skill installed to $DIR"
+`)
+})
+
+// Agents fetching the task page (curl, fetch tools) get Markdown instead of the SPA shell.
+app.get('/t/:id', async (c, next) => {
+  if ((c.req.header('accept') ?? '').includes('text/html')) return next()
+  const t = getTask(c.req.param('id'))
+  if (!t) return next()
+  c.header('content-type', 'text/markdown; charset=utf-8')
+  return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
+})
+
+// ---------- frontend ----------
+const DIST = path.relative(process.cwd(), path.join(ROOT, 'dist'))
+app.use('/*', serveStatic({ root: DIST }))
+app.get('*', serveStatic({ path: path.join(DIST, 'index.html') }))
+
+const port = Number(process.env.PORT ?? 3000)
+serve({ fetch: app.fetch, port }, () => console.log(`specdrop on http://localhost:${port}`))
