@@ -139,7 +139,7 @@ app.get('/api/templates', admin, list(1))
 
 // body.template: id of a template to copy title, blocks and files from
 app.post('/api/tasks', admin, async (c) => {
-  const body = await c.req.json<{ template?: string }>().catch(() => ({} as { template?: string }))
+  const body = await c.req.json<{ template?: string; suffix?: string }>().catch(() => ({} as { template?: string; suffix?: string }))
   const id = randomUUID()
   let title = '', input = '[]'
   if (body.template) {
@@ -147,7 +147,9 @@ app.post('/api/tasks', admin, async (c) => {
     if (!tpl?.template) return c.json({ error: 'Template not found' }, 404)
     const src = path.join(UPLOADS, tpl.id)
     if (fs.existsSync(src)) fs.cpSync(src, path.join(UPLOADS, id), { recursive: true })
-    title = tpl.title
+    // suffix: client-local date, e.g. "Bug report · Sep 23"
+    const suffix = String(body.suffix ?? now().slice(0, 10)).slice(0, 40)
+    title = tpl.title && `${tpl.title} · ${suffix}`
     input = JSON.stringify(tpl.input).replaceAll(`/files/${tpl.id}/`, `/files/${id}/`)
   }
   db.prepare('insert into tasks (id, title, input, created_at, updated_at) values (?, ?, ?, ?, ?)').run(id, title, input, now(), now())
