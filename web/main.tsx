@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TaskPage } from './task.tsx'
-import { CopyButton, Logo, Status } from './ui.tsx'
+import { CopyButton, ErrorBoundary, ErrorPage, Logo, Status } from './ui.tsx'
 import { api, fmtDate, taskLink } from './api.ts'
 import './styles.css'
 
@@ -92,7 +92,8 @@ function App() {
   const task = location.pathname.match(/^\/t\/([\w-]+)/)
   if (task) return <TaskPage id={task[1]} />
   if (location.pathname === '/login') return <Login />
-  return <Home />
+  if (location.pathname === '/') return <Home />
+  return <ErrorPage code={404} />
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode><ErrorBoundary><App /></ErrorBoundary></StrictMode>)

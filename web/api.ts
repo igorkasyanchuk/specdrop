@@ -5,7 +5,7 @@ export async function api<T = any>(url: string, opts: { method?: string; body?: 
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   })
   const data = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(data.error ?? r.statusText)
+  if (!r.ok) throw Object.assign(new Error(data.error ?? r.statusText), { status: r.status })
   return data
 }
 

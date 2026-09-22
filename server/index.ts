@@ -243,6 +243,8 @@ app.use('/files/*', async (c, next) => {
   c.header('x-content-type-options', 'nosniff')
 })
 app.use('/files/*', serveStatic({ root: path.relative(process.cwd(), UPLOADS), rewriteRequestPath: (p) => p.replace(/^\/files/, '') }))
+app.all('/files/*', (c) => c.text('File not found', 404))
+app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
 
 // ---------- skill ----------
 app.get('/skill/SKILL.md', (c) => {
@@ -265,7 +267,7 @@ app.get('/t/:id', async (c, next) => {
   const accept = c.req.header('accept') ?? ''
   if (accept.includes('text/html') && !accept.includes('text/markdown')) return next()
   const t = getTask(c.req.param('id'))
-  if (!t) return next()
+  if (!t) return c.text('Task not found. Check the link — tasks can be deleted.', 404)
   c.header('content-type', 'text/markdown; charset=utf-8')
   return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
 })
@@ -273,7 +275,13 @@ app.get('/t/:id', async (c, next) => {
 // ---------- frontend ----------
 const DIST = path.relative(process.cwd(), path.join(ROOT, 'dist'))
 app.use('/*', serveStatic({ root: DIST }))
-app.get('*', serveStatic({ path: path.join(DIST, 'index.html') }))
+// SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
+app.get('*', (c) => {
+  const p = c.req.path
+  const task = p.match(/^\/t\/([\w-]+)$/)
+  const found = p === '/' || p === '/login' || (task && getTask(task[1]))
+  return c.html(fs.readFileSync(path.join(DIST, 'index.html'), 'utf8'), found ? 200 : 404)
+})
 
 const port = Number(process.env.PORT ?? 3000)
 serve({ fetch: app.fetch, port }, () => console.log(`specdrop on http://localhost:${port}`))

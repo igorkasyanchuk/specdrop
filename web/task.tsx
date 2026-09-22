@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView } from './diagram.tsx'
 import { api, aiPrompt, copy, fmtDate, taskLink } from './api.ts'
-import { CopyButton, Logo, Status } from './ui.tsx'
+import { CopyButton, ErrorPage, Logo, Status } from './ui.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
@@ -16,7 +16,8 @@ export function TaskPage({ id }: { id: string }) {
   const [task, setTask] = useState<Task | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
   const [admin, setAdmin] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ status?: number; message: string } | null>(null)
+  const loaded = useRef(false)
   const [save, setSave] = useState<'saved' | 'saving' | 'error'>('saved')
   const pending = useRef<Partial<Task>>({})
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -25,11 +26,12 @@ export function TaskPage({ id }: { id: string }) {
     let alive = true
     const load = () => api<{ task: Task; runs: Run[]; admin: boolean }>(`/api/tasks/${id}`).then((d) => {
       if (!alive) return
+      loaded.current = true
       setRuns(d.runs)
       setAdmin(d.admin)
       // keep local edits; only status comes from the server after first load
       setTask((t) => (t ? { ...t, status: d.task.status } : d.task))
-    }).catch((e) => alive && setError(e.message))
+    }).catch((e) => { if (alive && !loaded.current) setError(e) }) // later poll failures: keep showing the page
     load()
     const t = setInterval(() => !document.hidden && load(), 5000)
     return () => { alive = false; clearInterval(t) }
@@ -54,7 +56,7 @@ export function TaskPage({ id }: { id: string }) {
     }, delay)
   }
 
-  if (error) return <main className="page"><p className="muted">{error}</p></main>
+  if (error) return <ErrorPage code={error.status === 404 ? 404 : 500} detail={error.status === 404 ? 'no such task' : error.message} />
   if (!task) return <main className="page"><p className="muted">Loading…</p></main>
 
   return (
