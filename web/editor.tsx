@@ -8,6 +8,9 @@ import { DiagramEditor, DiagramView, KINDS } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 import { upload } from './api.ts'
 
+// Blocks just inserted from the slash menu open the diagram editor right away (not on later page loads).
+const openOnMount = new Set<string>()
+
 const DiagramBlock = createReactBlockSpec(
   {
     type: 'diagram',
@@ -18,7 +21,8 @@ const DiagramBlock = createReactBlockSpec(
     render: ({ block, editor }) => {
       const parsed = (() => { try { return JSON.parse(block.props.data) as Diagram } catch { return null } })()
       const d: Diagram = parsed ?? { kind: block.props.kind, nodes: [], edges: [] }
-      const [open, setOpen] = useState(!parsed && editor.isEditable)
+      const [open, setOpen] = useState(() => openOnMount.has(block.id))
+      const close = () => { openOnMount.delete(block.id); setOpen(false) }
       return (
         <div className="sd-block" contentEditable={false}>
           <div className="sd-block-head">
@@ -27,15 +31,15 @@ const DiagramBlock = createReactBlockSpec(
           </div>
           {d.nodes.length ? <DiagramView value={d} /> : <div className="sd-empty">Empty diagram</div>}
           {open && createPortal(
-            <DiagramEditor value={d} onCancel={() => setOpen(false)} onSave={async (next, png) => {
-              let url = block.props.png
+            <DiagramEditor value={d} onCancel={close} onSave={async (next, png) => {
+              let url = '' // drop the old image rather than hand agents a stale one
               // ponytail: previous PNG stays on disk; counts toward task quota until the task is deleted
               if (png) {
                 const r = await editor.uploadFile!(new File([png], 'diagram.png', { type: 'image/png' }))
                 url = typeof r === 'string' ? r : r.url
               }
               editor.updateBlock(block, { props: { data: JSON.stringify(next), png: url } })
-              setOpen(false)
+              close()
             }} />,
             document.body,
           )}
@@ -54,7 +58,7 @@ const diagramItems = (editor: Editor) => Object.entries(KINDS).map(([kind, k]) =
   aliases: ['diagram', 'draw', kind],
   group: 'Diagrams',
   icon: <span className="slash-icon">◇</span>,
-  onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: 'diagram', props: { kind } }),
+  onItemClick: () => { openOnMount.add(insertOrUpdateBlockForSlashMenu(editor, { type: 'diagram', props: { kind } }).id) },
 }))
 
 type Props = { taskId: string; initial: unknown[]; editable: boolean; onChange: (blocks: unknown[]) => void }

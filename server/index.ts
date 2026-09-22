@@ -73,7 +73,7 @@ async function saveFile(taskId: string, file: File) {
   const dir = path.join(UPLOADS, taskId)
   if (dirSize(dir) + file.size > MAX_TASK) throw new HttpError(413, 'Task storage quota exceeded')
   const id = randomUUID()
-  const name = (file.name || 'file').replace(/[^\w.-]+/g, '_').slice(-100)
+  const name = (file.name || 'file').replace(/[^\w.-]+/g, '_').slice(-100).replace(/^\.+/, '_')
   fs.mkdirSync(path.join(dir, id), { recursive: true })
   fs.writeFileSync(path.join(dir, id, name), Buffer.from(await file.arrayBuffer()))
   return { url: `/files/${taskId}/${id}/${name}`, name: file.name || name, size: file.size, mime: file.type }
@@ -100,11 +100,17 @@ app.onError((err, c) => {
 })
 
 // ---------- auth ----------
+// ponytail: global throttle, one failed guess per second; per-IP limits if attacks lock the admin out
+let nextLoginAt = 0
 app.post('/api/login', async (c) => {
+  if (Date.now() < nextLoginAt) return c.json({ error: 'Too many attempts, try again in a second' }, 429)
   const { password } = await c.req.json<{ password?: string }>()
   const a = createHash('sha256').update(String(password ?? '')).digest()
   const b = createHash('sha256').update(PASSWORD).digest()
-  if (!PASSWORD || !timingSafeEqual(a, b)) return c.json({ error: 'Wrong password' }, 401)
+  if (!PASSWORD || !timingSafeEqual(a, b)) {
+    nextLoginAt = Date.now() + 1000
+    return c.json({ error: 'Wrong password' }, 401)
+  }
   await setSignedCookie(c, 'sid', 'admin', SECRET, {
     httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30,
     secure: baseUrl(c).startsWith('https'),
@@ -212,11 +218,17 @@ app.post('/api/tasks/:id/runs/:runId/items', bodyLimit({ maxSize: MAX_FILE + 102
     kind = String(data.mime).startsWith('image/') ? 'image' : 'file'
     if (typeof body.caption === 'string') data.caption = body.caption
   } else {
-    ({ kind, ...data } = await c.req.json())
+    const body = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'Body must be a JSON object' }, 400)
+    ;({ kind, ...data } = body)
     if (!ITEM_KINDS.includes(kind)) return c.json({ error: `kind must be one of ${ITEM_KINDS}` }, 400)
     if ((kind === 'link' || kind === 'file' || kind === 'image') && !/^(https?:\/\/|\/files\/)/.test(String(data.url)))
       return c.json({ error: 'url must be http(s)' }, 400)
-    if (kind === 'diagram' && !Array.isArray((data.diagram as any)?.nodes)) return c.json({ error: 'diagram.nodes required' }, 400)
+    if (kind === 'diagram') {
+      const d = data.diagram as any
+      if (!Array.isArray(d?.nodes)) return c.json({ error: 'diagram.nodes required' }, 400)
+      data.diagram = { kind: String(d.kind ?? 'flowchart'), nodes: d.nodes, edges: Array.isArray(d.edges) ? d.edges : [] }
+    }
   }
   const info = db.prepare('insert into items (run_id, kind, data, created_at) values (?, ?, ?, ?)')
     .run(r.id, kind, JSON.stringify(data), now())
@@ -250,7 +262,8 @@ echo "specdrop skill installed to $DIR"
 
 // Agents fetching the task page (curl, fetch tools) get Markdown instead of the SPA shell.
 app.get('/t/:id', async (c, next) => {
-  if ((c.req.header('accept') ?? '').includes('text/html')) return next()
+  const accept = c.req.header('accept') ?? ''
+  if (accept.includes('text/html') && !accept.includes('text/markdown')) return next()
   const t = getTask(c.req.param('id'))
   if (!t) return next()
   c.header('content-type', 'text/markdown; charset=utf-8')

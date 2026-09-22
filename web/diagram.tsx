@@ -108,6 +108,7 @@ function newNode(shape: string, x: number, y: number, id = crypto.randomUUID().s
 
 // Nodes without x/y (typical for AI-written diagrams) get a left-to-right layered layout.
 export function layout(d: Diagram): Diagram {
+  d = { ...d, nodes: d.nodes ?? [], edges: d.edges ?? [] } // output rows are written by anyone with the link
   const inner = d.nodes.filter((n) => !CONTAINERS.includes(n.shape))
   const incoming = new Set(d.edges.map((e) => e.to))
   const level = new Map<string, number>()

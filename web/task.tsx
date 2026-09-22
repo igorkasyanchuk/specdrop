@@ -31,7 +31,7 @@ export function TaskPage({ id }: { id: string }) {
       setTask((t) => (t ? { ...t, status: d.task.status } : d.task))
     }).catch((e) => alive && setError(e.message))
     load()
-    const t = setInterval(load, 5000)
+    const t = setInterval(() => !document.hidden && load(), 5000)
     return () => { alive = false; clearInterval(t) }
   }, [id])
 
@@ -42,14 +42,15 @@ export function TaskPage({ id }: { id: string }) {
   }, [])
 
   const patch = (p: Partial<Task>, delay = 700) => {
-    setTask((t) => (t ? { ...t, ...p } : t))
+    // the editor owns its document; keeping input out of state avoids re-rendering outputs per keystroke
+    if (!p.input) setTask((t) => (t ? { ...t, ...p } : t))
     pending.current = { ...pending.current, ...p }
     setSave('saving')
     clearTimeout(timer.current)
     timer.current = setTimeout(async () => {
       const body = pending.current
       pending.current = {}
-      try { await api(`/api/tasks/${id}`, { method: 'PUT', body }); setSave('saved') } catch { setSave('error') }
+      try { await api(`/api/tasks/${id}`, { method: 'PUT', body }); setSave('saved') } catch { pending.current = { ...body, ...pending.current }; setSave('error') }
     }, delay)
   }
 
