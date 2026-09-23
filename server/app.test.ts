@@ -424,6 +424,9 @@ test('500s go to BUGSINK_DSN with the route pattern only', async () => {
   db.prepare(`insert into tasks (id, input, created_at, updated_at) values ('secret-uuid', '{', '', '')`).run()
   expect((await call('GET', '/api/tasks/secret-uuid')).status).toBe(500)
   expect(sent).not.toHaveBeenCalled()
+  process.env.BUGSINK_DSN = 'not a url'
+  expect((await call('GET', '/api/tasks/secret-uuid')).status).toBe(500)
+  expect(sent).not.toHaveBeenCalled()
   process.env.BUGSINK_DSN = 'https://k3y@errors.dev/7'
   expect((await call('GET', '/api/tasks/secret-uuid')).status).toBe(500)
   delete process.env.BUGSINK_DSN

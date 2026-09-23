@@ -86,8 +86,8 @@ export const app = new Hono()
 // Only the route pattern is sent, never the path: task UUIDs are access keys.
 // ponytail: plain fetch, no SDK; no breadcrumbs or source context, add @sentry/node if those matter
 export function report(err: Error, route: string, method: string) {
-  if (!process.env.BUGSINK_DSN) return
-  const dsn = new URL(process.env.BUGSINK_DSN)
+  const dsn = URL.parse(process.env.BUGSINK_DSN ?? '')
+  if (!dsn) return
   const frames = (err.stack ?? '').split('\n').slice(1).reverse().map((l) => {
     const m = l.match(/at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/)
     return m ? { function: m[1] ?? '?', filename: m[2], lineno: +m[3], colno: +m[4] } : { function: l.trim() }
