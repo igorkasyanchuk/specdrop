@@ -439,10 +439,13 @@ app.get('/install.sh', (c) => {
   c.header('content-type', 'text/plain; charset=utf-8')
   return c.body(`#!/bin/sh
 set -e
-DIR="\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}/specdrop"
-mkdir -p "$DIR"
-curl -fsSL ${baseUrl(c)}/skill/SKILL.md -o "$DIR/SKILL.md"
-echo "specdrop skill installed to $DIR (default server: ${baseUrl(c)})"
+# Claude Code reads ~/.claude/skills; Codex, Cursor and other Agent Skills tools read ~/.agents/skills
+for DIR in "\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}" "\${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"; do
+  mkdir -p "$DIR/specdrop"
+  curl -fsSL ${baseUrl(c)}/skill/SKILL.md -o "$DIR/specdrop/SKILL.md"
+  echo "specdrop skill installed to $DIR/specdrop"
+done
+echo "Default server: ${baseUrl(c)}"
 echo "Task links pick their own server; for bare task IDs on another server: export SPECDROP_HOST=https://your-host"
 `)
 })

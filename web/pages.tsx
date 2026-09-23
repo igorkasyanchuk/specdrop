@@ -65,7 +65,6 @@ export function Projects() {
     const { id } = await api<{ id: string }>('/api/projects', { method: 'POST', body: {} })
     location.href = `/p/${id}`
   }
-  const install = `curl -fsSL ${location.origin}/install.sh | sh`
   return (
     <Shell>
       <header className="task-head">
@@ -81,12 +80,26 @@ export function Projects() {
           actions={(r) => <button onClick={() => askDelete(r)}>delete</button>} />
       )}
       {dialog}
-      <section className="install">
-        <p className="eyebrow section-label">install the agent skill</p>
-        <pre>{install}</pre>
-        <p className="hint">Installs into <code>~/.claude/skills/specdrop</code>. <a href="/skill/SKILL.md" target="_blank">View SKILL.md</a> <CopyButton label="copy" text={install} /></p>
-      </section>
+      <InstallSkill />
     </Shell>
+  )
+}
+
+// Installing the skill is a one-time step: open until the command has been copied once, then folded to its heading.
+const SKILL_COPIED = 'specdrop:skill-copied'
+function InstallSkill() {
+  const install = `curl -fsSL ${location.origin}/install.sh | sh`
+  const copied = (() => { try { return localStorage.getItem(SKILL_COPIED) === '1' } catch { return false } })()
+  return (
+    <details className="install" open={!copied}>
+      <summary className="eyebrow section-label">install the agent skill</summary>
+      <pre>{install}</pre>
+      <p className="hint">
+        For Claude Code (<code>~/.claude/skills</code>) and Codex, Cursor and other Agent Skills tools (<code>~/.agents/skills</code>).{' '}
+        <a href="/skill/SKILL.md" target="_blank">View SKILL.md</a>{' '}
+        <CopyButton label="copy" text={install} onCopy={() => { try { localStorage.setItem(SKILL_COPIED, '1') } catch {} }} />
+      </p>
+    </details>
   )
 }
 

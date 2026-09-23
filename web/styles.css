@@ -281,6 +281,9 @@ a.btn.primary:hover { background: var(--ink); border-color: var(--ink); color: v
 .out-html summary { font: 500 12px var(--mono); cursor: pointer; }
 .out-html iframe { width: 100%; height: 560px; border: 1px solid var(--line); border-radius: 6px; margin-top: 8px; background: #fff; resize: vertical; }
 .install { margin-top: 64px; }
+.install summary { cursor: pointer; list-style: none; }
+.install summary::-webkit-details-marker { display: none; }
+.install summary:hover { color: var(--ink); }
 
 /* Diagram + sketch blocks */
 .sd-block { width: 100%; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 4px 0; background: var(--paper); }

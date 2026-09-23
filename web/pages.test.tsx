@@ -50,6 +50,23 @@ describe('Projects', () => {
     { id: 'p2', title: '', tasks: 3, updated_at: when },
   ]
 
+  it('install block is open until the command is copied once', async () => {
+    localStorage.clear()
+    routes['GET /api/projects'] = rows
+    const r = render(<MeContext.Provider value={me}><Projects /></MeContext.Provider>)
+    await tick()
+    const block = () => r.container.querySelector('details.install') as HTMLDetailsElement
+    expect(block().open).toBe(true)
+    screen.getByText('~/.agents/skills')
+    await act(async () => { fireEvent.click(within(block()).getByText('copy')) })
+    expect(localStorage.getItem('specdrop:skill-copied')).toBe('1')
+    r.unmount()
+    const again = render(<MeContext.Provider value={me}><Projects /></MeContext.Provider>)
+    await tick()
+    expect((again.container.querySelector('details.install') as HTMLDetailsElement).open).toBe(false)
+    localStorage.clear()
+  })
+
   it('lists, filters, creates and deletes', async () => {
     routes['GET /api/projects'] = rows
     routes['POST /api/projects'] = { id: 'new' }

@@ -435,6 +435,8 @@ test('skill, install script, unknown routes, SPA fallback', async () => {
   const script = await sh.text()
   expect(script).toContain('curl -fsSL http://i.dev/skill/SKILL.md')
   expect(script).toContain('export SPECDROP_HOST=')
+  expect(script).toContain('$HOME/.claude/skills')
+  expect(script).toContain('$HOME/.agents/skills')
 
   expect(await j('GET', '/api/nope')).toEqual({ status: 404, body: { error: 'Not found' } })
   expect((await j('DELETE', '/api/projects')).status).toBe(404)

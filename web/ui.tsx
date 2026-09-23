@@ -11,11 +11,12 @@ export function Status({ value }: { value: string }) {
   return <span className={`status status-${value}`}>{value.replace('_', ' ')}</span>
 }
 
-export function CopyButton({ label, text, primary }: { label: string; text: string; primary?: boolean }) {
+export function CopyButton({ label, text, primary, onCopy }: { label: string; text: string; primary?: boolean; onCopy?: () => void }) {
   const [done, setDone] = useState(false)
   return (
     <button className={primary ? 'primary' : ''} onClick={async () => {
       await copy(text)
+      onCopy?.()
       setDone(true)
       setTimeout(() => setDone(false), 1500)
     }}>{done ? 'copied ✓' : label}</button>
