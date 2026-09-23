@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { InputEditor } from './editor.tsx'
+import { InputEditor, droppedFiles } from './editor.tsx'
 
 vi.mock('html-to-image', () => ({ toPng: vi.fn(async () => 'data:image/png;base64,AA==') }))
 
@@ -93,5 +93,82 @@ describe('InputEditor', () => {
     expect(document.querySelector('.sd-modal .eyebrow')!.textContent).toBe('Sketch')
     await click(button('Cancel'))
     expect(doc().some((b) => b.type === 'sketch')).toBe(true)
+  })
+})
+
+// jsdom has no DataTransfer; the handlers only read files, types and getData.
+const transfer = (files: File[], data: Record<string, string> = {}) =>
+  ({ files, types: [...Object.keys(data), ...(files.length ? ['Files'] : [])], getData: (t: string) => data[t] ?? '' }) as unknown as DataTransfer
+const png = new File(['png'], 'shot.png', { type: 'image/png' })
+const pdf = new File(['%PDF'], 'spec.pdf', { type: 'application/pdf' })
+
+describe('pasting and dropping files', () => {
+  // what ProseMirror's own paste/drop fallbacks touch in jsdom
+  globalThis.ClipboardEvent ??= class extends Event {} as any
+  document.elementFromPoint ??= () => null
+  test('droppedFiles: files win unless the clipboard also has real rich text', () => {
+    expect(droppedFiles(null)).toEqual([])
+    expect(droppedFiles(transfer([png], { 'text/plain': 'shot.png' }))).toEqual([png])
+    expect(droppedFiles(transfer([png], { 'text/html': '<meta charset="utf-8"><img src="x">' }))).toEqual([png])
+    expect(droppedFiles(transfer([png], { 'text/html': '<table><tr><td>A1</td></tr></table>' }))).toEqual([])
+  })
+
+  const uploads = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async (_u, init) =>
+    Response.json({ url: `/files/t1/x/${((init!.body as FormData).get('file') as File).name}` }))
+  const paste = async (el: Element, dt: DataTransfer) => act(async () => {
+    const e = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(e, 'clipboardData', { value: dt })
+    el.dispatchEvent(e)
+  })
+  const drop = async (el: Element, dt: DataTransfer, clientY = 0) => act(async () => {
+    const e = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperties(e, { dataTransfer: { value: dt }, clientY: { value: clientY } })
+    el.dispatchEvent(e)
+  })
+
+  test('pasted files become uploaded image/file blocks; the first fills an empty paragraph', async () => {
+    uploads()
+    const { container, doc } = await setup([{ id: 'e', type: 'paragraph', content: '' }])
+    await paste(container.querySelector('.ProseMirror')!, transfer([png, pdf], { 'text/plain': 'shot.png' }))
+    expect(doc().map((b) => [b.type, b.props.name, b.props.url])).toEqual([
+      ['image', 'shot.png', '/files/t1/x/shot.png'],
+      ['file', 'spec.pdf', '/files/t1/x/spec.pdf'],
+    ])
+  })
+
+  test('pastes without files go to the default handler', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const { container } = await setup([{ id: 'p', type: 'paragraph', content: 'x' }])
+    await paste(container.querySelector('.ProseMirror')!, transfer([], { 'text/plain': 'plain' }))
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  test('a failed upload leaves a visible note instead of an empty block', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'Task storage quota exceeded' }, { status: 413 }))
+    const { container, doc } = await setup([{ id: 'p', type: 'paragraph', content: 'x' }])
+    await paste(container.querySelector('.ProseMirror')!, transfer([pdf]))
+    await act(async () => {})
+    expect(doc()[1].type).toBe('paragraph')
+    expect(doc()[1].content[0].text).toBe('⚠ upload failed: spec.pdf — Task storage quota exceeded')
+  })
+
+  test('dropped files land before or after the block under the pointer', async () => {
+    uploads()
+    const { block, doc } = await setup([{ id: 'a', type: 'paragraph', content: 'a' }, { id: 'b', type: 'paragraph', content: 'b' }])
+    vi.spyOn(block('b'), 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 120 } as DOMRect)
+    await drop(block('b'), transfer([pdf]), 105)
+    await drop(block('b'), transfer([png]), 115)
+    expect(doc().map((x) => x.props.name ?? x.content[0].text)).toEqual(['a', 'spec.pdf', 'b', 'shot.png'])
+  })
+
+  test('drops are ignored when read-only, without files, or outside a block', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const ro = await setup([{ id: 'a', type: 'paragraph', content: 'a' }], false)
+    await drop(ro.block('a'), transfer([pdf]))
+    ro.unmount()
+    const { block, container } = await setup([{ id: 'a', type: 'paragraph', content: 'a' }])
+    await drop(block('a'), transfer([], { 'text/plain': 'x' }))
+    await drop(container.firstElementChild!, transfer([pdf]))
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

@@ -9,6 +9,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 ## Features
 
 - Block editor (BlockNote): headings, checklists, code, quotes, tables, images, file attachments — type `/`
+- Paste or drop files and screenshots straight into the editor: each becomes an uploaded image/file block
 - Diagram blocks in five types — flowchart, architecture, state machine, ER, swimlane: double-click to add, drag to connect, labelled arrows, one-click straighten, box-select + Del
 - Sketch blocks: freehand pen, lines, arrows, boxes, ellipses, text, eraser, undo
 - Every task has a public, unguessable link (UUID). The link gives read access and lets anyone post output

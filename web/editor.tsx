@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ReactNode } from 'react'
+import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { BlockNoteSchema, defaultBlockSpecs, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { createReactBlockSpec, useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from '@blocknote/react'
@@ -90,6 +90,34 @@ const diagramItems = (editor: Editor) => Object.entries(KINDS).map(([kind, k]) =
   onItemClick: () => { openOnMount.add(insertOrUpdateBlockForSlashMenu(editor, { type: 'sketch' }).id) },
 })
 
+// Files on the clipboard / in a drop become uploaded blocks. BlockNote only does this when nothing else is there,
+// but Finder copies add the filename as text and browsers add an <img> tag, which then win over the file.
+// Rich text that carries its own picture (Excel, Docs) keeps pasting as text.
+export function droppedFiles(dt: DataTransfer | null): File[] {
+  const files = [...(dt?.files ?? [])]
+  const html = dt?.getData('text/html')
+  const richText = html && new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim()
+  return richText ? [] : files
+}
+
+const blockType = (mime: string) => (['image', 'video', 'audio'].find((t) => mime.startsWith(`${t}/`)) ?? 'file') as 'image' | 'video' | 'audio' | 'file'
+
+async function insertFiles(editor: Editor, files: File[], at: { id: string }, placement: 'before' | 'after' = 'after') {
+  let ref: { id: string; content?: unknown } = editor.getBlock(at.id)!
+  for (const file of files) {
+    const partial = { type: blockType(file.type), props: { name: file.name } }
+    const empty = Array.isArray(ref.content) && !ref.content.length
+    const block = empty ? editor.updateBlock(ref, partial) : editor.insertBlocks([partial], ref, placement)[0]
+    ref = block
+    placement = 'after'
+    try {
+      editor.updateBlock(block, { props: { url: String(await editor.uploadFile!(file, block.id)) } })
+    } catch (e) {
+      editor.updateBlock(block, { type: 'paragraph', content: `⚠ upload failed: ${file.name} — ${(e as Error).message}` })
+    }
+  }
+}
+
 type Props = { taskId: string; initial: unknown[]; editable: boolean; onChange: (blocks: unknown[]) => void }
 
 export function InputEditor({ taskId, initial, editable, onChange }: Props) {
@@ -97,11 +125,29 @@ export function InputEditor({ taskId, initial, editable, onChange }: Props) {
     schema,
     initialContent: initial.length ? (initial as any) : undefined,
     uploadFile: async (file) => (await upload(taskId, file)).url,
+    pasteHandler: ({ event, editor, defaultPasteHandler }) => {
+      const files = droppedFiles(event.clipboardData)
+      if (!files.length) return defaultPasteHandler()
+      void insertFiles(editor as Editor, files, editor.getTextCursorPosition().block)
+      return true
+    },
   })
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    const files = editable ? droppedFiles(e.dataTransfer) : []
+    const target = (e.target as Element).closest?.('[data-id]')
+    const at = target && editor.getBlock(target.getAttribute('data-id')!)
+    if (!files.length || !at) return
+    e.preventDefault()
+    e.stopPropagation()
+    const r = target.getBoundingClientRect()
+    void insertFiles(editor, files, at, e.clientY < (r.top + r.bottom) / 2 ? 'before' : 'after')
+  }
   return (
+    <div onDropCapture={onDrop}>
     <BlockNoteView editor={editor} editable={editable} slashMenu={false} onChange={() => onChange(editor.document)}>
       <SuggestionMenuController triggerCharacter="/"
         getItems={async (q) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...diagramItems(editor)], q)} />
     </BlockNoteView>
+    </div>
   )
 }
