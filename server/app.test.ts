@@ -425,12 +425,16 @@ test('deletes remove uploads', async () => {
 })
 
 test('skill, install script, unknown routes, SPA fallback', async () => {
-  const skill = await call('GET', '/skill/SKILL.md')
+  const skill = await call('GET', '/skill/SKILL.md', { headers: { host: 's.dev' } })
   expect(skill.headers.get('content-type')).toMatch(/text\/markdown/)
-  expect(await skill.text()).toBe(fs.readFileSync(path.join(import.meta.dirname, '../skill/specdrop/SKILL.md'), 'utf8'))
+  const source = fs.readFileSync(path.join(import.meta.dirname, '../skill/specdrop/SKILL.md'), 'utf8')
+  expect(source).toContain('`{{DEFAULT_HOST}}`')
+  expect(await skill.text()).toBe(source.replaceAll('{{DEFAULT_HOST}}', 'http://s.dev'))
   const sh = await call('GET', '/install.sh', { headers: { host: 'i.dev' } })
   expect(sh.headers.get('content-type')).toMatch(/text\/plain/)
-  expect(await sh.text()).toContain('curl -fsSL http://i.dev/skill/SKILL.md')
+  const script = await sh.text()
+  expect(script).toContain('curl -fsSL http://i.dev/skill/SKILL.md')
+  expect(script).toContain('export SPECDROP_HOST=')
 
   expect(await j('GET', '/api/nope')).toEqual({ status: 404, body: { error: 'Not found' } })
   expect((await j('DELETE', '/api/projects')).status).toBe(404)

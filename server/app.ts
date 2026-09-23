@@ -432,7 +432,8 @@ app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
 // ---------- skill ----------
 app.get('/skill/SKILL.md', (c) => {
   c.header('content-type', 'text/markdown; charset=utf-8')
-  return c.body(fs.readFileSync(path.join(ROOT, 'skill/specdrop/SKILL.md'), 'utf8'))
+  // the installed copy knows its home server; task links and $SPECDROP_HOST still win (see the skill)
+  return c.body(fs.readFileSync(path.join(ROOT, 'skill/specdrop/SKILL.md'), 'utf8').replaceAll('{{DEFAULT_HOST}}', baseUrl(c)))
 })
 app.get('/install.sh', (c) => {
   c.header('content-type', 'text/plain; charset=utf-8')
@@ -441,7 +442,8 @@ set -e
 DIR="\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}/specdrop"
 mkdir -p "$DIR"
 curl -fsSL ${baseUrl(c)}/skill/SKILL.md -o "$DIR/SKILL.md"
-echo "specdrop skill installed to $DIR"
+echo "specdrop skill installed to $DIR (default server: ${baseUrl(c)})"
+echo "Task links pick their own server; for bare task IDs on another server: export SPECDROP_HOST=https://your-host"
 `)
 })
 

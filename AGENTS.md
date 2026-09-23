@@ -30,7 +30,7 @@ web/sketch.tsx         freehand sketch editor/viewer (pen, line, arrow, box, ell
 web/api.ts, web/ui.tsx small helpers
 web/styles.css         design tokens: indie-terminal look, Geist + Geist Mono, one orange accent, light/dark
 public/                PWA manifest + icons (copied into dist/ by Vite)
-skill/specdrop/SKILL.md  agent skill, served at /skill/SKILL.md, installed by /install.sh
+skill/specdrop/SKILL.md  agent skill, served at /skill/SKILL.md (with `{{DEFAULT_HOST}}` filled in from the serving host), installed by /install.sh; server order: task link → `$SPECDROP_HOST` → that default
 ```
 
 ## Commands

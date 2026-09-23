@@ -1,6 +1,6 @@
 ---
 name: specdrop
-description: Execute a task spec shared via a specdrop link and report results back to it. Use when the user gives a URL shaped like https://<host>/t/<uuid> (a specdrop task), says "do this specdrop task", or asks to work on / report results to a specdrop link.
+description: Execute a task spec shared via a specdrop link and report results back to it. Use when the user gives a URL shaped like https://<host>/t/<uuid> (a specdrop task), a specdrop task ID, says "do this specdrop task", or asks to work on / report results to a specdrop link.
 ---
 
 # specdrop
@@ -9,12 +9,24 @@ A specdrop task is a spec (text, checklists, links, diagrams, attachments) writt
 Your job: read it, do the work, and post the results back to the task's **Output** via the API.
 Everything is keyed by the task link — no token needed.
 
-## 1. Read the task
+## 0. Which server
 
-Given `https://HOST/t/ID`, fetch Markdown:
+specdrop is self-hosted, so pick the server (`H`, an origin like `https://specdrop.example.com`) in this order:
+
+1. the origin of the task link the user gave (`https://<host>/t/<id>` → `https://<host>`);
+2. `$SPECDROP_HOST`, when the user gave only a task ID;
+3. the server this skill was installed from: `{{DEFAULT_HOST}}`;
+4. otherwise ask the user.
 
 ```bash
-curl -s https://HOST/api/tasks/ID/md
+H=https://<host>   # from the rules above, no trailing slash
+ID=<task uuid>
+```
+
+## 1. Read the task
+
+```bash
+curl -s $H/api/tasks/$ID/md
 ```
 
 - Read all of it. Diagrams are given as text (nodes + edges) plus a PNG URL — open the PNG when layout matters.
@@ -25,7 +37,7 @@ curl -s https://HOST/api/tasks/ID/md
 ## 2. Start a run
 
 ```bash
-RUN=$(curl -s -X POST https://HOST/api/tasks/ID/runs -H 'content-type: application/json' -d '{}' | sed -E 's/.*"id":"([^"]+)".*/\1/')
+RUN=$(curl -s -X POST $H/api/tasks/$ID/runs -H 'content-type: application/json' -d '{}' | sed -E 's/.*"id":"([^"]+)".*/\1/')
 ```
 
 This marks the task `in_progress`. Use one run per attempt.
@@ -35,7 +47,7 @@ This marks the task `in_progress`. Use one run per attempt.
 Post short log lines at meaningful milestones (not every command):
 
 ```bash
-curl -s -X POST https://HOST/api/tasks/ID/runs/$RUN/items -H 'content-type: application/json' \
+curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -H 'content-type: application/json' \
   -d '{"kind":"log","text":"Implemented parser, running tests"}'
 ```
 
@@ -54,7 +66,7 @@ Item kinds (JSON body, `content-type: application/json`):
 Files (screenshots, builds, reports) — multipart upload, becomes an `image` or `file` item:
 
 ```bash
-curl -s -X POST https://HOST/api/tasks/ID/runs/$RUN/items -F file=@screenshot.png -F caption="Login page"
+curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -F file=@screenshot.png -F caption="Login page"
 ```
 
 Limits (server defaults): JSON bodies up to 1 MB, files up to 10 MB, 100 MB of files per task, 100 runs and 1000 items per task. `413` = too large (split it or upload as a file), `409` = task is full.
@@ -62,13 +74,13 @@ Limits (server defaults): JSON bodies up to 1 MB, files up to 10 MB, 100 MB of f
 Always post at least one `markdown` item summarising the outcome. Use `jq -Rs` or a heredoc file to JSON-encode long Markdown safely:
 
 ```bash
-jq -n --rawfile t result.md '{kind:"markdown",text:$t}' | curl -s -X POST https://HOST/api/tasks/ID/runs/$RUN/items -H 'content-type: application/json' -d @-
+jq -n --rawfile t result.md '{kind:"markdown",text:$t}' | curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -H 'content-type: application/json' -d @-
 ```
 
 ## 5. Finish
 
 ```bash
-curl -s -X PATCH https://HOST/api/tasks/ID/runs/$RUN -H 'content-type: application/json' \
+curl -s -X PATCH $H/api/tasks/$ID/runs/$RUN -H 'content-type: application/json' \
   -d '{"status":"done","summary":"Added CSV export, PR #42"}'
 ```
 

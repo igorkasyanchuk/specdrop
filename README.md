@@ -68,7 +68,7 @@ On the home page there is a one-liner, or:
 curl -fsSL https://HOST/install.sh | sh
 ```
 
-This puts [`skill/specdrop/SKILL.md`](skill/specdrop/SKILL.md) into `~/.claude/skills/specdrop`. Then tell your agent: *"Use the specdrop skill to do this task: https://HOST/t/…"* — the **Copy prompt for AI** button copies exactly that.
+This puts [`skill/specdrop/SKILL.md`](skill/specdrop/SKILL.md) into `~/.claude/skills/specdrop`, with the server it was installed from as the default. The agent uses the server from the task link first; for a bare task ID it uses `$SPECDROP_HOST` (e.g. `export SPECDROP_HOST=https://specdrop.example.com`) and then that default, so one installed skill works with several specdrop servers. Then tell your agent: *"Use the specdrop skill to do this task: https://HOST/t/…"* — the **Copy prompt for AI** button copies exactly that.
 
 ## API
 
