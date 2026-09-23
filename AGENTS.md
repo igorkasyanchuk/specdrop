@@ -21,13 +21,14 @@ server/markdown.ts     BlockNote JSON → Markdown for agents; shared Diagram/Ta
 server/*.test.ts, web/*.test.tsx   vitest; web/test-setup.ts holds jsdom polyfills
 web/main.tsx           router: loads /api/me, redirects to /login unless the page is a public /t/:id
 web/shell.tsx          page frame: logo + breadcrumbs, account menu, ⌘K search palette
-web/pages.tsx          Projects, ProjectPage (⋯ template menu), Templates, Admin dashboard, Login
+web/pages.tsx          Landing (logged-out /), Projects, ProjectPage (⋯ template menu), Templates, Admin dashboard, Login
 web/task.tsx           task page: title/status, input editor, output runs, 5s polling
 web/editor.tsx         BlockNote setup, `modalBlock` (diagram + sketch blocks), slash menu items
 web/diagram.tsx        diagram editor/viewer, shapes, labelled edges, straighten, auto-layout, PNG export
 web/sketch.tsx         freehand sketch editor/viewer (pen, line, arrow, box, ellipse, text, eraser), PNG export
 web/api.ts, web/ui.tsx small helpers
 web/styles.css         design tokens: indie-terminal look, Geist + Geist Mono, one orange accent, light/dark
+public/                PWA manifest + icons (copied into dist/ by Vite)
 skill/specdrop/SKILL.md  agent skill, served at /skill/SKILL.md, installed by /install.sh
 ```
 
@@ -42,7 +43,7 @@ npm run build                    # vite → dist/
 docker build -t specdrop . && docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=x specdrop
 ```
 
-Local dev data lives in `./data` (gitignored). On first boot (no users) the server creates admin `ADMIN_EMAIL` (default `admin`) with `ADMIN_PASSWORD` (`dev` in `.claude/launch.json`); after that users live in the DB.
+Local dev data lives in `./data` (gitignored). On first boot (no users) the server creates admin `ADMIN_EMAIL` (default `admin`) with `ADMIN_PASSWORD` (`dev` in `.claude/launch.json`; if unset, a random password is printed once to the logs); after that users live in the DB.
 
 ## Code rules
 

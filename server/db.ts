@@ -74,9 +74,13 @@ export function createProject(userId: string, title = '', description = '') {
 }
 
 // First boot: the env admin becomes user #1 and adopts data from the single-admin era (loose tasks → "Inbox").
+// Without ADMIN_PASSWORD a random one is generated and printed once, so a fresh deploy needs no secret in its config.
 export function bootstrap(email: string, password: string) {
   if (db.prepare('select 1 from users limit 1').get()) return
-  if (!password) return console.warn('No users and ADMIN_PASSWORD is not set — nobody can log in')
+  if (!password) {
+    password = randomBytes(12).toString('base64url')
+    console.log(`First boot: created admin "${email}" with password ${password} — log in and change it (account menu).`)
+  }
   const admin = createUser(email, password, true)
   db.prepare('update tasks set user_id = ? where user_id is null').run(admin.id)
   if (db.prepare('select 1 from tasks where template = 0 and project_id is null limit 1').get()) {

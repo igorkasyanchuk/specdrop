@@ -16,6 +16,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - Templates: reusable specs (blocks + files); start a task from one via the ⋯ menu
+- Installable as an app (PWA)
 - Invite-only accounts (email + password), projects with tasks, breadcrumbs, ⌘K search
 - Admins add users and see a stats dashboard
 
@@ -29,7 +30,7 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 | env | default | |
 |---|---|---|
 | `ADMIN_EMAIL` | `admin` | first admin's login, created on first boot |
-| `ADMIN_PASSWORD` | — | first admin's password (only used while there are no users) |
+| `ADMIN_PASSWORD` | generated | first admin's password, only used while there are no users. Unset: a random one is printed once to the logs |
 | `SESSION_SECRET` | random, kept in `DATA_DIR/session.secret` | cookie signing key |
 | `PUBLIC_URL` | from request headers | e.g. `https://specdrop.example.com`; used in links given to agents |
 | `DATA_DIR` | `/data` | SQLite DB + uploads — mount a volume here |

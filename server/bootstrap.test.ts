@@ -13,7 +13,7 @@ legacy.exec(`create table tasks (id text primary key, title text not null defaul
 legacy.close()
 Object.assign(process.env, { DATA_DIR, ADMIN_EMAIL: 'boss@x.dev', ADMIN_PASSWORD: 'bosspass1' })
 delete process.env.SESSION_SECRET
-const { db, bootstrap, sessionSecret } = await import('./db.ts')
+const { db, bootstrap, sessionSecret, verifyPassword } = await import('./db.ts')
 
 test('migrations add the later columns', () => {
   const cols = (db.prepare('pragma table_info(tasks)').all() as { name: string }[]).map((c) => c.name)
@@ -28,12 +28,16 @@ test('reopening a migrated DB is a no-op', async () => {
   vi.resetModules()
 })
 
-test('bootstrap without a password creates nobody', () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+test('bootstrap without a password generates one and prints it once', () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  db.exec('savepoint fresh')
   bootstrap('x', '')
-  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ADMIN_PASSWORD/))
-  expect(db.prepare('select count(*) as n from users').get()).toEqual({ n: 0 })
-  warn.mockRestore()
+  const password = String(log.mock.calls[0][0]).match(/password (\S+) /)![1]
+  const row = db.prepare('select password, admin from users').get() as any
+  expect(row.admin).toBe(1)
+  expect(verifyPassword(password, row.password)).toBe(true)
+  db.exec('rollback to fresh; release fresh')
+  log.mockRestore()
 })
 
 test('first boot adopts legacy tasks into an Inbox; later boots are no-ops', () => {

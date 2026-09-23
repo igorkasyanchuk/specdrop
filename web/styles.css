@@ -373,3 +373,26 @@ a.btn.primary:hover { background: var(--ink); border-color: var(--ink); color: v
 .sd-edit { display: flex; flex-direction: column; gap: 4px; position: absolute; top: -4px; left: 50%; transform: translateX(-50%); z-index: 10; min-width: 200px; padding: 8px; background: var(--paper); border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25); }
 .sd-edit input, .sd-edit textarea { font-size: 12px; padding: 4px 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 3px; resize: vertical; outline: none; }
 .sd-edit textarea { font-family: var(--mono); }
+
+/* landing */
+.landing .topbar { gap: 10px; }
+.hero { padding: 56px 0 24px; }
+.hero h1 { font-size: clamp(34px, 6.4vw, 60px); line-height: 1.05; letter-spacing: -0.045em; margin: 14px 0 22px; }
+.hero .accent { color: var(--accent); }
+.lede { max-width: 60ch; font-size: 17px; color: var(--muted); margin: 0 0 32px; }
+.term { font-size: 13px; line-height: 1.8; white-space: pre; overflow-x: auto; word-break: normal; }
+.term .prompt { color: var(--accent); }
+.term .ok { color: var(--ok); }
+.steps { margin-top: 72px; scroll-margin-top: 24px; }
+.steps ol { list-style: none; padding: 0; margin: 16px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; }
+.steps li { display: flex; flex-direction: column; gap: 6px; border-top: 2px solid var(--ink); padding-top: 12px; }
+.steps b { font: 600 13px var(--mono); }
+.steps span { color: var(--muted); }
+.features { margin-top: 64px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.feature { background: var(--paper); padding: 20px; }
+.feature b { font: 600 13px var(--mono); }
+.feature b::before { content: '// '; color: var(--accent); }
+.feature p { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+.api { margin-top: 64px; }
+.api pre { white-space: pre; word-break: normal; }
+.landing-foot { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 72px; padding-top: 16px; border-top: 1px solid var(--line); font: 12px var(--mono); color: var(--soft); }

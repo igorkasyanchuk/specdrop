@@ -7,6 +7,7 @@ vi.mock('./pages.tsx', async () => {
   const { MeContext } = await import('./shell.tsx')
   return {
     Admin: () => <p>admin</p>,
+    Landing: () => <p>landing</p>,
     Login: () => <p>login</p>,
     ProjectPage: ({ id }: { id: string }) => <p>project {id}</p>,
     Projects: () => <p>projects {useContext(MeContext)?.email}</p>,
@@ -59,8 +60,13 @@ describe('App routing', () => {
     screen.getByText('login')
   })
 
+  it('home is the landing page when logged out', async () => {
+    await visit('/', null)
+    screen.getByText('landing')
+  })
+
   it('private pages redirect to /login when logged out', async () => {
-    const { replace, container } = await visit('/', null)
+    const { replace, container } = await visit('/templates', null)
     expect(replace).toHaveBeenCalledWith('/login')
     expect(container.innerHTML).toBe('')
   })

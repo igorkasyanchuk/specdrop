@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TaskPage } from './task.tsx'
-import { Admin, Login, ProjectPage, Projects, Templates } from './pages.tsx'
+import { Admin, Landing, Login, ProjectPage, Projects, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
 import { ErrorBoundary, ErrorPage } from './ui.tsx'
@@ -19,6 +19,7 @@ export function App() {
     const task = match(/^\/t\/([\w-]+)$/)
     if (task) return <TaskPage id={task} /> // public: anyone with the link
     if (p === '/login') return <Login />
+    if (!me && p === '/') return <Landing />
     if (!me) { location.replace('/login'); return null }
     const project = match(/^\/p\/([\w-]+)$/)
     if (project) return <ProjectPage id={project} />

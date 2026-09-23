@@ -267,6 +267,77 @@ export function Admin() {
   )
 }
 
+// ---------- / (logged out): landing ----------
+const FEATURES = [
+  ['blocks, not prompts', 'A Notion-like editor: headings, checklists, code, tables, links. Type / for anything.'],
+  ['diagrams + sketches', 'Flowcharts, architecture, state machines, ER, swimlanes — or just draw it. Agents get text and a PNG.'],
+  ['paste anything', 'Screenshots, PDFs, logs, mockups: paste or drop them in and they become attachments.'],
+  ['output lands back in the task', 'Agents post runs with logs, markdown, links, files, diagrams and HTML previews. The page updates live.'],
+  ['projects + templates', 'Group tasks per app or client. Save the specs you repeat as templates and start from them.'],
+  ['yours to run', 'Open source (MIT). One Docker container, SQLite, files on disk. No tokens, no SaaS lock-in.'],
+] as const
+
+export function Landing() {
+  const host = location.origin
+  const install = `curl -fsSL ${host}/install.sh | sh`
+  return (
+    <main className="page landing">
+      <nav className="topbar">
+        <Logo />
+        <span className="grow" />
+        <a className="btn" href="#how">how it works</a>
+        <a className="btn primary" href="/login">log in</a>
+      </nav>
+
+      <section className="hero">
+        <p className="eyebrow section-label">specs for ai agents</p>
+        <h1>Write the spec.<br />Drop the link.<br /><span className="accent">Get the work back.</span></h1>
+        <p className="lede">specdrop is where you write tasks for coding agents — with checklists, diagrams, sketches and files — and where the agent reports what it did. One link carries the whole spec in and the results out.</p>
+        <pre className="term" aria-label="Example agent session">
+          <span className="prompt">$</span> claude "use the specdrop skill to do this task: {host}/t/9f3c…"{'\n'}
+          <span className="muted">→ reading spec     </span> 6 checklist items · 2 diagrams · 3 files{'\n'}
+          <span className="muted">→ run started      </span> in progress{'\n'}
+          <span className="muted">→ posted           </span> log · summary.md · preview.html · screenshot.png{'\n'}
+          <span className="ok">✓ run finished     </span> done
+        </pre>
+      </section>
+
+      <section id="how" className="steps">
+        <p className="eyebrow section-label">how it works</p>
+        <ol>
+          <li><b>01 write</b><span>Describe the task the way you would to a colleague: context, requirements, a diagram, the screenshot of the bug.</span></li>
+          <li><b>02 share</b><span>Copy the link or the ready-made prompt and hand it to Claude Code, Codex or any agent that can make HTTP requests.</span></li>
+          <li><b>03 review</b><span>The agent reads the spec as Markdown and posts its progress and results into the task’s output.</span></li>
+        </ol>
+      </section>
+
+      <section className="features">
+        {FEATURES.map(([title, body]) => (
+          <div key={title} className="feature"><b>{title}</b><p>{body}</p></div>
+        ))}
+      </section>
+
+      <section className="api">
+        <p className="eyebrow section-label">agents speak plain http</p>
+        <pre>{`# read the spec as Markdown
+curl ${host}/t/<id>
+
+# start a run, then post results into it
+curl -X POST ${host}/api/tasks/<id>/runs
+curl -X POST ${host}/api/tasks/<id>/runs/<run>/items \\
+  -H 'content-type: application/json' -d '{"kind":"markdown","text":"## Done"}'`}</pre>
+        <p className="hint">Or install the skill and let the agent handle it: <code>{install}</code> <CopyButton label="copy" text={install} /></p>
+      </section>
+
+      <footer className="landing-foot">
+        <span>invite-only — ask your admin for an account</span>
+        <span className="grow" />
+        <a href="/login">log in →</a>
+      </footer>
+    </main>
+  )
+}
+
 // ---------- /login ----------
 export function Login() {
   const [email, setEmail] = useState('')

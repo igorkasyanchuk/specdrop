@@ -313,3 +313,14 @@ describe('Login', () => {
     expect(loc.href).toBe('')
   })
 })
+
+describe('Landing', () => {
+  it('explains the app and links to login with this host in the snippets', async () => {
+    const { Landing } = await import('./pages.tsx')
+    const { container } = render(<Landing />)
+    expect(container.querySelector('h1')!.textContent).toContain('Get the work back.')
+    expect(container.querySelectorAll('.feature')).toHaveLength(6)
+    expect(container.querySelector('.api pre')!.textContent).toContain(`curl ${location.origin}/t/<id>`)
+    expect([...container.querySelectorAll('a[href="/login"]')].length).toBeGreaterThan(0)
+  })
+})
