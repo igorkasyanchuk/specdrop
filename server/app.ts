@@ -118,13 +118,15 @@ app.onError((err, c) => {
   return c.json({ error: 'Internal error' }, 500)
 })
 
-app.use('*', secureHeaders({ xFrameOptions: 'DENY' }))
+// No CORP: HTML output runs in a sandboxed iframe with an opaque origin and must still load /files images.
+app.use('*', secureHeaders({ xFrameOptions: 'DENY', crossOriginResourcePolicy: false }))
 // Multipart uploads to the two file routes may carry a file; every other API body is small JSON.
 const UPLOAD_ROUTE = /^\/api\/tasks\/[^/]+\/(files|runs\/[^/]+\/items)$/
-app.use('/api/*', (c, next) => bodyLimit({
-  maxSize: UPLOAD_ROUTE.test(c.req.path) && c.req.header('content-type')?.startsWith('multipart/') ? MAX_FILE + 64 * 1024 : MAX_BODY,
-  onError: (c) => c.json({ error: 'Request body too large' }, 413),
-})(c, next))
+const tooLarge = (c: Context) => c.json({ error: 'Request body too large' }, 413)
+const fileBody = bodyLimit({ maxSize: MAX_FILE + 64 * 1024, onError: tooLarge })
+const jsonBody = bodyLimit({ maxSize: MAX_BODY, onError: tooLarge })
+app.use('/api/*', (c, next) =>
+  (UPLOAD_ROUTE.test(c.req.path) && c.req.header('content-type')?.startsWith('multipart/') ? fileBody : jsonBody)(c, next))
 
 // ---------- auth ----------
 // ponytail: global throttle, one failed guess per second; per-IP limits if attacks lock users out
@@ -385,11 +387,10 @@ app.patch('/api/tasks/:id/runs/:runId', async (c) => {
 app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
   const t = await task(c)
   const r = run(c, t.id)
-  const { n } = db.prepare('select count(*) n from items join runs on runs.id = run_id where task_id = ?').get(t.id) as { n: number }
-  if (n >= MAX_ITEMS) return c.json({ error: `Output limit reached (${MAX_ITEMS} items per task)` }, 409)
   let kind: string
   let data: Record<string, unknown>
-  if ((c.req.header('content-type') ?? '').startsWith('multipart/')) {
+  const uploaded = (c.req.header('content-type') ?? '').startsWith('multipart/')
+  if (uploaded) {
     const body = await c.req.parseBody()
     if (!(body.file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
     data = await saveFile(t.id, body.file)
@@ -406,8 +407,14 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
       data.diagram = d
     }
   }
-  const info = db.prepare('insert into items (run_id, kind, data, created_at) values (?, ?, ?, ?)')
-    .run(r.id, kind, JSON.stringify(data), now())
+  // count + insert in one statement: parallel posts can't all pass the cap
+  const info = db.prepare(`insert into items (run_id, kind, data, created_at) select ?, ?, ?, ?
+    where (select count(*) from items join runs on runs.id = run_id where task_id = ?) < ?`)
+    .run(r.id, kind, JSON.stringify(data), now(), t.id, MAX_ITEMS)
+  if (!info.changes) {
+    if (uploaded) fs.rmSync(path.dirname(path.join(UPLOADS, String(data.url).slice('/files/'.length))), { recursive: true, force: true })
+    return c.json({ error: `Output limit reached (${MAX_ITEMS} items per task)` }, 409)
+  }
   db.prepare('update tasks set updated_at = ? where id = ?').run(now(), t.id)
   return c.json({ ...data, id: Number(info.lastInsertRowid), kind })
 })

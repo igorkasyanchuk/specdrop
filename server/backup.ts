@@ -12,6 +12,7 @@ import { DATA_DIR, db } from './db.ts'
 // so with BACKUP_S3_URL set each archive is also pushed to S3 / R2 / MinIO.
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups')
 const SNAPSHOT = 'backup.db'
+const DONE = path.join(BACKUP_DIR, 'last-ok')
 
 export async function backup(now = new Date()) {
   fs.mkdirSync(BACKUP_DIR, { recursive: true })
@@ -20,22 +21,25 @@ export async function backup(now = new Date()) {
   db.prepare('vacuum into ?').run(snap)
   const file = path.join(BACKUP_DIR, `specdrop-${now.toISOString().slice(0, 19).replace(/[-:]/g, '')}.tar.gz`)
   try {
-    await promisify(execFile)('tar', ['czf', file, '-C', DATA_DIR, SNAPSHOT, 'uploads'])
+    // written under a temp name: a failed or killed tar never looks like a finished archive
+    await promisify(execFile)('tar', ['czf', `${file}.part`, '-C', DATA_DIR, SNAPSHOT, 'uploads'])
+    fs.renameSync(`${file}.part`, file)
   } finally {
     fs.rmSync(snap, { force: true })
+    fs.rmSync(`${file}.part`, { force: true })
   }
   const keep = Number(process.env.BACKUP_KEEP ?? 3)
   for (const old of backups().slice(0, -Math.max(1, keep))) fs.rmSync(path.join(BACKUP_DIR, old))
   if (process.env.BACKUP_S3_URL) await upload(file)
+  fs.writeFileSync(DONE, file) // only a fully finished backup (incl. upload) resets the schedule; failures retry
   return file
 }
 
 const backups = () => (fs.existsSync(BACKUP_DIR) ? fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.tar.gz')).sort() : [])
 
-// Deploys restart the app often, so "every N hours" is measured from the newest archive, not from boot.
+// Deploys restart the app often, so "every N hours" is measured from the last finished backup, not from boot.
 export function backupDue(hours: number, now = Date.now()) {
-  const last = backups().at(-1)
-  return !last || now - fs.statSync(path.join(BACKUP_DIR, last)).mtimeMs >= hours * 3600_000
+  return !fs.existsSync(DONE) || now - fs.statSync(DONE).mtimeMs >= hours * 3600_000
 }
 
 // AWS Signature V4 for one S3 request (path-style URL), payload left unsigned so big archives stream from disk.
@@ -63,7 +67,7 @@ function upload(file: string) {
       res.on('data', (d) => (body += d)).on('end', () =>
         res.statusCode! < 300 ? resolve() : reject(new Error(`S3 upload failed: ${res.statusCode} ${body.slice(0, 300)}`)))
     })
-    req.on('error', reject)
+    req.on('error', reject).setTimeout(60_000, () => req.destroy(new Error('S3 upload timed out')))
     fs.createReadStream(file).on('error', reject).pipe(req)
   })
 }

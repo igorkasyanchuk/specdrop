@@ -112,12 +112,16 @@ test('normalizeDiagram keeps only well-typed nodes and edges', () => {
   assert.equal(normalizeDiagram({ nodes: 'x' }), null)
   assert.equal(normalizeDiagram(null), null)
   const d = JSON.parse(JSON.stringify(normalizeDiagram({
-    nodes: [null, 3, [1], { id: 7, label: { x: 1 }, x: 'NaN', y: 5, accent: 'yes' }, { label: 'no id' }],
-    edges: [null, { from: 7, to: 'b', label: 2, fromSide: 'zz', toSide: 'l', dashed: true }],
+    nodes: [null, 3, [1], { id: 7, label: { x: 1 }, x: 'NaN', y: 5, accent: 'yes' }, { label: 'no id' }, { id: 'n0', label: 'taken' }],
+    edges: [null, { from: 7, to: 'b', label: 2, fromSide: 'zz', toSide: 'l', dashed: true }, { from: 'a' }],
   })))
   assert.deepEqual(d, {
     kind: 'flowchart',
-    nodes: [{ id: '7', shape: 'process', label: '[object Object]', y: 5 }, { id: 'n1', shape: 'process', label: 'no id' }],
+    nodes: [
+      { id: '7', shape: 'process', label: '[object Object]', y: 5 },
+      { id: 'n1', shape: 'process', label: 'no id' },
+      { id: 'n0', shape: 'process', label: 'taken' },
+    ],
     edges: [{ from: '7', to: 'b', label: '2', toSide: 'l', dashed: true }],
   })
 })

@@ -15,13 +15,17 @@ const objects = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 1000) : []
 export function normalizeDiagram(d: any): Diagram | null {
   if (!Array.isArray(d?.nodes)) return null
+  const nodes = objects(d.nodes)
+  const ids = new Set(nodes.map((n) => text(n.id)))
+  let k = 0
+  const fresh = () => { while (ids.has(`n${k}`)) k++; ids.add(`n${k}`); return `n${k}` }
   return {
     kind: String(d.kind ?? 'flowchart'),
-    nodes: objects(d.nodes).map((n, i) => ({
-      id: text(n.id) ?? `n${i}`, shape: text(n.shape) ?? 'process', label: text(n.label) ?? '', sub: text(n.sub), tag: text(n.tag),
+    nodes: nodes.map((n) => ({
+      id: text(n.id) ?? fresh(), shape: text(n.shape) ?? 'process', label: text(n.label) ?? '', sub: text(n.sub), tag: text(n.tag),
       accent: n.accent === true || undefined, x: num(n.x), y: num(n.y), w: num(n.w), h: num(n.h),
     })),
-    edges: objects(d.edges).map((e) => ({
+    edges: objects(d.edges).filter((e) => text(e.from) && text(e.to)).map((e) => ({
       id: text(e.id), from: String(e.from), to: String(e.to), label: text(e.label),
       dashed: e.dashed === true || undefined, accent: e.accent === true || undefined, fromSide: side(e.fromSide), toSide: side(e.toSide),
     })),
@@ -155,7 +159,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     'Other item kinds: `{"kind":"html","title":"...","html":"<!doctype html>..."}` (rendered in a sandboxed iframe), ',
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
-    '', 'Limits: JSON bodies up to 1 MB, files up to 10 MB; `413` = too large, `409` = task has too many runs or items.',
+    '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB; `413` = too large, `409` = task has too many runs or items.',
   )
   return lines.join('\n') + '\n'
 }

@@ -361,8 +361,13 @@ test('body, run and item limits', async () => {
   expect(await j('POST', `/api/tasks/${t.id}/runs`)).toEqual({ status: 409, body: { error: 'Run limit reached (3 per task)' } })
   const [r] = (await j('GET', `/api/tasks/${t.id}`)).body.runs
   const items = `/api/tasks/${t.id}/runs/${r.id}/items`
-  for (let i = 0; i < 11; i++) expect((await j('POST', items, { body: { kind: 'log', text: 'x' } })).status).toBe(200)
-  expect((await j('POST', items, { body: { kind: 'log', text: 'x' } })).status).toBe(409)
+  const posts = await Promise.all(Array.from({ length: 15 }, () => j('POST', items, { body: { kind: 'log', text: 'x' } })))
+  expect(posts.filter((p) => p.status === 200)).toHaveLength(11)
+  expect(posts.filter((p) => p.status === 409)[0].body).toEqual({ error: 'Output limit reached (11 items per task)' })
+  const uploads = () => fs.readdirSync(path.join(DATA_DIR, 'uploads', t.id))
+  fs.mkdirSync(path.join(DATA_DIR, 'uploads', t.id), { recursive: true })
+  expect((await j('POST', items, { body: form('late.txt', 10) })).status).toBe(409)
+  expect(uploads()).toEqual([])
   expect((await j('DELETE', `/api/tasks/${t.id}`, { cookie: root })).status).toBe(200)
 })
 
@@ -377,6 +382,7 @@ test('security and cache headers', async () => {
   expect(page.headers.get('x-frame-options')).toBe('DENY')
   expect(page.headers.get('referrer-policy')).toBe('no-referrer')
   expect(page.headers.get('cache-control')).toBe('no-cache')
+  expect(page.headers.get('cross-origin-resource-policy')).toBeNull()
   expect((await call('GET', '/api/me')).headers.get('referrer-policy')).toBe('no-referrer')
   expect((await call('GET', '/files/nope/x.txt')).headers.get('content-security-policy')).toMatch(/sandbox/)
 })

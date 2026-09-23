@@ -17,7 +17,7 @@ test('archive holds a restorable DB snapshot and the uploads; old archives are p
   fs.writeFileSync(path.join(UPLOADS, 't1', 'f1', 'a.txt'), 'hello')
   expect(backupDue(24)).toBe(true)
   for (const day of [1, 2, 3, 4]) await backup(new Date(`2026-01-0${day}T10:00:00Z`))
-  expect(fs.readdirSync(BACKUP_DIR)).toEqual(['specdrop-20260102T100000.tar.gz', 'specdrop-20260103T100000.tar.gz', 'specdrop-20260104T100000.tar.gz'])
+  expect(fs.readdirSync(BACKUP_DIR).filter((f) => f !== 'last-ok')).toEqual(['specdrop-20260102T100000.tar.gz', 'specdrop-20260103T100000.tar.gz', 'specdrop-20260104T100000.tar.gz'])
   expect(fs.existsSync(path.join(DATA_DIR, 'backup.db'))).toBe(false)
   expect(backupDue(24)).toBe(false)
   expect(backupDue(24, Date.now() + 25 * 3600_000)).toBe(true)
@@ -51,7 +51,10 @@ test('uploads each archive to BACKUP_S3_URL, fails loudly on an error status', a
     expect(got[0]).toMatchObject({ url: '/bucket/specdrop/specdrop-20260201T000000.tar.gz', bytes: fs.statSync(file).size })
     expect(got[0].auth).toMatch(/^AWS4-HMAC-SHA256 Credential=KEY\/20\d{6}\/auto\/s3\/aws4_request, SignedHeaders=content-length;host;/)
     status = 403
+    expect(backupDue(24)).toBe(false)
+    fs.utimesSync(path.join(BACKUP_DIR, 'last-ok'), 0, 0)
     await expect(backup(new Date('2026-02-02T00:00:00Z'))).rejects.toThrow('S3 upload failed: 403 <Error>denied</Error>')
+    expect(backupDue(24)).toBe(true) // a failed upload is retried on the next tick, not a day later
   } finally {
     delete process.env.BACKUP_S3_URL
     s3.close()
