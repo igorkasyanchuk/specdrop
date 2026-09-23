@@ -322,5 +322,6 @@ describe('Landing', () => {
     expect(container.querySelectorAll('.feature')).toHaveLength(6)
     expect(container.querySelector('.api pre')!.textContent).toContain(`curl ${location.origin}/t/<id>`)
     expect([...container.querySelectorAll('a[href="/login"]')].length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('a[href="https://github.com/igorkasyanchuk/specdrop"]')).toHaveLength(2)
   })
 })

@@ -277,6 +277,8 @@ const FEATURES = [
   ['yours to run', 'Open source (MIT). One Docker container, SQLite, files on disk. No tokens, no SaaS lock-in.'],
 ] as const
 
+const GITHUB = 'https://github.com/igorkasyanchuk/specdrop'
+
 export function Landing() {
   const host = location.origin
   const install = `curl -fsSL ${host}/install.sh | sh`
@@ -286,6 +288,7 @@ export function Landing() {
         <Logo />
         <span className="grow" />
         <a className="btn" href="#how">how it works</a>
+        <a className="btn" href={GITHUB}>github</a>
         <a className="btn primary" href="/login">log in</a>
       </nav>
 
@@ -332,6 +335,7 @@ curl -X POST ${host}/api/tasks/<id>/runs/<run>/items \\
       <footer className="landing-foot">
         <span>invite-only — ask your admin for an account</span>
         <span className="grow" />
+        <a href={GITHUB}>source on github (MIT)</a>
         <a href="/login">log in →</a>
       </footer>
     </main>
