@@ -15,7 +15,7 @@ specdrop is self-hosted, so pick the server (`H`, an origin like `https://specdr
 
 1. the origin of the task link the user gave (`https://<host>/t/<id>` → `https://<host>`);
 2. `$SPECDROP_HOST`, when the user gave only a task ID;
-3. the server this skill was installed from: `{{DEFAULT_HOST}}`;
+3. the server this skill was installed from: `{{DEFAULT_HOST}}` (skip this if it is not a URL, e.g. the file was copied from the repo);
 4. otherwise ask the user.
 
 ```bash

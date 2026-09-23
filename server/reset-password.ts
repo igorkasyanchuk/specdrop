@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { db, hashPassword } from './db.ts'
 
@@ -17,7 +18,9 @@ export function resetPassword(email?: string) {
   return { email: user.email, password }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// realpath: the module URL is symlink-resolved, argv[1] is not
+const isMain = (() => { try { return fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url) } catch { return false } })()
+if (isMain) {
   try {
     const { email, password } = resetPassword(process.argv[2])
     console.log(`New password for "${email}": ${password}`)

@@ -89,7 +89,8 @@ export function Projects() {
 const SKILL_COPIED = 'specdrop:skill-copied'
 function InstallSkill() {
   const install = `curl -fsSL ${location.origin}/install.sh | sh`
-  const copied = (() => { try { return localStorage.getItem(SKILL_COPIED) === '1' } catch { return false } })()
+  // read once: re-renders after a copy must not snap the block shut while it is being read
+  const [copied] = useState(() => { try { return localStorage.getItem(SKILL_COPIED) === '1' } catch { return false } })
   return (
     <details className="install" open={!copied}>
       <summary className="eyebrow section-label">install the agent skill</summary>

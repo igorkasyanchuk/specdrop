@@ -430,23 +430,33 @@ app.all('/files/*', (c) => c.text('File not found', 404))
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
 
 // ---------- skill ----------
+// These two embed the server origin in a shell script and in agent instructions. Without PUBLIC_URL it comes from
+// request headers, so only a plain origin is accepted (a poisoned Host must not end up in `curl … | sh`).
+const skillOrigin = (c: Context) => {
+  const origin = baseUrl(c)
+  if (!/^https?:\/\/[\w.-]+(:\d+)?(\/[\w.-]+)*$/.test(origin)) throw new HttpError(400, 'Bad host')
+  return origin
+}
 app.get('/skill/SKILL.md', (c) => {
+  const origin = skillOrigin(c)
   c.header('content-type', 'text/markdown; charset=utf-8')
   // the installed copy knows its home server; task links and $SPECDROP_HOST still win (see the skill)
-  return c.body(fs.readFileSync(path.join(ROOT, 'skill/specdrop/SKILL.md'), 'utf8').replaceAll('{{DEFAULT_HOST}}', baseUrl(c)))
+  return c.body(fs.readFileSync(path.join(ROOT, 'skill/specdrop/SKILL.md'), 'utf8').replaceAll('{{DEFAULT_HOST}}', origin))
 })
 app.get('/install.sh', (c) => {
+  const origin = skillOrigin(c)
   c.header('content-type', 'text/plain; charset=utf-8')
   return c.body(`#!/bin/sh
 set -e
+SKILL=$(curl -fsSL '${origin}/skill/SKILL.md')
 # Claude Code reads ~/.claude/skills; Codex, Cursor and other Agent Skills tools read ~/.agents/skills
 for DIR in "\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}" "\${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"; do
   mkdir -p "$DIR/specdrop"
-  curl -fsSL ${baseUrl(c)}/skill/SKILL.md -o "$DIR/specdrop/SKILL.md"
+  printf '%s\n' "$SKILL" > "$DIR/specdrop/SKILL.md"
   echo "specdrop skill installed to $DIR/specdrop"
 done
-echo "Default server: ${baseUrl(c)}"
-echo "Task links pick their own server; for bare task IDs on another server: export SPECDROP_HOST=https://your-host"
+echo 'Default server: ${origin}'
+echo 'Task links pick their own server; for bare task IDs on another server: export SPECDROP_HOST=https://your-host'
 `)
 })
 

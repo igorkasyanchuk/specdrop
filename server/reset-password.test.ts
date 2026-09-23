@@ -1,4 +1,5 @@
 import { test, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -21,4 +22,15 @@ test('resets the first admin by default, or a named user; unknown email lists us
   expect(b.email).toBe('bob@x.dev')
   expect(verifyPassword(b.password, hash('bob@x.dev'))).toBe(true)
   expect(() => resetPassword('ghost')).toThrow('No such user. Users: boss@x.dev, bob@x.dev')
+})
+
+test('CLI prints the new password, also when run through a symlinked path; unknown user exits 1', () => {
+  const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'specdrop-link-')), 'server')
+  fs.symlinkSync(import.meta.dirname, link)
+  const run = (script: string, ...args: string[]) => execFileSync(process.execPath,
+    ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', '--no-warnings', script, ...args],
+    { env: { ...process.env }, encoding: 'utf8', stdio: 'pipe' })
+  expect(run(path.join(import.meta.dirname, 'reset-password.ts'))).toMatch(/^New password for "boss@x.dev": \S{16}\n$/)
+  expect(run(path.join(link, 'reset-password.ts'), 'bob@x.dev')).toMatch(/^New password for "bob@x.dev": /)
+  expect(() => run(path.join(link, 'reset-password.ts'), 'ghost')).toThrow(/No such user/)
 })
