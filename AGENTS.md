@@ -2,8 +2,7 @@
 
 Task specs for AI agents. A user writes a Notion-like spec (text, checklists, links, attachments, diagrams), shares the task link, and an AI agent reads the spec from that link and posts results back into the task's **Output**.
 
-- Repo: `igorkasyanchuk/specdrop` (private for now, open source later, MIT)
-- Production: https://specdrop.igorkasyanchuk.com, deployed with Coolify from `Dockerfile`. DNS is on Cloudflare.
+- License: MIT.
 
 ## Stack
 
@@ -120,18 +119,10 @@ The agent API is documented in three places. Update all of them when routes or i
 - the "Reporting results" section in `server/markdown.ts#taskToMarkdown`
 - `README.md`
 
-## Deploy (Coolify)
+## Deploy (generic)
 
-Coolify project `specdrop` (GitHub App source, branch `main`, auto-deploy on push). Deploy settings: Dockerfile build pack, port `3000`, persistent storage at `/data`. Environment variables:
-- set in prod: `PUBLIC_URL=https://specdrop.igorkasyanchuk.com`, `BUGSINK_DSN` (runtime only, not at build time)
-- optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`), `BACKUP_S3_URL` / `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` (off-site backups), `BUGSINK_DSN` (any Sentry-compatible DSN; prod uses the owner's self-hosted Bugsink, project `specdrop`), limits (`MAX_*`), `BACKUP_HOURS` / `BACKUP_KEEP`. Never commit or echo secret values (DSN, keys); they live only in Coolify.
-
-Cloudflare SSL mode must be Full or Full (strict).
-
-Off-site backups in prod: a Coolify storage backup of the `/data` volume, daily, to the `backblazeb2` S3 storage (7 kept locally and 7 in S3). `BACKUP_S3_*` stays unset. The app's own daily `backups/*.tar.gz` inside the volume is the consistent copy to restore from; the raw live `specdrop.db` in Coolify's archive may be mid-write.
-
-Operating prod:
-- A push to `main` deploys in about 3–4 minutes (Coolify → app → Deployments shows the commit and status).
-- Runtime logs start with `specdrop on …, error reporting on|off`; backups log `backup written: …` or `backup failed`, and failures also go to Bugsink.
-- Quick live checks: `curl -sI https://specdrop.igorkasyanchuk.com/` (security + cache headers), an oversized JSON body to `/api/login` must get `413`.
-- Coolify UI quirks when driving it from a browser: the "Add variable" modal may silently not save, while Developer View (textarea + "Save changes") works; every variable row renders a hidden edit dialog, so pick elements by what is visible, not by the first DOM match. Editing variables shows "Changes pending" until the next deploy or restart.
+- One container from `Dockerfile` (port `3000`) with a persistent volume at `/data`; env vars are listed in the README. Behind a TLS proxy set `PUBLIC_URL` to the `https://` origin (links for agents and the `Secure` cookie flag depend on it). With Cloudflare in front, SSL mode must be Full or Full (strict).
+- Off-site backups: either `BACKUP_S3_*`, or a host-level backup of the whole `/data` volume. Restore from the app's `backups/*.tar.gz` inside it; a raw copy of the live `specdrop.db` may be mid-write.
+- After a deploy the runtime log starts with `specdrop on …, error reporting on|off`; backups log `backup written: …` or `backup failed` (failures also go to the error tracker).
+- Quick live checks: `curl -sI <host>/` shows the security and cache headers; an oversized JSON body to `/api/login` must get `413`.
+- Never commit or echo secret values (DSN, S3 keys, passwords). Environment-specific deploy notes (prod host, hosting setup) belong in the gitignored `CLAUDE.local.md`, not here.
