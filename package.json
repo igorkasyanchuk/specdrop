@@ -11,7 +11,8 @@
     "start": "node --experimental-strip-types --disable-warning=ExperimentalWarning server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "reset-password": "node --experimental-strip-types --disable-warning=ExperimentalWarning server/reset-password.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",

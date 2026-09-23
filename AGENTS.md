@@ -14,6 +14,7 @@ Task specs for AI agents. A user writes a Notion-like spec (text, checklists, li
 
 ```
 server/index.ts        starts the server, backup schedule, graceful SIGTERM shutdown
+server/reset-password.ts  `npm run reset-password [-- email]`: new random password for a user (first admin by default), printed
 server/backup.ts       daily DB snapshot + uploads archive, optional S3 push (hand-rolled SigV4)
 server/app.ts          all routes, auth, uploads, static serving (exports `app` for tests)
 server/db.ts           schema + migrations, password hashing, first-boot bootstrap, task/run helpers

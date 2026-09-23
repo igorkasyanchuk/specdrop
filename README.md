@@ -43,6 +43,10 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 | `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` / `BACKUP_S3_REGION` | – / – / `auto` | S3 credentials; use a key that can only write to that bucket. Region `auto` fits R2, use the real one for AWS |
 | `BUGSINK_DSN` | off | optional error tracking: server 500s go to this Sentry-compatible DSN (Bugsink, GlitchTip, Sentry). Only the route pattern and stack are sent |
 
+### Lost password
+
+On the server (e.g. a terminal in the container): `npm run reset-password` gives the first admin a new random password and prints it; `npm run reset-password -- someone@x.dev` does it for that user.
+
 ### Backups
 
 Local archives protect against bad deploys and mistakes, not against losing the disk; set `BACKUP_S3_*` for an off-site copy, or back up the whole `/data` volume with your host (e.g. a Coolify storage backup to S3) — the archives inside it are consistent snapshots. To restore: stop the app, then in `/data`:
