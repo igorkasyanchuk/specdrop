@@ -14,7 +14,8 @@ Task specs for AI agents. A user writes a Notion-like spec (text, checklists, li
 ## Layout
 
 ```
-server/index.ts        starts the server
+server/index.ts        starts the server, backup schedule, graceful SIGTERM shutdown
+server/backup.ts       daily DB snapshot + uploads archive, optional S3 push (hand-rolled SigV4)
 server/app.ts          all routes, auth, uploads, static serving (exports `app` for tests)
 server/db.ts           schema + migrations, password hashing, first-boot bootstrap, task/run helpers
 server/markdown.ts     BlockNote JSON → Markdown for agents; shared Diagram/Task/Run types
@@ -61,7 +62,9 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 - `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
 - Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 10) and `MAX_TASK_MB` (default 100).
 - Everything writable through a task link is capped (constants at the top of `server/app.ts`, env overrides): JSON bodies `MAX_BODY_KB` (1024) via one `/api/*` `bodyLimit` that only lets multipart through at file size on the two upload routes; `MAX_RUNS` (100) and `MAX_ITEMS` (1000) per task.
-- Backups: `server/backup.ts`, scheduled from `server/index.ts` every `BACKUP_HOURS` (24, measured from the newest archive since deploys restart often). `vacuum into` snapshot + `uploads/` → `DATA_DIR/backups/*.tar.gz`, newest `BACKUP_KEEP` (3) kept, pushed to S3/R2 when `BACKUP_S3_URL` is set (SigV4 signed by hand, no SDK).
+- The item cap is enforced inside the insert (`insert … select … where count < MAX_ITEMS`) so parallel posts can't pass it; a rejected multipart upload deletes its file.
+- Backups: `server/backup.ts`, checked every 10 min from `server/index.ts`, due every `BACKUP_HOURS` (24) since the last *fully successful* backup (`backups/last-ok` marker; deploys restart often, and failures retry on the next tick). `vacuum into` snapshot + `uploads/` → `DATA_DIR/backups/*.tar.gz` (written as `.part`, renamed when tar finishes), newest `BACKUP_KEEP` (3) kept, pushed to S3/R2/B2 when `BACKUP_S3_URL` is set (SigV4 signed by hand, no SDK; tested against the AWS reference vector). Restore steps are in the README.
+- SQLite: WAL + `busy_timeout = 5000` (set first) because during a deploy the old and new containers share the file for a few seconds. `server/index.ts` closes the server and DB on SIGTERM.
 - Sketch block data: `{w, h, shapes[{t: pen|line|arrow|rect|ellipse|text, c: palette key, w, p: number[], text?}]}`; agents get its PNG + any text.
 - Diagram format `{kind, nodes[{id, shape, label, sub?, tag?, accent?, x?, y?, w?, h?}], edges[{from, to, label?, dashed?, accent?, fromSide?, toSide?}]}`:
   - `kind` is one of `flowchart | architecture | state | er | swimlane`, with shapes per kind listed in `KINDS` in `web/diagram.tsx`;
@@ -87,6 +90,28 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 - Login is throttled globally (one failed attempt per second); the throttle check runs after the body is read so parallel requests can't slip past it.
 - `secureHeaders` on every response (`X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` so task UUIDs never leak via Referer, HSTS). HTML is `no-cache`, hashed `/assets/*` are immutable.
 - Output diagrams go through `normalizeDiagram` (server) and every output item renders inside its own `ErrorBoundary` (client).
+- `Cross-Origin-Resource-Policy` is deliberately off: HTML output runs in a sandboxed iframe with an opaque origin and must still load `/files` images.
+- Error reports (`report()` in `server/app.ts`) send only the route pattern and stack, never the path or body: task UUIDs are access keys.
+
+## Product decisions
+
+- PWA is install-only (manifest + icons in `public/`), no service worker: offline mode is not wanted, and no SW means no stale build after a deploy.
+- No write tokens on task links (see Access model).
+
+## Known gaps (from the pre-production audit, accepted for now)
+
+- Container runs as root; `node:24-alpine` tag is not pinned (prod is Node 24, the README says ≥ 22.18).
+- Uploads are buffered in memory (capped by `MAX_FILE_MB`); parallel uploads can overshoot `MAX_TASK_MB`.
+- Logout only clears the cookie; a copied `sid` stays valid until the password changes.
+- JSON is parsed regardless of `content-type`; `SameSite=Lax` is what blocks cross-site posts.
+- The login throttle is global, so an attacker can slow logins for everyone.
+- Browser errors and crashes outside HTTP requests (except backup failures) are not reported.
+
+## Testing notes
+
+- `server/app.test.ts` is one sequential story sharing state (ids created in earlier tests are reused later) and sets small limits in env before importing the app (`MAX_FILE_MB`, `MAX_BODY_KB`, `MAX_RUNS`, `MAX_ITEMS`). Each test file gets its own `DATA_DIR` and module graph.
+- `web/task.test.tsx` mocks `./editor.tsx` and `./diagram.tsx`; the diagram mock throws on a `null` node like the real `layout()`.
+- Local Node may differ from prod. For runtime-specific changes (tar, signals, headers) build and run the Docker image locally; `node:24-alpine` has busybox `tar`.
 
 ## Keep in sync
 
@@ -98,9 +123,15 @@ The agent API is documented in three places. Update all of them when routes or i
 ## Deploy (Coolify)
 
 Coolify project `specdrop` (GitHub App source, branch `main`, auto-deploy on push). Deploy settings: Dockerfile build pack, port `3000`, persistent storage at `/data`. Environment variables:
-- `PUBLIC_URL=https://specdrop.igorkasyanchuk.com` (the only one set in prod)
-- optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`), `BACKUP_S3_URL` / `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` (off-site backups), `BUGSINK_DSN` (Sentry-compatible DSN; 500s are reported from `report()` in `server/app.ts` with the route pattern only, never the task UUID; set in prod, keep it out of the repo)
+- set in prod: `PUBLIC_URL=https://specdrop.igorkasyanchuk.com`, `BUGSINK_DSN` (runtime only, not at build time)
+- optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`), `BACKUP_S3_URL` / `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` (off-site backups), `BUGSINK_DSN` (any Sentry-compatible DSN; prod uses the owner's self-hosted Bugsink, project `specdrop`), limits (`MAX_*`), `BACKUP_HOURS` / `BACKUP_KEEP`. Never commit or echo secret values (DSN, keys); they live only in Coolify.
 
 Cloudflare SSL mode must be Full or Full (strict).
 
 Off-site backups in prod: a Coolify storage backup of the `/data` volume, daily, to the `backblazeb2` S3 storage (7 kept locally and 7 in S3). `BACKUP_S3_*` stays unset. The app's own daily `backups/*.tar.gz` inside the volume is the consistent copy to restore from; the raw live `specdrop.db` in Coolify's archive may be mid-write.
+
+Operating prod:
+- A push to `main` deploys in about 3–4 minutes (Coolify → app → Deployments shows the commit and status).
+- Runtime logs start with `specdrop on …, error reporting on|off`; backups log `backup written: …` or `backup failed`, and failures also go to Bugsink.
+- Quick live checks: `curl -sI https://specdrop.igorkasyanchuk.com/` (security + cache headers), an oversized JSON body to `/api/login` must get `413`.
+- Coolify UI quirks when driving it from a browser: the "Add variable" modal may silently not save, while Developer View (textarea + "Save changes") works; every variable row renders a hidden edit dialog, so pick elements by what is visible, not by the first DOM match. Editing variables shows "Changes pending" until the next deploy or restart.
