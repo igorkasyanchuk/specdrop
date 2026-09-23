@@ -1,6 +1,6 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { blocksToMarkdown, taskToMarkdown } from './markdown.ts'
+import { blocksToMarkdown, normalizeDiagram, taskToMarkdown } from './markdown.ts'
 
 const t = (text: string, styles = {}) => ({ type: 'text', text, styles })
 
@@ -106,4 +106,18 @@ test('task markdown lists previous runs', () => {
   assert.match(md, /^# Untitled task\n/)
   assert.match(md, /_\(empty\)_/)
   assert.match(md, /- 2026-01-01 — done: shipped\n- 2026-01-02 — failed\n/)
+})
+
+test('normalizeDiagram keeps only well-typed nodes and edges', () => {
+  assert.equal(normalizeDiagram({ nodes: 'x' }), null)
+  assert.equal(normalizeDiagram(null), null)
+  const d = JSON.parse(JSON.stringify(normalizeDiagram({
+    nodes: [null, 3, [1], { id: 7, label: { x: 1 }, x: 'NaN', y: 5, accent: 'yes' }, { label: 'no id' }],
+    edges: [null, { from: 7, to: 'b', label: 2, fromSide: 'zz', toSide: 'l', dashed: true }],
+  })))
+  assert.deepEqual(d, {
+    kind: 'flowchart',
+    nodes: [{ id: '7', shape: 'process', label: '[object Object]', y: 5 }, { id: 'n1', shape: 'process', label: 'no id' }],
+    edges: [{ from: '7', to: 'b', label: '2', toSide: 'l', dashed: true }],
+  })
 })

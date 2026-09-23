@@ -6,7 +6,8 @@ import type { Context, Next } from 'hono'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
-import { taskToMarkdown } from './markdown.ts'
+import { secureHeaders } from 'hono/secure-headers'
+import { normalizeDiagram, taskToMarkdown } from './markdown.ts'
 import {
   UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, verifyPassword,
 } from './db.ts'
@@ -14,8 +15,13 @@ import type { User } from './db.ts'
 
 const PASSWORD = process.env.ADMIN_PASSWORD ?? ''
 const SECRET = process.env.SESSION_SECRET || sessionSecret()
-const MAX_FILE = Number(process.env.MAX_FILE_MB ?? 50) * 1024 * 1024
-const MAX_TASK = Number(process.env.MAX_TASK_MB ?? 500) * 1024 * 1024
+// Limits: everything writable through a public task link is capped. Env overrides, defaults in the README.
+const MB = 1024 * 1024
+const MAX_FILE = Number(process.env.MAX_FILE_MB ?? 10) * MB
+const MAX_TASK = Number(process.env.MAX_TASK_MB ?? 100) * MB
+const MAX_BODY = Number(process.env.MAX_BODY_KB ?? 1024) * 1024
+const MAX_RUNS = Number(process.env.MAX_RUNS ?? 100)
+const MAX_ITEMS = Number(process.env.MAX_ITEMS ?? 1000)
 const ROOT = path.resolve(import.meta.dirname, '..')
 const DIST = path.relative(process.cwd(), path.join(ROOT, 'dist'))
 
@@ -112,12 +118,21 @@ app.onError((err, c) => {
   return c.json({ error: 'Internal error' }, 500)
 })
 
+app.use('*', secureHeaders({ xFrameOptions: 'DENY' }))
+// Multipart uploads to the two file routes may carry a file; every other API body is small JSON.
+const UPLOAD_ROUTE = /^\/api\/tasks\/[^/]+\/(files|runs\/[^/]+\/items)$/
+app.use('/api/*', (c, next) => bodyLimit({
+  maxSize: UPLOAD_ROUTE.test(c.req.path) && c.req.header('content-type')?.startsWith('multipart/') ? MAX_FILE + 64 * 1024 : MAX_BODY,
+  onError: (c) => c.json({ error: 'Request body too large' }, 413),
+})(c, next))
+
 // ---------- auth ----------
 // ponytail: global throttle, one failed guess per second; per-IP limits if attacks lock users out
 let nextLoginAt = 0
 app.post('/api/login', async (c) => {
-  if (Date.now() < nextLoginAt) return c.json({ error: 'Too many attempts, try again in a second' }, 429)
   const { email, password } = await json<{ email?: string; password?: string }>(c)
+  // checked after the await, so the check and the (sync) password verify can't interleave across parallel requests
+  if (Date.now() < nextLoginAt) return c.json({ error: 'Too many attempts, try again in a second' }, 429)
   const row = db.prepare('select id, password from users where email = ?').get(String(email ?? '').trim()) as
     { id: string; password: string } | undefined
   const ok = verifyPassword(String(password ?? ''), row?.password ?? DUMMY_HASH) && row
@@ -331,7 +346,7 @@ app.get('/api/tasks/:id/md', async (c) => {
   return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
 })
 
-app.post('/api/tasks/:id/files', bodyLimit({ maxSize: MAX_FILE + 1024 * 1024 }), async (c) => {
+app.post('/api/tasks/:id/files', async (c) => {
   const t = await task(c)
   const { file } = await c.req.parseBody()
   if (!(file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
@@ -341,6 +356,8 @@ app.post('/api/tasks/:id/files', bodyLimit({ maxSize: MAX_FILE + 1024 * 1024 }),
 app.post('/api/tasks/:id/runs', async (c) => {
   const t = await task(c)
   const body = await c.req.json<{ summary?: string }>().catch(() => ({} as { summary?: string }))
+  const { n } = db.prepare('select count(*) n from runs where task_id = ?').get(t.id) as { n: number }
+  if (n >= MAX_RUNS) return c.json({ error: `Run limit reached (${MAX_RUNS} per task)` }, 409)
   const id = randomUUID()
   db.prepare('insert into runs (id, task_id, summary, created_at) values (?, ?, ?, ?)').run(id, t.id, String(body.summary ?? ''), now())
   setTaskStatus(t.id, 'in_progress')
@@ -365,9 +382,11 @@ app.patch('/api/tasks/:id/runs/:runId', async (c) => {
   return c.json({ ok: true })
 })
 
-app.post('/api/tasks/:id/runs/:runId/items', bodyLimit({ maxSize: MAX_FILE + 1024 * 1024 }), async (c) => {
+app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
   const t = await task(c)
   const r = run(c, t.id)
+  const { n } = db.prepare('select count(*) n from items join runs on runs.id = run_id where task_id = ?').get(t.id) as { n: number }
+  if (n >= MAX_ITEMS) return c.json({ error: `Output limit reached (${MAX_ITEMS} items per task)` }, 409)
   let kind: string
   let data: Record<string, unknown>
   if ((c.req.header('content-type') ?? '').startsWith('multipart/')) {
@@ -382,9 +401,9 @@ app.post('/api/tasks/:id/runs/:runId/items', bodyLimit({ maxSize: MAX_FILE + 102
     if ((kind === 'link' || kind === 'file' || kind === 'image') && !/^(https?:\/\/|\/files\/)/.test(String(data.url)))
       return c.json({ error: 'url must be http(s)' }, 400)
     if (kind === 'diagram') {
-      const d = data.diagram as any
-      if (!Array.isArray(d?.nodes)) return c.json({ error: 'diagram.nodes required' }, 400)
-      data.diagram = { kind: String(d.kind ?? 'flowchart'), nodes: d.nodes, edges: Array.isArray(d.edges) ? d.edges : [] }
+      const d = normalizeDiagram(data.diagram)
+      if (!d) return c.json({ error: 'diagram.nodes required' }, 400)
+      data.diagram = d
     }
   }
   const info = db.prepare('insert into items (run_id, kind, data, created_at) values (?, ?, ?, ?)')
@@ -430,7 +449,11 @@ app.get('/t/:id', async (c, next) => {
 })
 
 // ---------- frontend ----------
-app.use('/*', serveStatic({ root: DIST }))
+// Hashed /assets/* never change; everything else (index.html, icons, manifest) revalidates so a deploy shows up at once.
+app.use('/*', serveStatic({
+  root: DIST,
+  onFound: (p, c) => { c.header('cache-control', p.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache') },
+}))
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path
@@ -440,5 +463,6 @@ app.get('*', (c) => {
     : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
   const found = ['/', '/login', '/templates', '/admin'].includes(p) || (m && exists(m[1], m[2]))
   const html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html>'
+  c.header('cache-control', 'no-cache')
   return c.html(html, found ? 200 : 404)
 })

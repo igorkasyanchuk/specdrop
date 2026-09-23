@@ -6,7 +6,7 @@ import path from 'node:path'
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'specdrop-'))
 Object.assign(process.env, {
   DATA_DIR, ADMIN_EMAIL: 'Root@x.dev', ADMIN_PASSWORD: 'rootpass1', SESSION_SECRET: 'test-secret',
-  MAX_FILE_MB: '0.001', MAX_TASK_MB: '0.002',
+  MAX_FILE_MB: '0.001', MAX_TASK_MB: '0.002', MAX_BODY_KB: '4', MAX_RUNS: '3', MAX_ITEMS: '11',
 })
 delete process.env.PUBLIC_URL
 const { app } = await import('./app.ts')
@@ -289,7 +289,7 @@ test('run items: every kind, validation, multipart', async () => {
     expect(typeof res.body.id).toBe('number')
   }
   const diagram = await j('POST', url, { body: { kind: 'diagram', diagram: { nodes: [{ id: 'a' }], edges: 'x', extra: 1 } } })
-  expect(diagram.body.diagram).toEqual({ kind: 'flowchart', nodes: [{ id: 'a' }], edges: [] })
+  expect(diagram.body.diagram).toEqual({ kind: 'flowchart', nodes: [{ id: 'a', shape: 'process', label: '' }], edges: [] })
   const er = await j('POST', url, { body: { kind: 'diagram', diagram: { kind: 'er', nodes: [], edges: [{ from: 'a', to: 'b' }] } } })
   expect(er.body.diagram).toEqual({ kind: 'er', nodes: [], edges: [{ from: 'a', to: 'b' }] })
 
@@ -348,6 +348,37 @@ test('/files 404, traversal and headers', async () => {
   expect(miss.headers.get('x-content-type-options')).toBe('nosniff')
   expect((await call('GET', '/files/../specdrop.db')).status).toBe(404)
   expect((await call('GET', '/files/%2e%2e/specdrop.db')).status).not.toBe(200)
+})
+
+test('body, run and item limits', async () => {
+  const big = { summary: 'x'.repeat(5000) }
+  expect(await j('POST', `/api/tasks/${taskId}/runs`, { body: big })).toEqual({ status: 413, body: { error: 'Request body too large' } })
+  expect((await j('POST', '/api/login', { body: { email: 'x'.repeat(5000) } })).status).toBe(413)
+  const multipartElsewhere = await call('POST', '/api/login', { body: form('a', 5000) })
+  expect(multipartElsewhere.status).toBe(413)
+  const { body: t } = await j('POST', `/api/projects/${project}/tasks`, { cookie: root })
+  for (const i of [1, 2, 3]) expect((await j('POST', `/api/tasks/${t.id}/runs`)).status).toBe(200)
+  expect(await j('POST', `/api/tasks/${t.id}/runs`)).toEqual({ status: 409, body: { error: 'Run limit reached (3 per task)' } })
+  const [r] = (await j('GET', `/api/tasks/${t.id}`)).body.runs
+  const items = `/api/tasks/${t.id}/runs/${r.id}/items`
+  for (let i = 0; i < 11; i++) expect((await j('POST', items, { body: { kind: 'log', text: 'x' } })).status).toBe(200)
+  expect((await j('POST', items, { body: { kind: 'log', text: 'x' } })).status).toBe(409)
+  expect((await j('DELETE', `/api/tasks/${t.id}`, { cookie: root })).status).toBe(200)
+})
+
+test('parallel wrong logins are throttled too', async () => {
+  await new Promise((r) => setTimeout(r, 1000))
+  const res = await Promise.all([1, 2, 3, 4].map(() => call('POST', '/api/login', { body: { email: 'root@x.dev', password: 'nope' } })))
+  expect(res.map((r) => r.status).sort()).toEqual([401, 429, 429, 429])
+})
+
+test('security and cache headers', async () => {
+  const page = await call('GET', '/login')
+  expect(page.headers.get('x-frame-options')).toBe('DENY')
+  expect(page.headers.get('referrer-policy')).toBe('no-referrer')
+  expect(page.headers.get('cache-control')).toBe('no-cache')
+  expect((await call('GET', '/api/me')).headers.get('referrer-policy')).toBe('no-referrer')
+  expect((await call('GET', '/files/nope/x.txt')).headers.get('content-security-policy')).toMatch(/sandbox/)
 })
 
 test('admin stats shape', async () => {

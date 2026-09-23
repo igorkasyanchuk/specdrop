@@ -11,7 +11,12 @@ vi.mock('./editor.tsx', () => ({
     </div>
   ),
 }))
-vi.mock('./diagram.tsx', () => ({ DiagramView: ({ value }: { value: { kind: string } }) => <p>diagram {value.kind}</p> }))
+vi.mock('./diagram.tsx', () => ({
+  DiagramView: ({ value }: { value: { kind: string; nodes?: unknown[] } }) => {
+    if (value.nodes?.includes(null)) throw new Error('bad node') // like the real layout() on a null node
+    return <p>diagram {value.kind}</p>
+  },
+}))
 
 const when = '2026-01-02T03:04:00Z'
 const task = { id: 't1', title: 'Fix bug', status: 'ready', input: [{ type: 'heading' }] }
@@ -230,11 +235,13 @@ describe('output', () => {
       item(4, 'file', { url: '/files/z', name: { n: 1 } }),
       item(5, 'html', { html: 42, title: { t: 1 } }),
       item(6, 'log', {}),
+      item(7, 'diagram', { diagram: { nodes: [null] } }),
     ] }]
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { container } = await open()
     expect(container.querySelector('.error-page')).toBeNull()
-    expect(container.querySelectorAll('.run-body > *')).toHaveLength(6)
+    expect(container.querySelectorAll('.run-body > *')).toHaveLength(7)
+    screen.getByText("Couldn't render this diagram item.")
     expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('42')
   })
 })

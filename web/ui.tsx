@@ -47,11 +47,14 @@ export function ErrorPage({ code, detail }: { code: 404 | 500; detail?: string }
   )
 }
 
-// Render crash anywhere → 500 view instead of a blank page.
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+// Render crash anywhere → 500 view (or `fallback`) instead of a blank page.
+export class ErrorBoundary extends Component<{ children: ReactNode; fallback?: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null }
   static getDerivedStateFromError(error: Error) { return { error } }
-  render() { return this.state.error ? <ErrorPage code={500} detail={this.state.error.message} /> : this.props.children }
+  render() {
+    if (!this.state.error) return this.props.children
+    return this.props.fallback ?? <ErrorPage code={500} detail={this.state.error.message} />
+  }
 }
 
 // In-page confirm: window.confirm() is silently suppressed in some embedded browsers (returns false, no dialog).

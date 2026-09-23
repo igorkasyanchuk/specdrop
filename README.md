@@ -34,8 +34,23 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 | `SESSION_SECRET` | random, kept in `DATA_DIR/session.secret` | cookie signing key |
 | `PUBLIC_URL` | from request headers | e.g. `https://specdrop.example.com`; used in links given to agents |
 | `DATA_DIR` | `/data` | SQLite DB + uploads — mount a volume here |
-| `MAX_FILE_MB` / `MAX_TASK_MB` | `50` / `500` | upload limits |
+| `MAX_FILE_MB` / `MAX_TASK_MB` | `10` / `100` | max size of one uploaded file / all files of one task |
+| `MAX_BODY_KB` | `1024` | max JSON request body (run summary, one output item, …) |
+| `MAX_RUNS` / `MAX_ITEMS` | `100` / `1000` | max runs per task / output items per task |
+| `BACKUP_HOURS` | `24` | how often to back up (DB snapshot + uploads as one `.tar.gz`); `0` turns backups off |
+| `BACKUP_KEEP` | `3` | archives kept in `DATA_DIR/backups` |
+| `BACKUP_S3_URL` | off | also push each archive here, path-style: `https://<account>.r2.cloudflarestorage.com/<bucket>/<prefix>` or `https://s3.<region>.amazonaws.com/<bucket>/<prefix>` |
+| `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` / `BACKUP_S3_REGION` | – / – / `auto` | S3 credentials; use a key that can only write to that bucket. Region `auto` fits R2, use the real one for AWS |
 | `BUGSINK_DSN` | off | optional error tracking: server 500s go to this Sentry-compatible DSN (Bugsink, GlitchTip, Sentry). Only the route pattern and stack are sent |
+
+### Backups
+
+Local archives protect against bad deploys and mistakes, not against losing the disk; set `BACKUP_S3_*` for an off-site copy. To restore: stop the app, then in `/data`:
+
+```bash
+tar xzf backups/specdrop-<date>.tar.gz   # gives backup.db + uploads/
+rm -f specdrop.db-wal specdrop.db-shm && mv backup.db specdrop.db
+```
 
 ### Coolify
 
@@ -68,7 +83,7 @@ Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /ap
 
 Admin: `GET/POST /api/users`, `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`.
 
-Uploaded files are served with `Content-Security-Policy: sandbox`, and HTML output is rendered in a sandboxed iframe without same-origin access, so anything an agent posts can't run as the site.
+Limits (see env above) answer `413` for a too-large body or file and `409` once a task hits its run or item cap. Uploaded files are served with `Content-Security-Policy: sandbox`, and HTML output is rendered in a sandboxed iframe without same-origin access, so anything an agent posts can't run as the site.
 
 ## Develop
 

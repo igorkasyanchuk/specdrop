@@ -11,6 +11,7 @@ fs.mkdirSync(UPLOADS, { recursive: true })
 export const db = new DatabaseSync(path.join(DATA_DIR, 'specdrop.db'))
 db.exec(`
   pragma journal_mode = wal;
+  pragma busy_timeout = 5000;
   pragma foreign_keys = on;
   create table if not exists users (
     id text primary key, email text not null unique collate nocase, password text not null,

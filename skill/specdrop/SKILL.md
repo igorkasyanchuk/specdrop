@@ -57,6 +57,8 @@ Files (screenshots, builds, reports) — multipart upload, becomes an `image` or
 curl -s -X POST https://HOST/api/tasks/ID/runs/$RUN/items -F file=@screenshot.png -F caption="Login page"
 ```
 
+Limits (server defaults): JSON bodies up to 1 MB, files up to 10 MB, 100 MB of files per task, 100 runs and 1000 items per task. `413` = too large (split it or upload as a file), `409` = task is full.
+
 Always post at least one `markdown` item summarising the outcome. Use `jq -Rs` or a heredoc file to JSON-encode long Markdown safely:
 
 ```bash

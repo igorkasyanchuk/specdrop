@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView } from './diagram.tsx'
 import { api, aiPrompt, copy, fmtDate, taskLink } from './api.ts'
-import { CopyButton, ErrorPage, SaveState, Status, useAutosave } from './ui.tsx'
+import { CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, useAutosave } from './ui.tsx'
 import { Shell } from './shell.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
@@ -104,7 +104,12 @@ function RunView({ run }: { run: Run }) {
       </header>
       <div className="run-body">
         {run.summary && <p className="run-summary">{run.summary}</p>}
-        {run.items.map((it) => <OutputItem key={it.id} item={it} />)}
+        {/* one malformed item (written by anyone with the link) must not take down the whole task page */}
+        {run.items.map((it) => (
+          <ErrorBoundary key={it.id} fallback={<div className="log muted">Couldn't render this {str(it.kind)} item.</div>}>
+            <OutputItem item={it} />
+          </ErrorBoundary>
+        ))}
       </div>
     </article>
   )

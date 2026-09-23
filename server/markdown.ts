@@ -7,6 +7,27 @@ export type DiagramNode = { id: string; shape: string; label: string; sub?: stri
 export type DiagramEdge = { id?: string; from: string; to: string; label?: string; dashed?: boolean; accent?: boolean; fromSide?: string; toSide?: string }
 export type Diagram = { kind: string; nodes: DiagramNode[]; edges: DiagramEdge[] }
 
+// Output diagrams come from anyone with the task link: keep only object nodes/edges, coerce every field to its type.
+const text = (v: unknown) => (v == null || v === '' ? undefined : String(v).slice(0, 1000))
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const side = (v: unknown) => (['l', 'r', 't', 'b'].includes(v as string) ? (v as string) : undefined)
+const objects = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 1000) : []
+export function normalizeDiagram(d: any): Diagram | null {
+  if (!Array.isArray(d?.nodes)) return null
+  return {
+    kind: String(d.kind ?? 'flowchart'),
+    nodes: objects(d.nodes).map((n, i) => ({
+      id: text(n.id) ?? `n${i}`, shape: text(n.shape) ?? 'process', label: text(n.label) ?? '', sub: text(n.sub), tag: text(n.tag),
+      accent: n.accent === true || undefined, x: num(n.x), y: num(n.y), w: num(n.w), h: num(n.h),
+    })),
+    edges: objects(d.edges).map((e) => ({
+      id: text(e.id), from: String(e.from), to: String(e.to), label: text(e.label),
+      dashed: e.dashed === true || undefined, accent: e.accent === true || undefined, fromSide: side(e.fromSide), toSide: side(e.toSide),
+    })),
+  }
+}
+
 export type Item = { id: number; kind: string; data: any; created_at: string }
 export type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
 export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; created_at: string; updated_at: string }
@@ -134,6 +155,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     'Other item kinds: `{"kind":"html","title":"...","html":"<!doctype html>..."}` (rendered in a sandboxed iframe), ',
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
+    '', 'Limits: JSON bodies up to 1 MB, files up to 10 MB; `413` = too large, `409` = task has too many runs or items.',
   )
   return lines.join('\n') + '\n'
 }

@@ -59,7 +59,9 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 - **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), owner-only (public routes 404 them), listed at `/api/templates`. `POST /api/projects/:id/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.
 - `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
 - `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
-- Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 50) and `MAX_TASK_MB` (default 500).
+- Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 10) and `MAX_TASK_MB` (default 100).
+- Everything writable through a task link is capped (constants at the top of `server/app.ts`, env overrides): JSON bodies `MAX_BODY_KB` (1024) via one `/api/*` `bodyLimit` that only lets multipart through at file size on the two upload routes; `MAX_RUNS` (100) and `MAX_ITEMS` (1000) per task.
+- Backups: `server/backup.ts`, scheduled from `server/index.ts` every `BACKUP_HOURS` (24, measured from the newest archive since deploys restart often). `vacuum into` snapshot + `uploads/` → `DATA_DIR/backups/*.tar.gz`, newest `BACKUP_KEEP` (3) kept, pushed to S3/R2 when `BACKUP_S3_URL` is set (SigV4 signed by hand, no SDK).
 - Sketch block data: `{w, h, shapes[{t: pen|line|arrow|rect|ellipse|text, c: palette key, w, p: number[], text?}]}`; agents get its PNG + any text.
 - Diagram format `{kind, nodes[{id, shape, label, sub?, tag?, accent?, x?, y?, w?, h?}], edges[{from, to, label?, dashed?, accent?, fromSide?, toSide?}]}`:
   - `kind` is one of `flowchart | architecture | state | er | swimlane`, with shapes per kind listed in `KINDS` in `web/diagram.tsx`;
@@ -82,7 +84,9 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
   - normalize diagrams;
   - Markdown stays through `react-markdown` without raw HTML;
   - client code must tolerate malformed rows.
-- Login is throttled globally (one failed attempt per second).
+- Login is throttled globally (one failed attempt per second); the throttle check runs after the body is read so parallel requests can't slip past it.
+- `secureHeaders` on every response (`X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` so task UUIDs never leak via Referer, HSTS). HTML is `no-cache`, hashed `/assets/*` are immutable.
+- Output diagrams go through `normalizeDiagram` (server) and every output item renders inside its own `ErrorBoundary` (client).
 
 ## Keep in sync
 
@@ -95,6 +99,6 @@ The agent API is documented in three places. Update all of them when routes or i
 
 Coolify project `specdrop` (GitHub App source, branch `main`, auto-deploy on push). Deploy settings: Dockerfile build pack, port `3000`, persistent storage at `/data`. Environment variables:
 - `PUBLIC_URL=https://specdrop.igorkasyanchuk.com` (the only one set in prod)
-- optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`), `BUGSINK_DSN` (Sentry-compatible DSN; 500s are reported from `report()` in `server/app.ts` with the route pattern only, never the task UUID; set in prod, keep it out of the repo)
+- optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`), `BACKUP_S3_URL` / `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` (off-site backups), `BUGSINK_DSN` (Sentry-compatible DSN; 500s are reported from `report()` in `server/app.ts` with the route pattern only, never the task UUID; set in prod, keep it out of the repo)
 
 Cloudflare SSL mode must be Full or Full (strict).
