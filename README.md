@@ -45,7 +45,7 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 
 ### Backups
 
-Local archives protect against bad deploys and mistakes, not against losing the disk; set `BACKUP_S3_*` for an off-site copy. To restore: stop the app, then in `/data`:
+Local archives protect against bad deploys and mistakes, not against losing the disk; set `BACKUP_S3_*` for an off-site copy, or back up the whole `/data` volume with your host (e.g. a Coolify storage backup to S3) — the archives inside it are consistent snapshots. To restore: stop the app, then in `/data`:
 
 ```bash
 tar xzf backups/specdrop-<date>.tar.gz   # gives backup.db + uploads/

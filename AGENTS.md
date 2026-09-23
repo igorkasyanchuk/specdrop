@@ -102,3 +102,5 @@ Coolify project `specdrop` (GitHub App source, branch `main`, auto-deploy on pus
 - optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`), `BACKUP_S3_URL` / `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` (off-site backups), `BUGSINK_DSN` (Sentry-compatible DSN; 500s are reported from `report()` in `server/app.ts` with the route pattern only, never the task UUID; set in prod, keep it out of the repo)
 
 Cloudflare SSL mode must be Full or Full (strict).
+
+Off-site backups in prod: a Coolify storage backup of the `/data` volume, daily, to the `backblazeb2` S3 storage (7 kept locally and 7 in S3). `BACKUP_S3_*` stays unset. The app's own daily `backups/*.tar.gz` inside the volume is the consistent copy to restore from; the raw live `specdrop.db` in Coolify's archive may be mid-write.
