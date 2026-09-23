@@ -35,6 +35,7 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 | `PUBLIC_URL` | from request headers | e.g. `https://specdrop.example.com`; used in links given to agents |
 | `DATA_DIR` | `/data` | SQLite DB + uploads — mount a volume here |
 | `MAX_FILE_MB` / `MAX_TASK_MB` | `50` / `500` | upload limits |
+| `BUGSINK_DSN` | off | optional error tracking: server 500s go to this Sentry-compatible DSN (Bugsink, GlitchTip, Sentry). Only the route pattern and stack are sent |
 
 ### Coolify
 

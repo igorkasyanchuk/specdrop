@@ -417,3 +417,25 @@ test('unexpected errors become a 500', async () => {
   expect(spy).toHaveBeenCalled()
   spy.mockRestore()
 })
+
+test('500s go to BUGSINK_DSN with the route pattern only', async () => {
+  const sent = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response())
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  db.prepare(`insert into tasks (id, input, created_at, updated_at) values ('secret-uuid', '{', '', '')`).run()
+  expect((await call('GET', '/api/tasks/secret-uuid')).status).toBe(500)
+  expect(sent).not.toHaveBeenCalled()
+  process.env.BUGSINK_DSN = 'https://k3y@errors.dev/7'
+  expect((await call('GET', '/api/tasks/secret-uuid')).status).toBe(500)
+  delete process.env.BUGSINK_DSN
+  const [url, init] = sent.mock.calls[0] as [string, RequestInit]
+  expect(url).toBe('https://errors.dev/api/7/envelope/')
+  expect((init.headers as any)['x-sentry-auth']).toContain('sentry_key=k3y')
+  const [head, item, event] = String(init.body).split('\n').map((l) => JSON.parse(l))
+  expect(head.event_id).toBe(event.event_id)
+  expect(item.type).toBe('event')
+  expect(event.transaction).toBe('GET /api/tasks/:id')
+  expect(event.exception.values[0].type).toBe('SyntaxError')
+  expect(event.exception.values[0].stacktrace.frames.length).toBeGreaterThan(0)
+  expect(String(init.body)).not.toContain('secret-uuid')
+  vi.restoreAllMocks()
+})

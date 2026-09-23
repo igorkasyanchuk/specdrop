@@ -95,6 +95,6 @@ The agent API is documented in three places. Update all of them when routes or i
 
 Coolify project `specdrop` (GitHub App source, branch `main`, auto-deploy on push). Deploy settings: Dockerfile build pack, port `3000`, persistent storage at `/data`. Environment variables:
 - `PUBLIC_URL=https://specdrop.igorkasyanchuk.com` (the only one set in prod)
-- optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`)
+- optional: `ADMIN_EMAIL` / `ADMIN_PASSWORD` (first admin, only when the DB has no users; unset → random password in the logs), `SESSION_SECRET` (default: random, in `/data`), `BUGSINK_DSN` (Sentry-compatible DSN; 500s are reported from `report()` in `server/app.ts` with the route pattern only, never the task UUID; set in prod, keep it out of the repo)
 
 Cloudflare SSL mode must be Full or Full (strict).

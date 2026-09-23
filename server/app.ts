@@ -82,9 +82,33 @@ const json = async <T>(c: Context) => {
 
 export const app = new Hono()
 
+// Optional error tracking: Sentry envelope to any Sentry-compatible DSN (Bugsink, GlitchTip, Sentry).
+// Only the route pattern is sent, never the path: task UUIDs are access keys.
+// ponytail: plain fetch, no SDK; no breadcrumbs or source context, add @sentry/node if those matter
+export function report(err: Error, route: string, method: string) {
+  if (!process.env.BUGSINK_DSN) return
+  const dsn = new URL(process.env.BUGSINK_DSN)
+  const frames = (err.stack ?? '').split('\n').slice(1).reverse().map((l) => {
+    const m = l.match(/at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/)
+    return m ? { function: m[1] ?? '?', filename: m[2], lineno: +m[3], colno: +m[4] } : { function: l.trim() }
+  })
+  const event_id = randomUUID().replaceAll('-', '')
+  const event = {
+    event_id, timestamp: Date.now() / 1000, platform: 'node', level: 'error',
+    transaction: `${method} ${route}`, request: { method, url: route },
+    exception: { values: [{ type: err.name, value: err.message, stacktrace: { frames } }] },
+  }
+  fetch(`${dsn.origin}/api${dsn.pathname}/envelope/`, {
+    method: 'POST',
+    headers: { 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${dsn.username}` },
+    body: [{ event_id }, { type: 'event' }, event].map((x) => JSON.stringify(x)).join('\n'),
+  }).catch(() => {})
+}
+
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status as any)
   console.error(err)
+  report(err, c.req.routePath, c.req.method)
   return c.json({ error: 'Internal error' }, 500)
 })
 
