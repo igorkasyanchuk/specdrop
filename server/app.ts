@@ -72,7 +72,7 @@ const startSession = (c: Context, id: string, hash: string) => setSignedCookie(c
 })
 async function currentUser(c: Context): Promise<User | null> {
   const [id, sig] = String(await getSignedCookie(c, SECRET, 'sid') || '').split(':')
-  const row = id && db.prepare('select id, email, admin, created_at, password from users where id = ?').get(id) as
+  const row = id && db.prepare('select id, email, first_name, last_name, admin, created_at, password from users where id = ?').get(id) as
     (User & { password: string }) | undefined
   if (!row || sig !== stamp(row.password)) return null
   const { password, ...user } = row
@@ -168,7 +168,7 @@ function owned<T extends { user_id: string | null }>(c: Context, table: 'project
 
 // ---------- users (invite-only: admins add people) ----------
 app.get('/api/users', auth, adminOnly, (c) => c.json(db.prepare(`
-  select u.id, u.email, u.admin, u.created_at,
+  select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at,
     (select count(*) from projects p where p.user_id = u.id) as projects,
     (select count(*) from tasks t where t.user_id = u.id and t.template = 0) as tasks,
     (select max(t.updated_at) from tasks t where t.user_id = u.id) as last_active
@@ -193,23 +193,37 @@ app.get('/api/admin/stats', auth, adminOnly, (c) => {
   })
 })
 
+const MAX_NAME = 100
+const badName = (...names: unknown[]) => names.some((n) => n !== undefined && String(n).trim().length > MAX_NAME)
+const badEmail = (email: unknown) => !/^\S+$/.test(String(email ?? '').trim())
+const emailTaken = (email: unknown, except = '') => !!db.prepare('select 1 from users where email = ? and id != ?').get(String(email).trim(), except)
+
 app.post('/api/users', auth, adminOnly, async (c) => {
-  const { email, password, admin } = await json<{ email?: string; password?: string; admin?: boolean }>(c)
-  if (!/^\S+$/.test(String(email ?? '').trim())) return c.json({ error: 'Email required' }, 400)
+  const { email, password, admin, first_name, last_name } =
+    await json<{ email?: string; password?: string; admin?: boolean; first_name?: string; last_name?: string }>(c)
+  if (badEmail(email)) return c.json({ error: 'Email required' }, 400)
   if (String(password ?? '').length < 8) return c.json({ error: 'Password must be at least 8 characters' }, 400)
-  if (db.prepare('select 1 from users where email = ?').get(String(email).trim())) return c.json({ error: 'User already exists' }, 409)
-  return c.json(createUser(String(email), String(password), !!admin))
+  if (badName(first_name, last_name)) return c.json({ error: `Names are up to ${MAX_NAME} characters` }, 400)
+  if (emailTaken(email)) return c.json({ error: 'User already exists' }, 409)
+  return c.json(createUser(String(email), String(password), !!admin, String(first_name ?? ''), String(last_name ?? '')))
 })
 
-// Admins can change anyone; everyone can change their own password.
+// Admins can change anyone; everyone can change their own password, name and email.
 app.patch('/api/users/:id', auth, async (c) => {
   const id = c.req.param('id')!
   const self = id === me(c).id
   if (!self && !me(c).admin) return c.json({ error: 'Admins only' }, 403)
   if (!db.prepare('select 1 from users where id = ?').get(id)) return c.json({ error: 'Not found' }, 404)
-  const { password, admin } = await json<{ password?: string; admin?: boolean }>(c)
+  const { password, admin, email, first_name, last_name } =
+    await json<{ password?: string; admin?: boolean; email?: string; first_name?: string; last_name?: string }>(c)
   if (password !== undefined && String(password).length < 8) return c.json({ error: 'Password must be at least 8 characters' }, 400)
   if (admin !== undefined && self) return c.json({ error: 'Can’t change your own role' }, 400)
+  if (email != null && badEmail(email)) return c.json({ error: 'Email required' }, 400)
+  if (badName(first_name, last_name)) return c.json({ error: `Names are up to ${MAX_NAME} characters` }, 400)
+  if (email != null && emailTaken(email, id)) return c.json({ error: 'Email already in use' }, 409)
+  db.prepare('update users set email = coalesce(?, email), first_name = coalesce(?, first_name), last_name = coalesce(?, last_name) where id = ?')
+    .run(email == null ? null : String(email).trim().toLowerCase(), first_name == null ? null : String(first_name).trim(),
+      last_name == null ? null : String(last_name).trim(), id)
   if (password !== undefined) {
     const hash = hashPassword(String(password))
     db.prepare('update users set password = ? where id = ?').run(hash, id)

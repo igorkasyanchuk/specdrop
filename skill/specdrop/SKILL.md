@@ -74,6 +74,8 @@ curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -F file=@screenshot.png -F capt
 
 Limits (server defaults): JSON bodies up to 1 MB, files up to 10 MB, 100 MB of files per task, 100 runs and 1000 items per task. `413` = too large (split it or upload as a file), `409` = task is full.
 
+Anything you publish or upload elsewhere for the task (an artifact, gist, deployed page, PR, hosted file): post its URL as a `link` item as soon as it exists. The page shows a run's links at the top of its output, above logs and write-ups.
+
 Always post at least one `markdown` item summarising the outcome. Use `jq -Rs` or a heredoc file to JSON-encode long Markdown safely:
 
 ```bash

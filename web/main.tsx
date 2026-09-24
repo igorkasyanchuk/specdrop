@@ -44,6 +44,8 @@ const selected = () => {
 const root = document.getElementById('root')
 if (root) {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme())
+  // back/forward restores a frozen page (bfcache): reload so lists show what changed meanwhile, e.g. a new draft task
+  addEventListener('pageshow', (e) => { if (e.persisted) location.reload() })
   addEventListener('copy', () => { const s = selected(); if (s) toast(s) }) // ⌘C / right-click copy
   createRoot(root).render(<StrictMode><ErrorBoundary><App /></ErrorBoundary></StrictMode>)
 }

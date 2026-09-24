@@ -76,11 +76,17 @@ describe('App routing', () => {
     const root = document.createElement('div')
     root.id = 'root'
     document.body.append(root)
-    vi.stubGlobal('location', { pathname: '/login', replace() {} })
+    const reload = vi.fn()
+    vi.stubGlobal('location', { pathname: '/login', replace() {}, reload })
     vi.stubGlobal('fetch', vi.fn(async () => res({ user })))
     await act(async () => { await import('./main.tsx') })
     await act(async () => {})
     expect(root.textContent).toBe('login')
+    // back/forward from the bfcache reloads, so lists aren't stale
+    dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }))
+    expect(reload).not.toHaveBeenCalled()
+    dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+    expect(reload).toHaveBeenCalledOnce()
     const sel = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'picked text' } as Selection)
     document.dispatchEvent(new Event('copy', { bubbles: true }))
     expect(document.querySelector('.toast span')!.textContent).toBe('picked text')

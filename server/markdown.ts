@@ -165,6 +165,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     'Other item kinds: `{"kind":"html","title":"...","html":"<!doctype html>..."}` (rendered in a sandboxed iframe), ',
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
+    '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
     '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB; `413` = too large, `409` = task has too many runs or items.',
   )
   return lines.join('\n') + '\n'

@@ -14,6 +14,9 @@ type Task = { id: string; title: string; status: string; input: unknown[]; share
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
 // an agent is on it or finished: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
 const LOCKED = ['in_progress', 'done']
+// input | output side by side, remembered per task
+// ponytail: per browser (localStorage), like the theme; a tasks column if it should follow you across devices
+const COLS = (id: string) => `specdrop:cols:${id}`
 
 // template: same editor for /templates/:id — no status, sharing or output. share: read-only /s/:id view
 export function TaskPage({ id, template = false, share = false }: { id: string; template?: boolean; share?: boolean }) {
@@ -23,6 +26,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [project, setProject] = useState<{ id: string; title: string } | null>(null)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
+  const [cols, setCols] = useState(() => { try { return localStorage.getItem(COLS(id)) === '1' } catch { return false } })
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
   const [inputPics, inputLightbox] = useLightbox('[data-content-type="image"] img')
@@ -56,6 +60,10 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const lockable = owner && !template && LOCKED.includes(task.status)
   const unlocked = unlockedFor === task.status
   const editable = owner && (!lockable || unlocked)
+  const toggleCols = () => {
+    setCols(!cols)
+    try { if (cols) localStorage.removeItem(COLS(id)); else localStorage.setItem(COLS(id), '1') } catch {}
+  }
   const title = task.title || (template ? 'Untitled template' : 'Untitled task')
   const crumbs = template
     ? [{ label: 'templates', href: '/templates' }, { label: title }]
@@ -63,6 +71,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   return (
     <Shell crumbs={crumbs} actions={<>
       {owner && <SaveState state={state} />}
+      {!template && <button className={`lock${cols ? ' on' : ''}`} aria-pressed={cols} onClick={toggleCols}
+        title={cols ? 'Input above output' : 'Input and output side by side (this task)'}>columns</button>}
       {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
       {template && <p className="eyebrow template-tag">template · start tasks from it with ⋯ in a project</p>}
@@ -81,9 +91,10 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
             </select>
           : <Status value={task.status} />)}
-        {!template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
+        {task.status === 'draft' && !template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
       </header>
 
+      <div className={cols && !template ? 'task-cols' : undefined}>
       <section>
         <p className="eyebrow section-label">input</p>
         {/* images open in the viewer: click when read-only, double-click while editing (a click selects the block) */}
@@ -97,10 +108,11 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       {!template && <section onClick={outputPics}>
         <p className="eyebrow section-label">output</p>
         {runs.length === 0
-          ? <div className="empty">no runs yet{!share && ' — copy the prompt for ai above and give it to your agent'}</div>
+          ? <div className="empty">no runs yet{!share && task.status === 'draft' && ' — copy the prompt for ai above and give it to your agent'}</div>
           : [...runs].reverse().map((r) => <RunView key={r.id} run={r} />)}
         {outputLightbox}
       </section>}
+      </div>
     </Shell>
   )
 }
@@ -124,7 +136,8 @@ function RunView({ run }: { run: Run }) {
       <div className="run-body">
         {run.summary && <p className="run-summary">{run.summary}</p>}
         {/* one malformed item (written by anyone with the link) must not take down the whole task page */}
-        {groupImages(run.items).map((g) => {
+        {/* links first: the PR, deploy or published artifact is what the reader came for */}
+        {groupImages([...run.items.filter((it) => it.kind === 'link'), ...run.items.filter((it) => it.kind !== 'link')]).map((g) => {
           const items = g.map((it) => (
             <ErrorBoundary key={it.id} fallback={<div className="log muted">Couldn't render this {str(it.kind)} item.</div>}>
               <OutputItem item={it} />

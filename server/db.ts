@@ -38,6 +38,9 @@ if (!cols.includes('template')) db.exec('alter table tasks add column template i
 if (!cols.includes('user_id')) db.exec('alter table tasks add column user_id text references users(id) on delete cascade')
 if (!cols.includes('project_id')) db.exec('alter table tasks add column project_id text references projects(id) on delete cascade')
 if (!cols.includes('share_id')) db.exec('alter table tasks add column share_id text')
+const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)
+if (!userCols.includes('first_name')) db.exec(`alter table users add column first_name text not null default ''`)
+if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)
 // share_id: read-only link (/s/:id). The task id itself is a write key for agents, so it never goes into a share.
 db.exec(`create index if not exists tasks_project on tasks(project_id); create index if not exists tasks_user on tasks(user_id);
   create unique index if not exists tasks_share on tasks(share_id);
@@ -52,7 +55,7 @@ export function sessionSecret() {
   return fs.readFileSync(file, 'utf8').trim()
 }
 
-export type User = { id: string; email: string; admin: number; created_at: string }
+export type User = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string }
 
 export function hashPassword(password: string) {
   const salt = randomBytes(16)
@@ -64,10 +67,10 @@ export function verifyPassword(password: string, stored: string) {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-export function createUser(email: string, password: string, admin = false): User {
-  const user = { id: randomUUID(), email: email.trim().toLowerCase(), admin: admin ? 1 : 0, created_at: now() }
-  db.prepare('insert into users (id, email, password, admin, created_at) values (?, ?, ?, ?, ?)')
-    .run(user.id, user.email, hashPassword(password), user.admin, user.created_at)
+export function createUser(email: string, password: string, admin = false, first_name = '', last_name = ''): User {
+  const user = { id: randomUUID(), email: email.trim().toLowerCase(), first_name: first_name.trim(), last_name: last_name.trim(), admin: admin ? 1 : 0, created_at: now() }
+  db.prepare('insert into users (id, email, first_name, last_name, password, admin, created_at) values (?, ?, ?, ?, ?, ?, ?)')
+    .run(user.id, user.email, user.first_name, user.last_name, hashPassword(password), user.admin, user.created_at)
   return user
 }
 

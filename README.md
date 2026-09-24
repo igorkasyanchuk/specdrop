@@ -83,13 +83,13 @@ Public (anyone with the task id):
 | `GET /api/tasks/:id` | task + runs as JSON |
 | `POST /api/tasks/:id/runs` | start run → `{id}` |
 | `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary}` |
-| `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x` |
+| `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x`; `link` items show at the top of their run |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
 | `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text) |
 
 Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id`, `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id`, `GET /api/search?q=`.
 
-Admin: `GET/POST /api/users`, `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`.
+Admin: `GET/POST /api/users` (`{email, password, admin, first_name, last_name}`), `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`. Everyone can `PATCH /api/users/<own id>` with `{password, email, first_name, last_name}`.
 
 Limits (see env above) answer `413` for a too-large body or file and `409` once a task hits its run or item cap. Uploaded files are served with `Content-Security-Policy: sandbox`, and HTML output is rendered in a sandboxed iframe without same-origin access, so anything an agent posts can't run as the site.
 

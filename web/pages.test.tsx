@@ -234,7 +234,7 @@ describe('Admin', () => {
   })
   const users = [
     { id: 'u1', email: 'ann@x.io', admin: 1, created_at: when, projects: 1, tasks: 2, last_active: when },
-    { id: 'u2', email: 'bob@x.io', admin: 0, created_at: when, projects: 0, tasks: 0, last_active: null },
+    { id: 'u2', email: 'bob@x.io', first_name: 'Bob', last_name: 'Stone', admin: 0, created_at: when, projects: 0, tasks: 0, last_active: null },
     { id: 'u3', email: 'cat@x.io', admin: 1, created_at: when, projects: 0, tasks: 0, last_active: null },
   ]
 
@@ -273,9 +273,14 @@ describe('Admin', () => {
     screen.getByText(/^active/)
 
     const row = (email: string) => within(screen.getByText(email).closest('li')!)
+    screen.getByText('Bob Stone')
+    fireEvent.click(row('bob@x.io').getByText('edit'))
+    await act(async () => { fireEvent.submit(screen.getByText('edit bob@x.io').closest('form')!) })
+    expect(called('PATCH /api/users/u2')[0].body).toEqual({ first_name: 'Bob', last_name: 'Stone', email: 'bob@x.io' })
+    expect(screen.queryByText('edit bob@x.io')).toBeNull()
     expect(row('ann@x.io').queryByText('make user')).toBeNull()
     await act(async () => { fireEvent.click(row('bob@x.io').getByText('make admin')) })
-    expect(called('PATCH /api/users/u2')[0].body).toEqual({ admin: true })
+    expect(called('PATCH /api/users/u2')[1].body).toEqual({ admin: true })
     await act(async () => { fireEvent.click(row('cat@x.io').getByText('make user')) })
     expect(called('PATCH /api/users/u3')[0].body).toEqual({ admin: false })
 
@@ -297,17 +302,20 @@ describe('Admin', () => {
     routes['GET /api/users'] = []
     routes['POST /api/users'] = new Fail(400, 'email taken')
     const { container } = await mount(<Admin />)
+    fireEvent.change(screen.getByPlaceholderText('first name'), { target: { value: 'Dan' } })
+    fireEvent.change(screen.getByPlaceholderText('last name'), { target: { value: 'Moss' } })
     fireEvent.change(screen.getByPlaceholderText('email'), { target: { value: 'dan@x.io' } })
     fireEvent.change(screen.getByPlaceholderText(/initial password/), { target: { value: 'password1' } })
     fireEvent.click(screen.getByRole('checkbox'))
     await act(async () => { fireEvent.submit(container.querySelector('form.add-user')!) })
     screen.getByText('email taken')
-    expect(called('POST /api/users')[0].body).toEqual({ email: 'dan@x.io', password: 'password1', admin: true })
+    expect(called('POST /api/users')[0].body).toEqual({ first_name: 'Dan', last_name: 'Moss', email: 'dan@x.io', password: 'password1', admin: true })
 
     routes['POST /api/users'] = { id: 'u9' }
     await act(async () => { fireEvent.submit(container.querySelector('form.add-user')!) })
     expect(screen.queryByText('email taken')).toBeNull()
     expect((screen.getByPlaceholderText('email') as HTMLInputElement).value).toBe('')
+    expect((screen.getByPlaceholderText('first name') as HTMLInputElement).value).toBe('')
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
   })
 })

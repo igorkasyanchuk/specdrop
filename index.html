@@ -8,8 +8,8 @@
   <meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0c0d10" media="(prefers-color-scheme: dark)" />
   <script>
-    // theme before first paint, no flash; web/ui.tsx applyTheme() keeps it in sync
-    try { var t = localStorage.getItem('specdrop:theme') } catch (e) {}
+    // theme and page width before first paint, no flash; web/ui.tsx applyTheme() / setWidth() keep them in sync
+    try { var t = localStorage.getItem('specdrop:theme'); document.documentElement.dataset.width = localStorage.getItem('specdrop:width') || 'normal' } catch (e) {}
     document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   </script>
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />

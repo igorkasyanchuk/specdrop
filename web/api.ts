@@ -25,6 +25,7 @@ export async function createTask(projectId: string, template?: string) {
   location.href = `/t/${id}`
 }
 
+export const installCommand = () => `curl -fsSL ${location.origin}/install.sh | sh`
 export const taskLink = (id: string) => `${location.origin}/t/${id}`
 export const shareLink = (shareId: string) => `${location.origin}/s/${shareId}`
 export const aiPrompt = (id: string) => `Use the specdrop skill to do this task and report results back to it: ${taskLink(id)}`

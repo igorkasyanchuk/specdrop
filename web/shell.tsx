@@ -1,10 +1,10 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { api } from './api.ts'
-import { Logo, PasswordDialog, Popover, getTheme, setTheme } from './ui.tsx'
-import type { Theme } from './ui.tsx'
+import { api, installCommand } from './api.ts'
+import { CopyButton, Logo, PasswordDialog, Popover, ProfileDialog, fullName, getTheme, getWidth, setTheme, setWidth } from './ui.tsx'
+import type { Theme, Width } from './ui.tsx'
 
-export type Me = { id: string; email: string; admin: number } | null
+export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
 export const MeContext = createContext<Me>(null)
 export type Crumb = { label: string; href?: string }
 
@@ -12,8 +12,9 @@ export type Crumb = { label: string; href?: string }
 export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; actions?: ReactNode; children: ReactNode }) {
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
-  const [password, setPassword] = useState(false)
+  const [dialog, setDialog] = useState<'password' | 'profile' | 'help' | null>(null)
   const [theme, pickTheme] = useState(getTheme)
+  const [width, pickWidth] = useState(getWidth)
 
   useEffect(() => {
     if (!me) return
@@ -41,8 +42,8 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
         {me && (
           <>
             <button className="search-btn" onClick={() => setSearch(true)} title="Search (⌘K)">search <kbd>⌘K</kbd></button>
-            <Popover label={me.email[0].toUpperCase()} title={me.email} className="account">
-              <p className="menu-head">{me.email}</p>
+            <Popover label={(me.first_name || me.email)[0].toUpperCase()} title={me.email} className="account">
+              <p className="menu-head">{fullName(me) ? `${fullName(me)} · ${me.email}` : me.email}</p>
               <a href="/">projects</a>
               <a href="/templates">templates</a>
               {!!me.admin && <a href="/admin">admin</a>}
@@ -53,7 +54,15 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
                   <option value="dark">dark</option>
                 </select>
               </label>
-              <button onClick={() => setPassword(true)}>change password</button>
+              <label className="menu-row">page width
+                <select value={width} onChange={(e) => { const w = e.target.value as Width; setWidth(w); pickWidth(w) }}>
+                  <option value="normal">normal</option>
+                  <option value="wide">wide</option>
+                </select>
+              </label>
+              <button onClick={() => setDialog('help')}>how to use specdrop</button>
+              <button onClick={() => setDialog('profile')}>profile</button>
+              <button onClick={() => setDialog('password')}>change password</button>
               <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
             </Popover>
           </>
@@ -61,8 +70,35 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
       </nav>
       {children}
       {search && <SearchPalette onClose={() => setSearch(false)} />}
-      {password && me && <PasswordDialog userId={me.id} title="change your password" onClose={() => setPassword(false)} />}
+      {me && dialog === 'password' && <PasswordDialog userId={me.id} title="change your password" onClose={() => setDialog(null)} />}
+      {me && dialog === 'profile' && <ProfileDialog user={me} title="your profile" onSaved={() => location.reload()} onClose={() => setDialog(null)} />}
+      {dialog === 'help' && <HelpDialog onClose={() => setDialog(null)} />}
     </main>
+  )
+}
+
+export function HelpDialog({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  const install = installCommand()
+  return (
+    <dialog ref={ref} className="confirm help" aria-label="How to use specdrop" onCancel={(e) => { e.preventDefault(); onClose() }}
+      onClick={(e) => { if (e.target === ref.current) onClose() }}>
+      <p className="confirm-title plain">how to use specdrop</p>
+      <ol>
+        <li><b>install the agent skill</b> once per machine, for Claude Code, Codex, Cursor and other Agent Skills tools:
+          <pre>{install}</pre><CopyButton label="copy" text={install} /></li>
+        <li><b>make a project</b> for each app, repo or client, then <b>+ new task</b> in it.</li>
+        <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
+          <kbd>@</kbd> links another task, paste or drop screenshots and files, <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone).</li>
+        <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
+          logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
+        <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.</li>
+      </ol>
+      <p className="confirm-body"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (⋯ in a project).{' '}
+        <b>columns</b> puts input and output side by side for a task; theme and page width live in this menu. <kbd>⌘K</kbd> searches everything.</p>
+      <div className="confirm-actions"><button autoFocus onClick={onClose}>close</button></div>
+    </dialog>
   )
 }
 

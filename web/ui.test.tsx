@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, PasswordDialog, Popover, SaveState, Status, applyTheme, getTheme, setTheme, useAutosave, useColorScheme } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, applyTheme, fullName, getTheme, getWidth, setTheme, setWidth, useAutosave, useColorScheme } from './ui.tsx'
 
 const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
 
@@ -248,6 +248,54 @@ describe('PasswordDialog', () => {
     fireEvent.click(screen.getByText('cancel'))
     fireEvent(dialog, new Event('cancel', { cancelable: true }))
     expect(onClose).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('ProfileDialog', () => {
+  const setup = () => {
+    const onClose = vi.fn(), onSaved = vi.fn()
+    const r = render(<ProfileDialog user={{ id: 'u1', email: 'a@x', first_name: 'Ann' }} title="profile" onSaved={onSaved} onClose={onClose} />)
+    return { ...r, onClose, onSaved, dialog: r.container.querySelector('dialog')! }
+  }
+
+  it('saves names and email', async () => {
+    const fetch = vi.fn(async () => res({}))
+    vi.stubGlobal('fetch', fetch)
+    const { onClose, onSaved, dialog } = setup()
+    expect((screen.getByLabelText('first name') as HTMLInputElement).value).toBe('Ann')
+    fireEvent.change(screen.getByLabelText('last name'), { target: { value: 'Lee' } })
+    fireEvent.change(screen.getByLabelText('email'), { target: { value: 'ann@x' } })
+    await act(async () => { fireEvent.submit(dialog.querySelector('form')!) })
+    expect(JSON.parse((fetch.mock.calls[0] as any)[1].body)).toEqual({ first_name: 'Ann', last_name: 'Lee', email: 'ann@x' })
+    expect(onSaved).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('shows errors; cancel and Esc close', async () => {
+    vi.stubGlobal('fetch', async () => res({ error: 'Email already in use' }, 409))
+    const { onClose, onSaved, dialog } = setup()
+    await act(async () => { fireEvent.submit(dialog.querySelector('form')!) })
+    screen.getByText('Email already in use')
+    expect(onSaved).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('cancel'))
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('fullName joins what is set', () => {
+    expect(fullName({ email: 'a', first_name: 'A', last_name: 'B' })).toBe('A B')
+    expect(fullName({ email: 'a', last_name: 'B' })).toBe('B')
+    expect(fullName({ email: 'a' })).toBe('')
+  })
+})
+
+describe('page width', () => {
+  it('stores the choice on <html>, defaults to normal', () => {
+    expect(getWidth()).toBe('normal')
+    setWidth('wide')
+    expect(getWidth()).toBe('wide')
+    expect(document.documentElement.dataset.width).toBe('wide')
+    localStorage.clear()
   })
 })
 

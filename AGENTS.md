@@ -54,7 +54,7 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 
 ## Domain model
 
-- `users(id, email unique nocase, password scrypt salt:hash, admin 0|1)`. Invite-only: admins create users at `/admin`; there is no signup.
+- `users(id, email unique nocase, first_name, last_name, password scrypt salt:hash, admin 0|1)`. Invite-only: admins create users at `/admin`; there is no signup. Everyone edits their own name/email (account menu → profile), admins anyone's.
 - `projects(id, user_id, title, description)`. User → Projects → Tasks, User → Templates.
 - `tasks(id uuid, user_id, project_id, title, status, input JSON, template 0|1, …)`. Tasks always have a project; templates never do. `status` is one of `draft | ready | in_progress | done | failed`. `input` is the BlockNote document.
 - **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), owner-only (public routes 404 them), listed at `/api/templates`. `POST /api/projects/:id/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.

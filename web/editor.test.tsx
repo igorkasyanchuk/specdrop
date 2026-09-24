@@ -205,22 +205,36 @@ describe('pasting and dropping files', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  test('dictation turns speech into a paragraph', async () => {
+  // SpeechRecognition results: a list of alternatives, flagged final once the phrase is settled
+  const said = (resultIndex: number, ...phrases: [string, boolean][]) =>
+    ({ resultIndex, results: phrases.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })) })
+  const texts = (doc: any[]) => doc.map((b) => b.content.map((c: any) => c.text).join(''))
+
+  test('dictation types each phrase as it is recognized; stop keeps the words still coming in', async () => {
     let rec: any
     const abort = vi.fn()
-    vi.stubGlobal('webkitSpeechRecognition', class { start() { rec = this } stop() { rec.onend() } abort = abort })
-    const { doc, unmount } = await setup([{ id: 'a', type: 'paragraph', content: 'first' }])
+    vi.stubGlobal('webkitSpeechRecognition', class { start() { rec = this } stop() {} abort = abort })
+    const { doc, onChange, unmount } = await setup([{ id: 'a', type: 'paragraph', content: 'first' }])
+    await click(button('● dictate'))
+    await click(button('■ stop'))
+    expect(onChange).not.toHaveBeenCalled() // nothing said: no stray empty paragraph
     await click(button('● dictate'))
     expect(rec.continuous).toBe(true)
     screen.getByText('listening…')
-    await act(async () => rec.onresult({ results: [[{ transcript: 'hello' }], [{ transcript: ' world ' }]] }))
-    screen.getByText('hello world')
+    expect(screen.queryByTitle('Microphone settings')).toBeNull() // no picker while listening
+    await act(async () => rec.onresult(said(0, ['hello', true])))
+    expect(texts(doc())).toEqual(['first', 'hello']) // not focused: a new paragraph at the end
+    await act(async () => rec.onresult(said(1, ['hello', true], [' big world', false])))
+    screen.getByText('big world')
+    expect(texts(doc())).toEqual(['first', 'hello'])
     await click(button('■ stop'))
-    expect(doc().map((b) => b.content[0]?.text)).toEqual(['first', 'hello world'])
+    expect(abort).toHaveBeenCalledTimes(2)
+    expect(texts(doc())).toEqual(['first', 'hello big world'])
+    screen.getByText('● dictate')
     await click(button('● dictate'))
     await act(async () => { rec.onerror({ error: 'not-allowed' }); rec.onend() })
     screen.getByText(/microphone access was blocked/)
-    expect(doc()).toHaveLength(2)
+    screen.getByText('● dictate')
     await click(button('● dictate'))
     await act(async () => rec.onerror({ error: 'network' }))
     screen.getByText(/can't reach a speech service/)
@@ -228,69 +242,100 @@ describe('pasting and dropping files', () => {
     screen.getByText('voice input failed: bad-grammar')
     await act(async () => rec.onerror({ error: 'aborted' }))
     screen.getByText('voice input failed: bad-grammar')
-    await act(async () => rec.onresult({ results: [[{ transcript: 'dropped' }]] }))
+    const before = texts(doc())
+    await act(async () => rec.onresult(said(0, ['dropped', false])))
     unmount()
-    expect(abort).toHaveBeenCalled()
+    expect(abort).toHaveBeenCalledTimes(3)
     expect(rec.onend).toBeNull() // aborting on unmount must not insert 'dropped' into a locked editor
+    expect(texts(doc())).toEqual(before)
     vi.unstubAllGlobals()
   })
 
-  test('dictation: picked microphone goes to recognition as a track; capture errors explain themselves', async () => {
+  test('dictation: phrases go in at the cursor with spaces around them', async () => {
+    let rec: any
+    vi.stubGlobal('SpeechRecognition', class { start() { rec = this } stop() {} abort() {} })
+    const { container, doc, unmount } = await setup([{ id: 'a', type: 'paragraph', content: 'a' }, { id: 'b', type: 'paragraph', content: 'b' }])
+    await act(async () => { container.querySelector<HTMLElement>('.ProseMirror')!.focus() }) // cursor at the start
+    await click(button('● dictate'))
+    await act(async () => rec.onresult(said(0, ['one', true])))
+    await act(async () => rec.onresult(said(1, ['one', true], ['two', true])))
+    await act(async () => rec.onend())
+    expect(texts(doc())).toEqual(['one two a', 'b'])
+    screen.getByText('● dictate')
+    await act(async () => { container.querySelector<HTMLElement>('.ProseMirror')!.blur() }) // e.g. opening ⚙
+    await click(button('● dictate'))
+    await act(async () => rec.onresult(said(0, ['three', true])))
+    await act(async () => rec.onend())
+    expect(texts(doc())).toEqual(['one two three a', 'b']) // the cursor was kept
+    unmount()
+    vi.unstubAllGlobals()
+  })
+
+  test('dictation: a microphone picked under ⚙ goes to recognition as a track; capture errors explain themselves', async () => {
     let rec: any, arg: any
-    vi.stubGlobal('SpeechRecognition', class { start(t: any) { rec = this; arg = t } stop() { rec.onend() } abort() {} })
+    vi.stubGlobal('SpeechRecognition', class { start(t: any) { rec = this; arg = t } stop() {} abort() {} })
     const track = { stop: vi.fn() }
     const getUserMedia = vi.fn(async (_: unknown) => ({ getAudioTracks: () => [track], getTracks: () => [track] }))
-    const devices = [
+    let devices: { kind: string; deviceId: string; label: string }[] = [{ kind: 'audioinput', deviceId: 'm1', label: '' }] // no labels before access
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, enumerateDevices: async () => devices } })
+    const fail = (name: string) => getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }))
+    const mic = () => screen.getByLabelText<HTMLSelectElement>('Microphone')
+    const cog = () => act(async () => { fireEvent.click(screen.getByTitle('Microphone settings')) })
+    const { unmount } = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
+    expect(screen.queryByLabelText('Microphone')).toBeNull() // folded under ⚙
+    await cog()
+    expect([...mic().options].map((o) => o.textContent)).toEqual(['default'])
+    screen.getByText(/allow the mic to list/)
+    await click(button('● dictate')) // default mic: recognition opens it itself
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(arg).toBeUndefined()
+    await click(button('■ stop'))
+    devices = [
       { kind: 'audioinput', deviceId: 'default', label: 'Default' },
       { kind: 'audioinput', deviceId: 'm1', label: 'MacBook Mic' },
       { kind: 'audioinput', deviceId: 'm2', label: 'USB Mic' },
       { kind: 'videoinput', deviceId: 'c1', label: 'Cam' },
     ]
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, enumerateDevices: async () => devices } })
-    const fail = (name: string) => getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }))
-    const mic = () => screen.getByLabelText<HTMLSelectElement>('Microphone')
-    const { unmount } = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
-    expect([...mic().options].map((o) => o.textContent)).toEqual(['default mic', 'MacBook Mic', 'USB Mic'])
+    await cog()
+    expect([...mic().options].map((o) => o.textContent)).toEqual(['default', 'MacBook Mic', 'USB Mic'])
+    screen.getByText(/site settings/)
     fireEvent.change(mic(), { target: { value: 'm2' } })
     expect(localStorage.getItem('specdrop:mic')).toBe('m2')
     await click(button('● dictate'))
     expect(getUserMedia).toHaveBeenLastCalledWith({ audio: { deviceId: { exact: 'm2' } } })
     expect(arg).toBe(track)
-    expect(screen.queryByLabelText('Microphone')).toBeNull() // hidden while listening
     await click(button('■ stop'))
     expect(track.stop).toHaveBeenCalled()
     fail('OverconstrainedError') // unplugged
     await click(button('● dictate'))
     screen.getByText(/that microphone is gone/)
+    await cog()
     expect(mic().value).toBe('')
-    fail('NotAllowedError')
-    await click(button('● dictate'))
-    expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true })
-    screen.getByText(/microphone access was blocked/)
-    fail('NotFoundError')
-    await click(button('● dictate'))
-    screen.getByText('no microphone found')
-    fail('NotReadableError')
-    await click(button('● dictate'))
-    screen.getByText(/busy in another app/)
-    fail('AbortError')
-    await click(button('● dictate'))
-    screen.getByText('microphone failed: AbortError')
+    localStorage.setItem('specdrop:mic', 'gone-id')
+    const saved = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
+    await act(async () => { fireEvent.click(saved.getAllByTitle('Microphone settings').at(-1)!) })
+    expect((saved.getAllByLabelText('Microphone').at(-1) as HTMLSelectElement).selectedOptions[0].textContent).toBe('saved microphone')
+    saved.unmount()
+    for (const [name, text] of [['NotAllowedError', /microphone access was blocked/], ['NotReadableError', /busy in another app/], ['AbortError', /^microphone failed: AbortError$/]] as const) {
+      fireEvent.change(mic(), { target: { value: 'm1' } })
+      fail(name)
+      await click(button('● dictate'))
+      screen.getByText(text)
+    }
     // a slow permission prompt: a second click is ignored, and unmounting before it resolves frees the mic
     let grant!: (s: any) => void
     getUserMedia.mockImplementationOnce(() => new Promise((r) => { grant = r }))
     await click(button('● dictate'))
     expect(button('● allow the mic…')).toHaveProperty('disabled', true)
     await click(button('● allow the mic…'))
-    expect(getUserMedia).toHaveBeenCalledTimes(7)
+    expect(getUserMedia).toHaveBeenCalledTimes(6)
     track.stop.mockClear()
     rec = null
     unmount()
     await act(async () => grant({ getAudioTracks: () => [track], getTracks: () => [track] }))
     expect(track.stop).toHaveBeenCalled()
     expect(rec).toBeNull()
-    vi.stubGlobal('SpeechRecognition', class { start(t: any) { if (t) throw new TypeError('no tracks'); rec = this } stop() { rec.onend() } abort() {} })
-    rec = null
+    vi.stubGlobal('SpeechRecognition', class { start(t: any) { if (t) throw new TypeError('no tracks'); rec = this } stop() {} abort() {} })
     const retry = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
     await click(button('● dictate'))
     expect(rec).not.toBeNull() // retried without the track
@@ -306,25 +351,28 @@ describe('pasting and dropping files', () => {
     vi.unstubAllGlobals()
   })
 
-  test('dictation fills an empty paragraph; no button without the API or when read-only', async () => {
+  test('dictation fills an empty last paragraph; no button without the API or when read-only', async () => {
     let rec: any
-    vi.stubGlobal('SpeechRecognition', class { start() { rec = this } stop() { rec.onend() } abort() {} })
+    vi.stubGlobal('SpeechRecognition', class { start() { rec = this } stop() {} abort() {} })
     const ro = await setup([{ id: 'a', type: 'paragraph', content: 'x' }], false)
     expect(screen.queryByText('● dictate')).toBeNull()
     ro.unmount()
     const { doc, unmount } = await setup([{ id: 'a', type: 'paragraph' }])
     await click(button('● dictate'))
-    await act(async () => rec.onresult({ results: [[{ transcript: 'spoken' }]] }))
+    await act(async () => rec.onresult(said(0, ['spoken', true])))
     await click(button('■ stop'))
-    expect(doc().map((b) => b.content[0]?.text)).toEqual(['spoken'])
+    expect(texts(doc())).toEqual(['spoken'])
     unmount()
-    const two = await setup([{ id: 'a', type: 'paragraph', content: 'a' }, { id: 'b', type: 'paragraph', content: 'b' }])
-    await act(async () => { two.container.querySelector<HTMLElement>('.ProseMirror')!.focus() })
+    const d = await setup([{ id: 'a', type: 'paragraph', content: 'a' }, { id: 'd', type: 'diagram', props: { kind: 'flowchart', data: '' } }])
     await click(button('● dictate'))
-    await act(async () => rec.onresult({ results: [[{ transcript: 'mid' }]] }))
+    await act(async () => rec.onresult(said(0, ['after', true])))
     await click(button('■ stop'))
-    expect(two.doc().map((b) => b.content[0]?.text)).toEqual(['a', 'mid', 'b'])
-    two.unmount()
+    expect(d.doc().map((b) => b.type)).toEqual(['paragraph', 'diagram', 'paragraph'])
+    await click(button('● dictate'))
+    const late = rec
+    await click(button('■ stop'))
+    expect(late.onresult).toBeNull() // a result arriving after stop can't insert anything
+    d.unmount()
     vi.unstubAllGlobals()
     await setup()
     expect(screen.queryByText('● dictate')).toBeNull()

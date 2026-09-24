@@ -1,8 +1,8 @@
 import { useContext, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { api, createTask, fmtDate, taskLink } from './api.ts'
+import { api, createTask, fmtDate, installCommand, taskLink } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
-import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, Popover, SaveState, Status, useAutosave } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, fullName, useAutosave } from './ui.tsx'
 
 type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number }
 
@@ -88,7 +88,7 @@ export function Projects() {
 // Installing the skill is a one-time step: open until the command has been copied once, then folded to its heading.
 const SKILL_COPIED = 'specdrop:skill-copied'
 function InstallSkill() {
-  const install = `curl -fsSL ${location.origin}/install.sh | sh`
+  const install = installCommand()
   // read once: re-renders after a copy must not snap the block shut while it is being read
   const [copied] = useState(() => { try { return localStorage.getItem(SKILL_COPIED) === '1' } catch { return false } })
   return (
@@ -194,7 +194,7 @@ type Stats = {
   users: number; admins: number; projects: number; tasks: number; templates: number; runs: number; items: number; storage: number
   tasksByStatus: Record<string, number>; runsByStatus: Record<string, number>; activity: { day: string; tasks: number; runs: number }[]
 }
-type UserRow = { id: string; email: string; admin: number; created_at: string; projects: number; tasks: number; last_active: string | null }
+type UserRow = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string; projects: number; tasks: number; last_active: string | null }
 
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`
 
@@ -202,9 +202,11 @@ export function Admin() {
   const me = useContext(MeContext)!
   const [stats, setStats] = useState<Stats | null>(null)
   const [users, setUsers] = useState<UserRow[] | null>(null)
-  const [form, setForm] = useState({ email: '', password: '', admin: false })
+  const blank = { first_name: '', last_name: '', email: '', password: '', admin: false }
+  const [form, setForm] = useState(blank)
   const [error, setError] = useState('')
   const [resetting, setResetting] = useState<UserRow | null>(null)
+  const [editing, setEditing] = useState<UserRow | null>(null)
   const load = () => {
     api<Stats>('/api/admin/stats').then(setStats).catch((e) => setError(e.message))
     api<UserRow[]>('/api/users').then(setUsers).catch((e) => setError(e.message))
@@ -216,7 +218,7 @@ export function Admin() {
   if (!me.admin) return <ErrorPage code={404} />
   const add = async (e: FormEvent) => {
     e.preventDefault()
-    try { await api('/api/users', { method: 'POST', body: form }); setForm({ email: '', password: '', admin: false }); setError(''); load() } catch (err) { setError((err as Error).message) }
+    try { await api('/api/users', { method: 'POST', body: form }); setForm(blank); setError(''); load() } catch (err) { setError((err as Error).message) }
   }
   const toggleRole = async (u: UserRow) => { await api(`/api/users/${u.id}`, { method: 'PATCH', body: { admin: !u.admin } }); load() }
   const peak = Math.max(1, ...(stats?.activity ?? []).map((d) => d.tasks + d.runs))
@@ -252,6 +254,8 @@ export function Admin() {
 
       <p className="eyebrow section-label">users</p>
       <form className="add-user" onSubmit={add}>
+        <input className="field" placeholder="first name" aria-label="first name" autoComplete="off" maxLength={100} value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} />
+        <input className="field" placeholder="last name" aria-label="last name" autoComplete="off" maxLength={100} value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} />
         <input className="field" placeholder="email" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
         <input className="field" type="password" placeholder="initial password (8+)" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
         <label className="check"><input type="checkbox" checked={form.admin} onChange={(e) => setForm({ ...form, admin: e.target.checked })} /> admin</label>
@@ -262,11 +266,13 @@ export function Admin() {
         <ul className="task-list">
           {users.map((u) => (
             <li key={u.id}>
-              <span className="task-title">{u.email}{u.id === me.id && <span className="muted"> (you)</span>}</span>
+              <span className="task-title">{fullName(u) || u.email}{u.id === me.id && <span className="muted"> (you)</span>}
+                {fullName(u) && <span className="row-sub">{u.email}</span>}</span>
               <span className={`role ${u.admin ? 'admin' : ''}`}>{u.admin ? 'admin' : 'user'}</span>
               <span className="mono muted count">{u.projects}p · {u.tasks}t</span>
               <span className="mono muted when">{u.last_active ? `active ${fmtDate(u.last_active)}` : `joined ${fmtDate(u.created_at)}`}</span>
               <span className="actions">
+                <button onClick={() => setEditing(u)}>edit</button>
                 <button onClick={() => setResetting(u)}>{u.id === me.id ? 'change password' : 'reset password'}</button>
                 {u.id !== me.id && <button onClick={() => toggleRole(u)}>{u.admin ? 'make user' : 'make admin'}</button>}
                 {u.id !== me.id && <button onClick={() => askDelete({ ...u, title: u.email, updated_at: u.created_at })}>delete</button>}
@@ -276,6 +282,8 @@ export function Admin() {
         </ul>
       )}
       {dialog}
+      {editing && <ProfileDialog user={editing} title={`edit ${editing.email}`} onClose={() => setEditing(null)}
+        onSaved={() => (editing.id === me.id ? location.reload() : load())} />}
       {resetting && <PasswordDialog userId={resetting.id} title={`new password for ${resetting.email}`} onClose={() => setResetting(null)} />}
     </Shell>
   )
@@ -295,7 +303,7 @@ const GITHUB = 'https://github.com/igorkasyanchuk/specdrop'
 
 export function Landing() {
   const host = location.origin
-  const install = `curl -fsSL ${host}/install.sh | sh`
+  const install = installCommand()
   return (
     <main className="page landing">
       <nav className="topbar">

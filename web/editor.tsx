@@ -10,7 +10,7 @@ import type { Diagram } from './diagram.tsx'
 import { SketchEditor, SketchView, emptySketch } from './sketch.tsx'
 import type { Sketch } from './sketch.tsx'
 import { api, upload } from './api.ts'
-import { useColorScheme } from './ui.tsx'
+import { Popover, useColorScheme } from './ui.tsx'
 
 // Blocks just inserted from the slash menu open their editor right away (not on later page loads).
 const openOnMount = new Set<string>()
@@ -139,15 +139,16 @@ async function insertFiles(editor: Editor, files: File[], at: { id: string }, pl
   }
 }
 
-// Voice → one paragraph after the cursor block (or at the end when the editor isn't focused). Web Speech API (Chrome, Edge, Safari); hidden where missing (Firefox).
-// The picked microphone goes to recognition as a track (Chrome 135+); other browsers ignore it and use the system default.
+// Voice → text at the cursor, phrase by phrase as the browser recognizes it (a new paragraph at the end when the editor
+// isn't focused). Web Speech API (Chrome, Edge, Safari); hidden where missing (Firefox).
+// A microphone picked under ⚙ goes to recognition as a track (Chrome 135+); other browsers ignore it and use the system default.
 // ponytail: Chrome sends audio to Google for recognition; no offline or server-side fallback
 const MIC = 'specdrop:mic'
 const WHY: Record<string, string> = {
   'not-allowed': 'microphone access was blocked: allow it from the address bar',
   'service-not-allowed': 'speech recognition is turned off in this browser',
   'audio-capture': 'no microphone found',
-  'no-speech': 'heard nothing: pick another microphone?',
+  'no-speech': 'heard nothing: pick another microphone under ⚙?',
   network: "this browser can't reach a speech service (Chrome, Edge and Safari can; Brave, Arc and in-app browsers often can't)",
   'language-not-supported': `speech in ${navigator.language} isn't supported here`,
 }
@@ -158,39 +159,63 @@ const CAPTURE: Record<string, string> = {
 }
 
 function Dictate({ editor }: { editor: Editor }) {
-  const [heard, setHeard] = useState<string | null>(null) // null = not listening
+  const [heard, setHeard] = useState<string | null>(null) // words not final yet; null = not listening
   const [error, setError] = useState('')
   const [mics, setMics] = useState<MediaDeviceInfo[]>([])
   const [mic, setMic] = useState(() => { try { return localStorage.getItem(MIC) ?? '' } catch { return '' } })
   const rec = useRef<any>(null)
+  const pending = useRef('')
+  const touched = useRef(false) // the user has placed a cursor; a blur (e.g. opening ⚙) keeps it
+  const atEnd = useRef(false) // this session starts a new paragraph at the end, made with the first words
   const stream = useRef<MediaStream | null>(null)
   const alive = useRef(true) // the permission prompt can take a while: no start after unmount
   const [asking, setAsking] = useState(false)
   const release = () => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null }
-  // labels only show once microphone access was granted, so the picker appears after the first use
+  // labels only show once microphone access was granted
   const listMics = () => navigator.mediaDevices?.enumerateDevices()
     .then((ds) => setMics(ds.filter((d) => d.kind === 'audioinput' && d.label && !['default', 'communications'].includes(d.deviceId))), () => {})
+  useEffect(() => editor.onSelectionChange(() => { touched.current = true }), [editor])
   useEffect(() => {
     alive.current = true
-    listMics()
-    return () => { alive.current = false; if (rec.current) { rec.current.onend = null; rec.current.abort() } release() } // unmounted (locked, left): drop the text
+    return () => { alive.current = false; if (rec.current) { rec.current.onend = null; rec.current.abort() } release() } // unmounted (locked, left): drop the rest
   }, [])
   const Recognition = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
   if (!Recognition) return null
   const pick = (id: string) => { setMic(id); try { localStorage.setItem(MIC, id) } catch {} }
+  const put = (text: string) => {
+    text = text.trim()
+    if (!text) return
+    const paragraphAfter = (b: { id: string }) => editor.setTextCursorPosition(editor.insertBlocks([{ type: 'paragraph' }], b, 'after')[0], 'end')
+    if (atEnd.current) {
+      atEnd.current = false
+      const last = editor.document.at(-1)!
+      if (last.type === 'paragraph' && Array.isArray(last.content) && !last.content.length) editor.setTextCursorPosition(last, 'end')
+      else paragraphAfter(last)
+    } else if ('node' in editor.prosemirrorState.selection) paragraphAfter(editor.getTextCursorPosition().block) // a whole block is selected: don't replace it
+    const { doc, selection } = editor.prosemirrorState
+    const gap = (s: string) => (s && !/\s/.test(s) ? ' ' : '')
+    editor.insertInlineContent(gap(doc.textBetween(Math.max(0, selection.from - 1), selection.from)) + text +
+      gap(doc.textBetween(selection.to, Math.min(doc.content.size, selection.to + 1))))
+  }
+  const finish = () => {
+    put(pending.current)
+    pending.current = ''
+    rec.current = null
+    release()
+    setHeard(null)
+  }
   const start = async () => {
-    const at = editor.isFocused() ? editor.getTextCursorPosition().block.id : ''
     setError('')
     let track: MediaStreamTrack | undefined
-    if (navigator.mediaDevices?.getUserMedia) {
+    // only a picked mic needs its own stream; the default one is opened by recognition itself
+    if (mic && navigator.mediaDevices?.getUserMedia) {
       setAsking(true)
       try {
-        stream.current = await navigator.mediaDevices.getUserMedia({ audio: mic ? { deviceId: { exact: mic } } : true })
+        stream.current = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: mic } } })
         track = stream.current.getAudioTracks()[0]
-        listMics()
       } catch (e) {
         const name = (e as Error).name
-        const gone = mic && (name === 'OverconstrainedError' || name === 'NotFoundError')
+        const gone = name === 'OverconstrainedError' || name === 'NotFoundError'
         if (gone) pick('')
         return setError(gone ? 'that microphone is gone: using the default next time' : CAPTURE[name] ?? `microphone failed: ${name}`)
       } finally {
@@ -198,21 +223,22 @@ function Dictate({ editor }: { editor: Editor }) {
       }
       if (!alive.current) return release()
     }
+    atEnd.current = !touched.current && !editor.isFocused()
+    if (!atEnd.current) editor.focus()
     const r = new Recognition()
-    let text = ''
     Object.assign(r, { lang: navigator.language, continuous: true, interimResults: true })
-    r.onresult = (e: any) => setHeard(text = [...e.results].map((x: any) => x[0].transcript).join('').trim())
-    r.onerror = (e: any) => { if (e.error !== 'aborted') setError(WHY[e.error] ?? `voice input failed: ${e.error}`) }
-    r.onend = () => {
-      rec.current = null
-      release()
-      setHeard(null)
-      if (!text) return
-      const ref = editor.getBlock(at) ?? editor.document.at(-1)!
-      const block = { type: 'paragraph' as const, content: text }
-      if (ref.type === 'paragraph' && Array.isArray(ref.content) && !ref.content.length) editor.updateBlock(ref, block)
-      else editor.insertBlocks([block], ref, 'after')
+    r.onresult = (e: any) => {
+      let rest = ''
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) put(e.results[i][0].transcript)
+        else rest += e.results[i][0].transcript
+      }
+      pending.current = rest
+      setHeard(rest.trim())
     }
+    r.onerror = (e: any) => { if (e.error !== 'aborted') setError(WHY[e.error] ?? `voice input failed: ${e.error}`) }
+    r.onend = finish
+    pending.current = ''
     setHeard('')
     rec.current = r
     try {
@@ -224,17 +250,30 @@ function Dictate({ editor }: { editor: Editor }) {
       setError(`voice input failed: ${(e as Error).message}`)
     }
   }
+  // stop at once: words still being recognized go in as heard (waiting for the browser's own end can hang with a track)
+  const stop = () => {
+    const r = rec.current
+    r.onend = r.onresult = null // nothing may land after the button says stopped
+    r.abort()
+    finish()
+  }
   const listening = heard !== null
   return (
     <div className="dictate">
-      <button className={listening ? 'on' : ''} aria-pressed={listening} title="Speak; the text becomes a paragraph" disabled={asking}
+      <button className={listening ? 'on' : ''} aria-pressed={listening} title="Speak; the text goes in at the cursor" disabled={asking}
         onMouseDown={(e) => e.preventDefault()} // keep the editor's cursor
-        onClick={() => (listening ? rec.current?.stop() : start())}>{listening ? '■ stop' : asking ? '● allow the mic…' : '● dictate'}</button>
-      {mics.length > 1 && !listening && (
-        <select aria-label="Microphone" value={mic} onChange={(e) => pick(e.target.value)}>
-          <option value="">default mic</option>
-          {mics.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}
-        </select>
+        onClick={() => (listening ? stop() : start())}>{listening ? '■ stop' : asking ? '● allow the mic…' : '● dictate'}</button>
+      {!listening && (
+        <Popover label="⚙" title="Microphone settings" className="mic-menu" onToggle={(open) => { if (open) listMics() }}>
+          <label className="menu-row">microphone
+            <select aria-label="Microphone" value={mic} onChange={(e) => pick(e.target.value)}>
+              <option value="">default</option>
+              {mic && !mics.some((d) => d.deviceId === mic) && <option value={mic}>saved microphone</option>}
+              {mics.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}
+            </select>
+          </label>
+          <p className="menu-note">{mics.length ? 'Not heard? Also check the mic in the address bar (site settings) and in system sound settings.' : 'Dictate once and allow the mic to list your devices here.'}</p>
+        </Popover>
       )}
       {listening && <span className="hint">{heard || 'listening…'}</span>}
       {error && <span className="error">{error}</span>}

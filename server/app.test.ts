@@ -80,7 +80,7 @@ test('users: create, validate, roles', async () => {
   expect((await j('POST', '/api/users', { cookie: root, body: 'null' })).status).toBe(400)
 
   const created = await j('POST', '/api/users', { cookie: root, body: { email: ' Bob@x.dev ', password: 'bobpass12' } })
-  expect(created.body).toMatchObject({ email: 'bob@x.dev', admin: 0 })
+  expect(created.body).toMatchObject({ email: 'bob@x.dev', first_name: '', last_name: '', admin: 0 })
   bobId = created.body.id
   expect((await j('POST', '/api/users', { cookie: root, body: { email: 'BOB@x.dev', password: 'bobpass12' } })).status).toBe(409)
   const eve = await j('POST', '/api/users', { cookie: root, body: { email: 'eve@x.dev', password: 'evepass12', admin: true } })
@@ -101,7 +101,17 @@ test('users: create, validate, roles', async () => {
   expect((await j('GET', '/api/me', { cookie: other })).body.user).toBeNull()
   expect((await j('GET', '/api/me', { cookie: bob })).body.user).toBeNull()
   bob = changed.headers.get('set-cookie')!.split(';')[0]
-  expect((await j('GET', '/api/me', { cookie: bob })).body.user).toEqual({ id: bobId, email: 'bob@x.dev', admin: 0, created_at: expect.any(String) })
+  expect((await j('GET', '/api/me', { cookie: bob })).body.user).toEqual({ id: bobId, email: 'bob@x.dev', first_name: '', last_name: '', admin: 0, created_at: expect.any(String) })
+  // profile: names and email, own or by an admin; the session survives an email change
+  expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { email: 'EVE@x.dev' } })).status).toBe(409)
+  expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { email: ' ' } })).status).toBe(400)
+  expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { first_name: 'x'.repeat(101) } })).status).toBe(400)
+  expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { first_name: ' Bob ', last_name: 'Stone', email: 'Bobby@x.dev' } })).status).toBe(200)
+  expect((await j('GET', '/api/me', { cookie: bob })).body.user).toMatchObject({ first_name: 'Bob', last_name: 'Stone', email: 'bobby@x.dev' })
+  expect((await j('PATCH', `/api/users/${bobId}`, { cookie: root, body: { email: 'bob@x.dev', last_name: '' } })).status).toBe(200)
+  expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { first_name: null, email: null } })).status).toBe(200) // null: unchanged
+  expect((await j('GET', '/api/me', { cookie: bob })).body.user).toMatchObject({ first_name: 'Bob', last_name: '', email: 'bob@x.dev' })
+  expect((await j('POST', '/api/users', { cookie: root, body: { email: 'n@x.dev', password: 'longenough', last_name: 'y'.repeat(101) } })).status).toBe(400)
   const [name, value] = bob.split('=')
   expect((await j('GET', '/api/projects', { cookie: `${name}=${value.replace(/^./, (ch) => ch === 'a' ? 'b' : 'a')}` })).status).toBe(401)
   await login('bob@x.dev', 'bobpass34')

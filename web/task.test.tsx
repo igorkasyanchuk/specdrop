@@ -154,6 +154,7 @@ describe('TaskPage owner', () => {
   })
 
   it('share link in the top bar, prompt by the status, plain empty output', async () => {
+    payload.task = { ...task, status: 'draft' }
     const { container } = await open()
     await act(async () => { fireEvent.click(screen.getByText('share')) })
     expect(writeText).toHaveBeenLastCalledWith(`${location.origin}/s/s1`)
@@ -163,6 +164,28 @@ describe('TaskPage owner', () => {
     expect((writeText.mock.calls.at(-1) as unknown as [string])[0]).toContain('/t/t1')
     expect(container.querySelector('.empty')!.textContent).toMatch(/^no runs yet — copy the prompt/)
     expect(container.querySelector('.empty pre')).toBeNull()
+  })
+
+  it('prompt for ai only while the task is a draft', async () => {
+    const { container } = await open() // status: ready
+    expect(screen.queryByText('copy prompt for ai')).toBeNull()
+    expect(container.querySelector('.empty')!.textContent).toBe('no runs yet')
+  })
+
+  it('columns: input and output side by side, remembered per task', async () => {
+    const r = await open()
+    const cols = screen.getByRole('button', { name: 'columns' })
+    expect(r.container.querySelector('.task-cols')).toBeNull()
+    fireEvent.click(cols)
+    expect(cols.getAttribute('aria-pressed')).toBe('true')
+    expect(r.container.querySelector('.task-cols')!.querySelectorAll('section')).toHaveLength(2)
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('1')
+    r.unmount()
+    const again = await open()
+    expect(again.container.querySelector('.task-cols')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'columns' }))
+    expect(again.container.querySelector('.task-cols')).toBeNull()
+    expect(localStorage.getItem('specdrop:cols:t1')).toBeNull()
   })
 })
 
@@ -261,6 +284,9 @@ describe('output', () => {
     screen.getByRole('heading', { name: 'Title' })
     expect(container.querySelector('.md table')).not.toBeNull()
     expect(screen.getByText('↗ X site').getAttribute('href')).toBe('https://x.io')
+    // links lead their run, in posting order
+    expect([...container.querySelectorAll('.run')[1].querySelector('.run-body')!.children].slice(1, 4).map((e) => e.textContent))
+      .toEqual(['↗ X site', '↗ https://y.io', expect.stringContaining('hello log')])
     expect(screen.getByText('↗ X site').getAttribute('rel')).toBe('noopener noreferrer')
     screen.getByText('↗ https://y.io')
     expect(screen.getByAltText('shot').getAttribute('src')).toBe('/files/a.png')

@@ -182,6 +182,42 @@ export function PasswordDialog({ userId, title, onClose }: { userId: string; tit
   )
 }
 
+export type Profile = { id: string; email: string; first_name?: string; last_name?: string }
+export const fullName = (u: Omit<Profile, 'id'>) => [u.first_name, u.last_name].filter(Boolean).join(' ')
+
+// Name + email of a user: yourself from the account menu, anyone from /admin.
+export function ProfileDialog({ user, title, onSaved, onClose }: { user: Profile; title: string; onSaved: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [form, setForm] = useState({ first_name: user.first_name ?? '', last_name: user.last_name ?? '', email: user.email })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { ref.current?.showModal() }, [])
+  const submit = async (e: { preventDefault(): void }) => {
+    e.preventDefault()
+    setBusy(true)
+    try { await api(`/api/users/${user.id}`, { method: 'PATCH', body: form }); onSaved(); onClose() } catch (err) { setError((err as Error).message); setBusy(false) }
+  }
+  const field = (key: keyof typeof form, placeholder: string, autoComplete: string) => (
+    <input className="field" placeholder={placeholder} aria-label={placeholder} autoComplete={autoComplete} maxLength={key === 'email' ? undefined : 100}
+      required={key === 'email'} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+  )
+  return (
+    <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <form onSubmit={submit}>
+        <p className="confirm-title plain">{title}</p>
+        {field('first_name', 'first name', 'given-name')}
+        {field('last_name', 'last name', 'family-name')}
+        {field('email', 'email', 'email')}
+        {error && <p className="error">{error}</p>}
+        <div className="confirm-actions">
+          <button type="button" onClick={onClose}>cancel</button>
+          <button className="primary" disabled={busy}>{busy ? 'saving…' : 'save'}</button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
 // Debounced PUT of partial fields; failed saves are kept and retried with the next change.
 export function useAutosave(url: string) {
   const [state, setState] = useState<'saved' | 'saving' | 'error'>('saved')
@@ -226,6 +262,16 @@ export function applyTheme(t = getTheme()) {
 export function setTheme(t: Theme) {
   try { localStorage.setItem(THEME, t) } catch {}
   applyTheme(t)
+}
+// Page width, also per browser: 'wide' lifts the reading-width cap on every page.
+export type Width = 'normal' | 'wide'
+const WIDTH = 'specdrop:width'
+export function getWidth(): Width {
+  try { return localStorage.getItem(WIDTH) === 'wide' ? 'wide' : 'normal' } catch { return 'normal' }
+}
+export function setWidth(w: Width) {
+  try { localStorage.setItem(WIDTH, w) } catch {}
+  document.documentElement.dataset.width = w
 }
 const onTheme = (cb: () => void) => { addEventListener('themechange', cb); return () => removeEventListener('themechange', cb) }
 export const useColorScheme = () => useSyncExternalStore(onTheme, () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'))
