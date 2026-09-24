@@ -13,6 +13,9 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Diagram blocks in five types — flowchart, architecture, state machine, ER, swimlane: double-click to add, drag to connect, labelled arrows, one-click straighten, box-select + Del
 - Sketch blocks: freehand pen, lines, arrows, boxes, ellipses, text, eraser, undo
 - Every task has a public, unguessable link (UUID). The link gives read access and lets anyone post output
+- **Share** copies a separate read-only link (`/s/<share id>`): spec and output, no posting, the task id never shows
+- Type `@` in the spec to link another of your tasks; agents get it as a link they can read for context
+- Images in the spec and output open in a full-screen viewer (← →, thumbnail strip); output images show as a grid
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - Templates: reusable specs (blocks + files); start a task from one via the ⋯ menu
@@ -82,6 +85,7 @@ Public (anyone with the task id):
 | `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary}` |
 | `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x` |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
+| `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text) |
 
 Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id`, `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id`, `GET /api/search?q=`.
 

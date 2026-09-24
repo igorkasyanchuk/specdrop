@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { BlockNoteSchema, defaultBlockSpecs, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
-import { createReactBlockSpec, useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from '@blocknote/react'
+import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
+import { createReactBlockSpec, createReactInlineContentSpec, useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/mantine/style.css'
 import { DiagramEditor, DiagramView, KINDS } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 import { SketchEditor, SketchView, emptySketch } from './sketch.tsx'
 import type { Sketch } from './sketch.tsx'
-import { upload } from './api.ts'
+import { api, upload } from './api.ts'
 import { useColorScheme } from './ui.tsx'
 
 // Blocks just inserted from the slash menu open their editor right away (not on later page loads).
@@ -72,8 +72,28 @@ const SketchBlock = modalBlock<Sketch>('sketch', {
   Editor: SketchEditor,
 })
 
-const schema = BlockNoteSchema.create({ blockSpecs: { ...defaultBlockSpecs, diagram: DiagramBlock(), sketch: SketchBlock() } })
+// @task: a link to another of your tasks; agents get it as a Markdown link they can read for context.
+// ponytail: the title is copied when mentioned, so a later rename of that task doesn't show here
+const Mention = createReactInlineContentSpec(
+  { type: 'mention', propSchema: { id: { default: '' }, title: { default: '' } }, content: 'none' },
+  // new tab: a click in the editor must not leave the page being edited
+  { render: ({ inlineContent: { props } }) => <a className="mention" href={`/t/${props.id}`} target="_blank" rel="noopener noreferrer">@{props.title || 'Untitled task'}</a> },
+)
+
+const schema = BlockNoteSchema.create({
+  blockSpecs: { ...defaultBlockSpecs, diagram: DiagramBlock(), sketch: SketchBlock() },
+  inlineContentSpecs: { ...defaultInlineContentSpecs, mention: Mention },
+})
 type Editor = typeof schema.BlockNoteEditor
+
+async function mentionItems(editor: Editor, taskId: string, q: string) {
+  const found = await api<{ id: string; title: string; sub: string | null; type: string }[]>(`/api/search?q=${encodeURIComponent(q)}`).catch(() => [])
+  return found.filter((t) => t.type === 'task' && t.id !== taskId).map((t) => ({
+    title: t.title || 'Untitled task',
+    subtext: t.sub ?? undefined,
+    onItemClick: () => editor.insertInlineContent([{ type: 'mention', props: { id: t.id, title: t.title } }, ' ']),
+  }))
+}
 
 const diagramItems = (editor: Editor) => Object.entries(KINDS).map(([kind, k]) => ({
   title: `${k.title} diagram`,
@@ -120,23 +140,72 @@ async function insertFiles(editor: Editor, files: File[], at: { id: string }, pl
 }
 
 // Voice → one paragraph after the cursor block (or at the end when the editor isn't focused). Web Speech API (Chrome, Edge, Safari); hidden where missing (Firefox).
+// The picked microphone goes to recognition as a track (Chrome 135+); other browsers ignore it and use the system default.
 // ponytail: Chrome sends audio to Google for recognition; no offline or server-side fallback
+const MIC = 'specdrop:mic'
+const WHY: Record<string, string> = {
+  'not-allowed': 'microphone access was blocked: allow it from the address bar',
+  'service-not-allowed': 'speech recognition is turned off in this browser',
+  'audio-capture': 'no microphone found',
+  'no-speech': 'heard nothing: pick another microphone?',
+  network: "this browser can't reach a speech service (Chrome, Edge and Safari can; Brave, Arc and in-app browsers often can't)",
+  'language-not-supported': `speech in ${navigator.language} isn't supported here`,
+}
+const CAPTURE: Record<string, string> = {
+  NotAllowedError: WHY['not-allowed'],
+  NotFoundError: WHY['audio-capture'],
+  NotReadableError: 'the microphone is busy in another app or unavailable',
+}
+
 function Dictate({ editor }: { editor: Editor }) {
   const [heard, setHeard] = useState<string | null>(null) // null = not listening
   const [error, setError] = useState('')
+  const [mics, setMics] = useState<MediaDeviceInfo[]>([])
+  const [mic, setMic] = useState(() => { try { return localStorage.getItem(MIC) ?? '' } catch { return '' } })
   const rec = useRef<any>(null)
-  useEffect(() => () => { if (rec.current) { rec.current.onend = null; rec.current.abort() } }, []) // unmounted (locked, left): drop the text
+  const stream = useRef<MediaStream | null>(null)
+  const alive = useRef(true) // the permission prompt can take a while: no start after unmount
+  const [asking, setAsking] = useState(false)
+  const release = () => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null }
+  // labels only show once microphone access was granted, so the picker appears after the first use
+  const listMics = () => navigator.mediaDevices?.enumerateDevices()
+    .then((ds) => setMics(ds.filter((d) => d.kind === 'audioinput' && d.label && !['default', 'communications'].includes(d.deviceId))), () => {})
+  useEffect(() => {
+    alive.current = true
+    listMics()
+    return () => { alive.current = false; if (rec.current) { rec.current.onend = null; rec.current.abort() } release() } // unmounted (locked, left): drop the text
+  }, [])
   const Recognition = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
   if (!Recognition) return null
-  const start = () => {
+  const pick = (id: string) => { setMic(id); try { localStorage.setItem(MIC, id) } catch {} }
+  const start = async () => {
     const at = editor.isFocused() ? editor.getTextCursorPosition().block.id : ''
+    setError('')
+    let track: MediaStreamTrack | undefined
+    if (navigator.mediaDevices?.getUserMedia) {
+      setAsking(true)
+      try {
+        stream.current = await navigator.mediaDevices.getUserMedia({ audio: mic ? { deviceId: { exact: mic } } : true })
+        track = stream.current.getAudioTracks()[0]
+        listMics()
+      } catch (e) {
+        const name = (e as Error).name
+        const gone = mic && (name === 'OverconstrainedError' || name === 'NotFoundError')
+        if (gone) pick('')
+        return setError(gone ? 'that microphone is gone: using the default next time' : CAPTURE[name] ?? `microphone failed: ${name}`)
+      } finally {
+        setAsking(false)
+      }
+      if (!alive.current) return release()
+    }
     const r = new Recognition()
     let text = ''
     Object.assign(r, { lang: navigator.language, continuous: true, interimResults: true })
     r.onresult = (e: any) => setHeard(text = [...e.results].map((x: any) => x[0].transcript).join('').trim())
-    r.onerror = (e: any) => setError(e.error === 'not-allowed' ? 'microphone access was blocked' : `voice input failed: ${e.error}`)
+    r.onerror = (e: any) => { if (e.error !== 'aborted') setError(WHY[e.error] ?? `voice input failed: ${e.error}`) }
     r.onend = () => {
       rec.current = null
+      release()
       setHeard(null)
       if (!text) return
       const ref = editor.getBlock(at) ?? editor.document.at(-1)!
@@ -144,17 +213,29 @@ function Dictate({ editor }: { editor: Editor }) {
       if (ref.type === 'paragraph' && Array.isArray(ref.content) && !ref.content.length) editor.updateBlock(ref, block)
       else editor.insertBlocks([block], ref, 'after')
     }
-    setError('')
     setHeard('')
     rec.current = r
-    r.start()
+    try {
+      try { r.start(track) } catch { r.start() } // browsers that reject the track argument
+    } catch (e) {
+      rec.current = null
+      release()
+      setHeard(null)
+      setError(`voice input failed: ${(e as Error).message}`)
+    }
   }
   const listening = heard !== null
   return (
     <div className="dictate">
-      <button className={listening ? 'on' : ''} aria-pressed={listening} title="Speak; the text becomes a paragraph"
+      <button className={listening ? 'on' : ''} aria-pressed={listening} title="Speak; the text becomes a paragraph" disabled={asking}
         onMouseDown={(e) => e.preventDefault()} // keep the editor's cursor
-        onClick={() => (listening ? rec.current?.stop() : start())}>{listening ? '■ stop' : '● dictate'}</button>
+        onClick={() => (listening ? rec.current?.stop() : start())}>{listening ? '■ stop' : asking ? '● allow the mic…' : '● dictate'}</button>
+      {mics.length > 1 && !listening && (
+        <select aria-label="Microphone" value={mic} onChange={(e) => pick(e.target.value)}>
+          <option value="">default mic</option>
+          {mics.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}
+        </select>
+      )}
       {listening && <span className="hint">{heard || 'listening…'}</span>}
       {error && <span className="error">{error}</span>}
     </div>
@@ -197,6 +278,7 @@ export function InputEditor({ taskId, initial, editable, onChange }: Props) {
     <BlockNoteView editor={editor} editable={editable} theme={useColorScheme()} slashMenu={false} onChange={changed}>
       <SuggestionMenuController triggerCharacter="/"
         getItems={async (q) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...diagramItems(editor)], q)} />
+      <SuggestionMenuController triggerCharacter="@" getItems={(q) => mentionItems(editor, taskId, q)} />
     </BlockNoteView>
     {editable && <Dictate editor={editor} />}
     </div>

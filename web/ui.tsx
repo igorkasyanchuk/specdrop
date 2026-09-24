@@ -1,5 +1,5 @@
 import { Component, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { api, copy } from './api.ts'
 
 export function Logo({ href }: { href?: string }) {
@@ -11,10 +11,10 @@ export function Status({ value }: { value: string }) {
   return <span className={`status status-${value}`}>{value.replace('_', ' ')}</span>
 }
 
-export function CopyButton({ label, text, primary, onCopy }: { label: string; text: string; primary?: boolean; onCopy?: () => void }) {
+export function CopyButton({ label, text, primary, title, onCopy }: { label: string; text: string; primary?: boolean; title?: string; onCopy?: () => void }) {
   const [done, setDone] = useState(false)
   return (
-    <button className={primary ? 'copy primary' : 'copy'} onClick={async () => {
+    <button className={primary ? 'copy primary' : 'copy'} title={title} onClick={async () => {
       if (!(await copy(text))) return
       onCopy?.()
       setDone(true)
@@ -56,6 +56,55 @@ export class ErrorBoundary extends Component<{ children: ReactNode; fallback?: R
     if (!this.state.error) return this.props.children
     return this.props.fallback ?? <ErrorPage code={500} detail={this.state.error.message} />
   }
+}
+
+export type Pic = { url: string; caption: string }
+
+// Full-screen image viewer: ← → or the strip to move, Esc or a click outside the image to close.
+export function Lightbox({ pics, start, onClose }: { pics: Pic[]; start: number; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [i, setI] = useState(start)
+  useEffect(() => { ref.current?.showModal() }, [])
+  useEffect(() => { ref.current?.querySelector('.lb-strip .on')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [i])
+  const go = (d: number) => setI((i + d + pics.length) % pics.length)
+  const pic = pics[i]
+  const many = pics.length > 1
+  return (
+    <dialog ref={ref} className="lightbox" aria-label="Image viewer" onCancel={(e) => { e.preventDefault(); onClose() }}
+      onClick={(e) => { if (e.target === e.currentTarget || (e.target as Element).classList.contains('lb-stage')) onClose() }}
+      onKeyDown={(e) => { if (many && e.key === 'ArrowRight') go(1); if (many && e.key === 'ArrowLeft') go(-1) }}>
+      <header>
+        <span className="mono">{i + 1} / {pics.length}</span>
+        <span className="grow lb-caption">{pic.caption}</span>
+        <a href={pic.url} target="_blank" rel="noopener noreferrer">open ↗</a>
+        <button aria-label="Close" onClick={onClose}>✕</button>
+      </header>
+      <div className="lb-stage">
+        {many && <button className="lb-nav" aria-label="Previous" onClick={() => go(-1)}>‹</button>}
+        <img src={pic.url} alt={pic.caption} />
+        {many && <button className="lb-nav" aria-label="Next" onClick={() => go(1)}>›</button>}
+      </div>
+      {many && <div className="lb-strip">
+        {pics.map((p, j) => <button key={j} className={j === i ? 'on' : ''} aria-label={`Image ${j + 1}`} onClick={() => setI(j)}><img src={p.url} alt="" /></button>)}
+      </div>}
+    </dialog>
+  )
+}
+
+// Click handler for a container: an image matching `selector` (or a link/button around one) opens every match in a Lightbox.
+// Modified clicks (⌘, ctrl, shift, middle) keep the browser's own behavior, e.g. open in a new tab.
+export function useLightbox(selector: string) {
+  const [open, setOpen] = useState<{ pics: Pic[]; start: number } | null>(null)
+  const onClick = (e: MouseEvent<Element>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return
+    const hit = (e.target as Element).closest?.('a, button')?.querySelector('img') ?? e.target
+    const imgs = [...e.currentTarget.querySelectorAll<HTMLImageElement>(selector)]
+    const start = imgs.indexOf(hit as HTMLImageElement)
+    if (start < 0) return
+    e.preventDefault()
+    setOpen({ pics: imgs.map((img) => ({ url: img.getAttribute('src') ?? '', caption: img.alt })), start })
+  }
+  return [onClick, open && <Lightbox {...open} onClose={() => setOpen(null)} />] as const
 }
 
 // In-page confirm: window.confirm() is silently suppressed in some embedded browsers (returns false, no dialog).

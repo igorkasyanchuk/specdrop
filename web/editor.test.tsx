@@ -79,17 +79,41 @@ describe('InputEditor', () => {
     expect(doc()[0].props).toMatchObject({ png: '', data: JSON.stringify({ w: 1200, h: 700, shapes: [] }) })
   })
 
+  const typeChar = async (container: Element, ch: string) => {
+    const view = (container.querySelector('.ProseMirror') as any).editor.view
+    await act(async () => {
+      view.focus()
+      const { from, to } = view.state.selection
+      view.someProp('handleTextInput', (f: any) => f(view, from, to, ch, () => view.state.tr.insertText(ch, from, to)))
+    })
+    await act(async () => {})
+  }
+
+  test('@ links another task: searched, inserted as a mention, rendered as a link', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([
+      { id: 't1', title: 'This one', sub: 'P', type: 'task' },
+      { id: 't2', title: 'Login bug', sub: 'Alpha', type: 'task' },
+      { id: 't3', title: '', sub: null, type: 'task' },
+      { id: 'tp', title: 'Tpl', sub: null, type: 'template' },
+      { id: 'p1', title: 'Proj', sub: '', type: 'project' },
+    ]))
+    const { container, doc, unmount } = await setup([{ id: 'p', type: 'paragraph', content: 'x' }])
+    await typeChar(container, '@')
+    await act(async () => {})
+    expect(String(fetch.mock.calls.at(-1)![0])).toBe('/api/search?q=')
+    expect(screen.queryByText('This one')).toBeNull() // not itself
+    expect(screen.queryByText('Tpl')).toBeNull()
+    screen.getByText('Untitled task')
+    await click(screen.getByText('Login bug'))
+    expect(doc()[0].content[0]).toMatchObject({ type: 'mention', props: { id: 't2', title: 'Login bug' } })
+    unmount()
+    await setup([{ id: 'p', type: 'paragraph', content: [{ type: 'mention', props: { id: 't2', title: '' } }] }], false)
+    expect(screen.getByText('@Untitled task').getAttribute('href')).toBe('/t/t2')
+  })
+
   test('slash menu inserts diagram and sketch blocks with their editor open', async () => {
     const { container, doc } = await setup([{ id: 'p', type: 'paragraph', content: 'x' }])
-    const slash = async () => {
-      const view = (container.querySelector('.ProseMirror') as any).editor.view
-      await act(async () => {
-        view.focus()
-        const { from, to } = view.state.selection
-        view.someProp('handleTextInput', (f: any) => f(view, from, to, '/', () => view.state.tr.insertText('/', from, to)))
-      })
-      await act(async () => {})
-    }
+    const slash = () => typeChar(container, '/')
     await slash()
     expect(screen.getByText('Heading 1')).toBeTruthy() // default items stay
     await click(screen.getByText('State machine diagram'))
@@ -195,15 +219,90 @@ describe('pasting and dropping files', () => {
     expect(doc().map((b) => b.content[0]?.text)).toEqual(['first', 'hello world'])
     await click(button('● dictate'))
     await act(async () => { rec.onerror({ error: 'not-allowed' }); rec.onend() })
-    screen.getByText('microphone access was blocked')
+    screen.getByText(/microphone access was blocked/)
     expect(doc()).toHaveLength(2)
     await click(button('● dictate'))
     await act(async () => rec.onerror({ error: 'network' }))
-    screen.getByText('voice input failed: network')
+    screen.getByText(/can't reach a speech service/)
+    await act(async () => rec.onerror({ error: 'bad-grammar' }))
+    screen.getByText('voice input failed: bad-grammar')
+    await act(async () => rec.onerror({ error: 'aborted' }))
+    screen.getByText('voice input failed: bad-grammar')
     await act(async () => rec.onresult({ results: [[{ transcript: 'dropped' }]] }))
     unmount()
     expect(abort).toHaveBeenCalled()
     expect(rec.onend).toBeNull() // aborting on unmount must not insert 'dropped' into a locked editor
+    vi.unstubAllGlobals()
+  })
+
+  test('dictation: picked microphone goes to recognition as a track; capture errors explain themselves', async () => {
+    let rec: any, arg: any
+    vi.stubGlobal('SpeechRecognition', class { start(t: any) { rec = this; arg = t } stop() { rec.onend() } abort() {} })
+    const track = { stop: vi.fn() }
+    const getUserMedia = vi.fn(async (_: unknown) => ({ getAudioTracks: () => [track], getTracks: () => [track] }))
+    const devices = [
+      { kind: 'audioinput', deviceId: 'default', label: 'Default' },
+      { kind: 'audioinput', deviceId: 'm1', label: 'MacBook Mic' },
+      { kind: 'audioinput', deviceId: 'm2', label: 'USB Mic' },
+      { kind: 'videoinput', deviceId: 'c1', label: 'Cam' },
+    ]
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, enumerateDevices: async () => devices } })
+    const fail = (name: string) => getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }))
+    const mic = () => screen.getByLabelText<HTMLSelectElement>('Microphone')
+    const { unmount } = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
+    expect([...mic().options].map((o) => o.textContent)).toEqual(['default mic', 'MacBook Mic', 'USB Mic'])
+    fireEvent.change(mic(), { target: { value: 'm2' } })
+    expect(localStorage.getItem('specdrop:mic')).toBe('m2')
+    await click(button('● dictate'))
+    expect(getUserMedia).toHaveBeenLastCalledWith({ audio: { deviceId: { exact: 'm2' } } })
+    expect(arg).toBe(track)
+    expect(screen.queryByLabelText('Microphone')).toBeNull() // hidden while listening
+    await click(button('■ stop'))
+    expect(track.stop).toHaveBeenCalled()
+    fail('OverconstrainedError') // unplugged
+    await click(button('● dictate'))
+    screen.getByText(/that microphone is gone/)
+    expect(mic().value).toBe('')
+    fail('NotAllowedError')
+    await click(button('● dictate'))
+    expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true })
+    screen.getByText(/microphone access was blocked/)
+    fail('NotFoundError')
+    await click(button('● dictate'))
+    screen.getByText('no microphone found')
+    fail('NotReadableError')
+    await click(button('● dictate'))
+    screen.getByText(/busy in another app/)
+    fail('AbortError')
+    await click(button('● dictate'))
+    screen.getByText('microphone failed: AbortError')
+    // a slow permission prompt: a second click is ignored, and unmounting before it resolves frees the mic
+    let grant!: (s: any) => void
+    getUserMedia.mockImplementationOnce(() => new Promise((r) => { grant = r }))
+    await click(button('● dictate'))
+    expect(button('● allow the mic…')).toHaveProperty('disabled', true)
+    await click(button('● allow the mic…'))
+    expect(getUserMedia).toHaveBeenCalledTimes(7)
+    track.stop.mockClear()
+    rec = null
+    unmount()
+    await act(async () => grant({ getAudioTracks: () => [track], getTracks: () => [track] }))
+    expect(track.stop).toHaveBeenCalled()
+    expect(rec).toBeNull()
+    vi.stubGlobal('SpeechRecognition', class { start(t: any) { if (t) throw new TypeError('no tracks'); rec = this } stop() { rec.onend() } abort() {} })
+    rec = null
+    const retry = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
+    await click(button('● dictate'))
+    expect(rec).not.toBeNull() // retried without the track
+    await click(button('■ stop'))
+    retry.unmount()
+    vi.stubGlobal('SpeechRecognition', class { start() { throw new Error('already started') } abort() {} })
+    await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
+    await click(button('● dictate'))
+    screen.getByText('voice input failed: already started')
+    screen.getByText('● dictate')
+    delete (navigator as any).mediaDevices
+    localStorage.clear()
     vi.unstubAllGlobals()
   })
 

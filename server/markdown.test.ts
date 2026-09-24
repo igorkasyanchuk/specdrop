@@ -125,3 +125,10 @@ test('normalizeDiagram keeps only well-typed nodes and edges', () => {
     edges: [{ from: '7', to: 'b', label: '2', toSide: 'l', dashed: true }],
   })
 })
+
+test('mentions become task links; brackets in titles are escaped', () => {
+  const md = blocksToMarkdown([{ type: 'paragraph', content: [
+    { type: 'mention', props: { id: 'a1', title: 'Fix [auth]' } }, t(' and '), { type: 'mention', props: { id: 'b2' } }, t(' '), { type: 'mention', props: { title: 'Gone' } },
+  ] } as any], 'https://h')
+  assert.equal(md, '[@Fix \\[auth\\]](https://h/t/a1) and [@task](https://h/t/b2) @Gone')
+})

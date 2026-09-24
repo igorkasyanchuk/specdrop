@@ -37,7 +37,11 @@ const cols = (db.prepare('pragma table_info(tasks)').all() as { name: string }[]
 if (!cols.includes('template')) db.exec('alter table tasks add column template integer not null default 0')
 if (!cols.includes('user_id')) db.exec('alter table tasks add column user_id text references users(id) on delete cascade')
 if (!cols.includes('project_id')) db.exec('alter table tasks add column project_id text references projects(id) on delete cascade')
-db.exec('create index if not exists tasks_project on tasks(project_id); create index if not exists tasks_user on tasks(user_id)')
+if (!cols.includes('share_id')) db.exec('alter table tasks add column share_id text')
+// share_id: read-only link (/s/:id). The task id itself is a write key for agents, so it never goes into a share.
+db.exec(`create index if not exists tasks_project on tasks(project_id); create index if not exists tasks_user on tasks(user_id);
+  create unique index if not exists tasks_share on tasks(share_id);
+  update tasks set share_id = lower(hex(randomblob(16))) where share_id is null and template = 0`)
 
 export const now = () => new Date().toISOString()
 
@@ -92,7 +96,7 @@ export function bootstrap(email: string, password: string) {
 
 export const getTask = (id: string) => {
   const row = db.prepare('select * from tasks where id = ?').get(id) as any
-  return row ? ({ ...row, input: JSON.parse(row.input) } as Task & { user_id: string | null; project_id: string | null }) : null
+  return row ? ({ ...row, input: JSON.parse(row.input) } as Task & { user_id: string | null; project_id: string | null; share_id: string | null }) : null
 }
 
 export const getRuns = (taskId: string): Run[] => {

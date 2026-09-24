@@ -1,6 +1,6 @@
 // Renders a task as Markdown for AI agents. Input blocks are BlockNote JSON.
 
-type Inline = { type: string; text?: string; href?: string; styles?: Record<string, unknown>; content?: Inline[] }
+type Inline = { type: string; text?: string; href?: string; styles?: Record<string, unknown>; content?: Inline[]; props?: Record<string, any> }
 type Block = { type: string; props?: Record<string, any>; content?: Inline[] | { rows?: { cells: any[] }[] }; children?: Block[] }
 
 export type DiagramNode = { id: string; shape: string; label: string; sub?: string; tag?: string; accent?: boolean; x?: number; y?: number; w?: number; h?: number }
@@ -36,10 +36,14 @@ export type Item = { id: number; kind: string; data: any; created_at: string }
 export type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
 export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; created_at: string; updated_at: string }
 
-function inline(content: Inline[] | undefined): string {
+function inline(content: Inline[] | undefined, base: string): string {
   if (!Array.isArray(content)) return ''
   return content.map((c) => {
-    if (c.type === 'link') return `[${inline(c.content)}](${c.href})`
+    if (c.type === 'link') return `[${inline(c.content, base)}](${c.href})`
+    if (c.type === 'mention') {
+      const title = `@${String(c.props?.title || 'task').replace(/[\\[\]]/g, '\\$&')}`
+      return c.props?.id ? `[${title}](${base}/t/${c.props.id})` : title
+    }
     let t = c.text ?? ''
     if (!t) return t
     const s = c.styles ?? {}
@@ -70,7 +74,7 @@ export function diagramToText(d: Diagram): string {
 function block(b: Block, depth: number, n: number, base: string): string {
   const pad = '  '.repeat(depth)
   const p = b.props ?? {}
-  const text = inline(Array.isArray(b.content) ? b.content : undefined)
+  const text = inline(Array.isArray(b.content) ? b.content : undefined, base)
   const url = typeof p.url === 'string' && p.url.startsWith('/') ? base + p.url : p.url
   let out: string
   switch (b.type) {
@@ -84,7 +88,7 @@ function block(b: Block, depth: number, n: number, base: string): string {
     case 'file': case 'video': case 'audio': out = `Attachment: [${p.name || 'file'}](${url})${p.caption ? ` — ${p.caption}` : ''}`; break
     case 'table': {
       const rows = ((b.content as any)?.rows ?? []).map((r: any) =>
-        '| ' + r.cells.map((c: any) => inline(Array.isArray(c) ? c : c.content)).join(' | ') + ' |')
+        '| ' + r.cells.map((c: any) => inline(Array.isArray(c) ? c : c.content, base)).join(' | ') + ' |')
       if (rows.length) rows.splice(1, 0, '|' + ' --- |'.repeat(rows[0].split(' | ').length))
       out = rows.join('\n'); break
     }
@@ -140,6 +144,8 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     '',
     blocksToMarkdown(task.input, base) || '_(empty)_',
   ]
+  if (JSON.stringify(task.input).includes('"type":"mention"'))
+    lines.push('', '_@links are other specdrop tasks given as context: read each one at its link (it returns Markdown). Report results only to this task._')
   if (runs.length) {
     lines.push('', '## Previous runs', '')
     for (const r of runs) lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)

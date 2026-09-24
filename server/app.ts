@@ -277,8 +277,8 @@ app.post('/api/projects/:id/tasks', auth, async (c) => {
     title = tpl.title && `${tpl.title} · ${suffix}`
     input = JSON.stringify(tpl.input).replaceAll(`/files/${tpl.id}/`, `/files/${id}/`)
   }
-  db.prepare('insert into tasks (id, user_id, project_id, title, input, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, me(c).id, p.id, title, input, now(), now())
+  db.prepare('insert into tasks (id, user_id, project_id, title, input, share_id, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, me(c).id, p.id, title, input, randomUUID().replaceAll('-', ''), now(), now())
   db.prepare('update projects set updated_at = ? where id = ?').run(now(), p.id)
   return c.json({ id })
 })
@@ -340,6 +340,30 @@ app.get('/api/tasks/:id', async (c) => {
   const project = owner && t.project_id ? db.prepare('select id, title from projects where id = ?').get(t.project_id) : null
   const { user_id, project_id, ...pub } = t
   return c.json({ task: pub, runs: getRuns(t.id), owner, project })
+})
+
+// Read-only share. A task id grants writes, so none may reach a share viewer: this task's id becomes the share id
+// (file URLs keep working), @mentions become plain text, and mentioned ids plus any task link in the output are blanked.
+// ponytail: literal string replacement, so an id percent-encoded or split up inside HTML output slips through;
+// and a share link can't be revoked (add a reset that writes a new share_id if links leak)
+const shareTaskId = (sid: string) =>
+  (db.prepare('select id from tasks where share_id = ? and template = 0').get(sid) as { id: string } | undefined)?.id
+const TASK_LINK = /(\/t\/|\/api\/tasks\/|\/files\/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+app.get('/api/share/:sid', (c) => {
+  const id = shareTaskId(c.req.param('sid')!)
+  const t = id && getTask(id)
+  if (!t) throw new HttpError(404, 'Task not found')
+  const { user_id, project_id, share_id, ...pub } = t
+  const mentioned: string[] = []
+  pub.input = JSON.parse(JSON.stringify(t.input), (_, v) => {
+    if (v?.type !== 'mention') return v
+    if (v.props?.id) mentioned.push(String(v.props.id))
+    return { type: 'text', text: `@${v.props?.title ?? ''}`, styles: {} }
+  })
+  let body = JSON.stringify({ task: pub, runs: getRuns(t.id), owner: false, project: null })
+    .replaceAll(`/t/${t.id}`, `/s/${share_id}`).replaceAll(t.id, share_id!).replace(TASK_LINK, '$1hidden')
+  for (const m of mentioned) body = body.replaceAll(m, 'hidden')
+  return c.json(JSON.parse(body))
 })
 
 app.get('/api/tasks/:id/md', async (c) => {
@@ -425,7 +449,11 @@ app.use('/files/*', async (c, next) => {
   c.header('content-security-policy', "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'")
   c.header('x-content-type-options', 'nosniff')
 })
-app.use('/files/*', serveStatic({ root: path.relative(process.cwd(), UPLOADS), rewriteRequestPath: (p) => p.replace(/^\/files/, '') }))
+// /files/<share id>/… serves the task's own files to read-only share viewers
+app.use('/files/*', serveStatic({
+  root: path.relative(process.cwd(), UPLOADS),
+  rewriteRequestPath: (p) => p.replace(/^\/files\/([^/]+)/, (_, id) => `/${(/^[0-9a-f]{32}$/.test(id) && shareTaskId(id)) || id}`),
+}))
 app.all('/files/*', (c) => c.text('File not found', 404))
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
 
@@ -479,10 +507,10 @@ app.use('/*', serveStatic({
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path
-  const m = p.match(/^\/(t|templates|p)\/([\w-]+)$/)
+  const m = p.match(/^\/(t|s|templates|p)\/([\w-]+)$/)
   const exists = (kind: string, id: string) => kind === 'p'
     ? !!db.prepare('select 1 from projects where id = ?').get(id)
-    : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
+    : kind === 's' ? !!shareTaskId(id) : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
   const found = ['/', '/login', '/templates', '/admin'].includes(p) || (m && exists(m[1], m[2]))
   const html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html>'
   c.header('cache-control', 'no-cache')

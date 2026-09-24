@@ -18,6 +18,8 @@ export function App() {
   const page = (() => {
     const task = match(/^\/t\/([\w-]+)$/)
     if (task) return <TaskPage id={task} /> // public: anyone with the link
+    const shared = match(/^\/s\/([\w-]+)$/)
+    if (shared) return <TaskPage id={shared} share /> // public, read-only
     if (p === '/login') return <Login />
     if (!me && p === '/') return <Landing />
     if (!me) { location.replace('/login'); return null }

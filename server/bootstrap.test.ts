@@ -20,10 +20,14 @@ test('migrations add the later columns', () => {
   expect(cols).toEqual(expect.arrayContaining(['template', 'user_id', 'project_id']))
 })
 
-test('reopening a migrated DB is a no-op', async () => {
+test('reopening a migrated DB is a no-op; tasks without a share id get one, templates never', async () => {
+  db.exec(`insert into tasks (id, template, created_at, updated_at) values ('noshare', 0, '', ''), ('tplshare', 1, '', '')`)
   vi.resetModules()
   const again = await import('./db.ts')
-  expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(9)
+  expect(again.getTask('noshare')!.share_id).toMatch(/^[0-9a-f]{32}$/)
+  expect(again.getTask('tplshare')!.share_id).toBeNull()
+  again.db.exec(`delete from tasks where id in ('noshare', 'tplshare')`)
+  expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(10)
   again.db.close()
   vi.resetModules()
 })

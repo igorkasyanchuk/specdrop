@@ -3,20 +3,20 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView } from './diagram.tsx'
-import { api, aiPrompt, copy, fmtDate, taskLink } from './api.ts'
-import { CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, useAutosave } from './ui.tsx'
+import { api, aiPrompt, fmtDate, shareLink } from './api.ts'
+import { CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, useAutosave, useLightbox } from './ui.tsx'
 import { Shell } from './shell.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
-type Task = { id: string; title: string; status: string; input: unknown[] }
+type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string }
 
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
 // an agent is on it or finished: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
 const LOCKED = ['in_progress', 'done']
 
-// template: same editor for /templates/:id — no status, sharing or output
-export function TaskPage({ id, template = false }: { id: string; template?: boolean }) {
+// template: same editor for /templates/:id — no status, sharing or output. share: read-only /s/:id view
+export function TaskPage({ id, template = false, share = false }: { id: string; template?: boolean; share?: boolean }) {
   const [task, setTask] = useState<Task | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
   const [owner, setOwner] = useState(false)
@@ -25,10 +25,12 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
+  const [inputPics, inputLightbox] = useLightbox('[data-content-type="image"] img')
+  const [outputPics, outputLightbox] = useLightbox('.out-image img')
 
   useEffect(() => {
     let alive = true
-    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project }>(`/api/tasks/${id}`).then((d) => {
+    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project }>(share ? `/api/share/${id}` : `/api/tasks/${id}`).then((d) => {
       if (!alive) return
       loaded.current = true
       setRuns(d.runs)
@@ -40,7 +42,7 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
     load()
     const t = template ? undefined : setInterval(() => !document.hidden && load(), 5000)
     return () => { alive = false; clearInterval(t) }
-  }, [id, template])
+  }, [id, template, share])
 
   const patch = (p: Partial<Task>, delay?: number) => {
     // the editor owns its document; keeping input out of state avoids re-rendering outputs per keystroke
@@ -61,10 +63,7 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
   return (
     <Shell crumbs={crumbs} actions={<>
       {owner && <SaveState state={state} />}
-      {!template && <>
-        <CopyButton label="copy link" text={taskLink(id)} />
-        <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />
-      </>}
+      {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
       {template && <p className="eyebrow template-tag">template · start tasks from it with ⋯ in a project</p>}
       <header className="task-head">
@@ -82,24 +81,25 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
             </select>
           : <Status value={task.status} />)}
+        {!template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
       </header>
 
       <section>
         <p className="eyebrow section-label">input</p>
-        <div className="editor-wrap">
+        {/* images open in the viewer: click when read-only, double-click while editing (a click selects the block) */}
+        <div className="editor-wrap" onClick={editable ? undefined : inputPics} onDoubleClick={editable ? inputPics : undefined}>
           <InputEditor taskId={id} initial={task.input} editable={editable} onChange={(input) => patch({ input })} />
         </div>
-        {editable && <p className="hint">type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch</p>}
+        {editable && <p className="hint">type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch; <kbd>@</kbd> to link another task</p>}
+        {inputLightbox}
       </section>
 
-      {!template && <section>
+      {!template && <section onClick={outputPics}>
         <p className="eyebrow section-label">output</p>
         {runs.length === 0
-          ? <div className="empty">
-              no runs yet. give your agent this prompt:
-              <pre onClick={() => copy(aiPrompt(id))}>{aiPrompt(id)}</pre>
-            </div>
+          ? <div className="empty">no runs yet{!share && ' — copy the prompt for ai above and give it to your agent'}</div>
           : [...runs].reverse().map((r) => <RunView key={r.id} run={r} />)}
+        {outputLightbox}
       </section>}
     </Shell>
   )
@@ -124,14 +124,28 @@ function RunView({ run }: { run: Run }) {
       <div className="run-body">
         {run.summary && <p className="run-summary">{run.summary}</p>}
         {/* one malformed item (written by anyone with the link) must not take down the whole task page */}
-        {run.items.map((it) => (
-          <ErrorBoundary key={it.id} fallback={<div className="log muted">Couldn't render this {str(it.kind)} item.</div>}>
-            <OutputItem item={it} />
-          </ErrorBoundary>
-        ))}
+        {groupImages(run.items).map((g) => {
+          const items = g.map((it) => (
+            <ErrorBoundary key={it.id} fallback={<div className="log muted">Couldn't render this {str(it.kind)} item.</div>}>
+              <OutputItem item={it} />
+            </ErrorBoundary>
+          ))
+          return g[0].kind === 'image' ? <div key={g[0].id} className="out-grid">{items}</div> : items
+        })}
       </div>
     </article>
   )
+}
+
+// images posted back to back share one thumbnail grid
+function groupImages(items: Item[]) {
+  const groups: Item[][] = []
+  for (const it of items) {
+    const last = groups.at(-1)
+    if (it.kind === 'image' && last?.[0].kind === 'image') last.push(it)
+    else groups.push([it])
+  }
+  return groups
 }
 
 // untrusted JSON: an object where text belongs would crash the whole page
@@ -148,7 +162,7 @@ function OutputItem({ item: { kind, data, created_at } }: { item: Item }) {
     case 'image':
       return (
         <figure className="out-image">
-          <a href={data.url} target="_blank" rel="noopener noreferrer"><img src={data.url} alt={str(data.caption) || str(data.name)} /></a>
+          <a className="thumb" href={data.url} target="_blank" rel="noopener noreferrer"><img src={data.url} alt={str(data.caption) || str(data.name)} loading="lazy" /></a>
           {(data.caption || data.name) && <figcaption>{str(data.caption) || str(data.name)}</figcaption>}
         </figure>
       )

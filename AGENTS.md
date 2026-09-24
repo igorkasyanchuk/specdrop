@@ -76,7 +76,8 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 - **Admins:** additionally manage users (`/api/users`) and see `/api/admin/stats`. An admin can't change their own role or delete themselves.
 - Upgrading a pre-users DB: bootstrap gives all existing tasks to the first admin and moves loose tasks into an "Inbox" project.
 - **Anyone with the task UUID:** can read the task and write output (runs, items, uploads), with no tokens. This is the product decision; don't add write tokens unless asked.
-- **Agent-facing Markdown:** available at `GET /api/tasks/:id/md` or `GET /t/:id` with a non-HTML `Accept`.
+- **Agent-facing Markdown:** available at `GET /api/tasks/:id/md` or `GET /t/:id` with a non-HTML `Accept`. `@mentions` (inline `mention` content `{id, title}`) become `[@title](<base>/t/<id>)` links, so they hand out that task's link too.
+- **Read-only share:** `tasks.share_id` (set on insert, backfilled on boot, not for templates), page `/s/:shareId`, `GET /api/share/:shareId`. The response replaces the task id with the share id (`/t/<id>` links become `/s/<shareId>`), turns mentions into plain text, and blanks mentioned ids and every `/t/`, `/api/tasks/`, `/files/` UUID link (other tasks' write keys); `/files/<shareId>/…` maps to the task's uploads. The task id must never reach a share viewer.
 
 ## Security invariants — keep them
 

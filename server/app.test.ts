@@ -328,6 +328,42 @@ test('run items: every kind, validation, multipart', async () => {
   expect(await served.text()).toBe('x'.repeat(20))
 })
 
+test('read-only share: no task id anywhere, mentions as text, files by share id', async () => {
+  const other = (await j('POST', `/api/projects/${project}/tasks`, { cookie: root })).body.id
+  const input = [{ type: 'paragraph', content: [{ type: 'text', text: 'see ' }, { type: 'mention', props: { id: other, title: 'Other' } }] }]
+  await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { input } })
+  await j('POST', `/api/tasks/${taskId}/runs/${runId}/items`, { body: { kind: 'markdown', type: 'mention', text: `task /t/${taskId}, read /t/${other}, id ${other}, old /t/0a1b2c3d-0000-4000-8000-00000000abcd` } })
+  const sid = (await j('GET', `/api/tasks/${taskId}`)).body.task.share_id
+  expect(sid).toMatch(/^[0-9a-f]{32}$/)
+
+  const res = await call('GET', `/api/share/${sid}`)
+  const raw = await res.text()
+  expect(raw).not.toContain(taskId)
+  expect(raw).not.toContain(other)
+  const shared = JSON.parse(raw)
+  expect(shared).toMatchObject({ owner: false, project: null, task: { id: sid, title: 'Fix login' } })
+  expect(shared.task).not.toHaveProperty('share_id')
+  expect(shared.task.input[0].content[1]).toEqual({ type: 'text', text: '@Other', styles: {} })
+  expect(raw).toContain(`task /s/${sid}, read /t/hidden, id hidden, old /t/hidden`)
+  const echoed = shared.runs.flatMap((r: any) => r.items).find((i: any) => i.kind === 'markdown' && i.data.type)
+  expect(echoed.data.text).toMatch(/^task /) // item data may carry any field: only input mentions become text
+  const img = shared.runs.flatMap((r: any) => r.items).find((i: any) => i.data.name === 'shot.png')
+  expect(img.data.url.startsWith(`/files/${sid}/`)).toBe(true)
+  expect(await (await call('GET', img.data.url)).text()).toBe('x'.repeat(20))
+
+  const md = await (await call('GET', `/api/tasks/${taskId}/md`, { headers: { host: 'h.dev' } })).text()
+  expect(md).toContain(`see [@Other](http://h.dev/t/${other})`)
+  expect(md).toContain('@links are other specdrop tasks')
+  expect((await call('GET', `/s/${sid}`)).status).toBe(200)
+  expect((await call('GET', '/s/nope')).status).toBe(404)
+  expect((await j('GET', '/api/share/nope')).status).toBe(404)
+  expect((await j('GET', `/api/share/${taskId}`)).status).toBe(404) // the task id is not a share id
+  db.prepare('update tasks set share_id = ? where id = ?').run('tplshare', tplId)
+  expect((await j('GET', '/api/share/tplshare')).status).toBe(404)
+  await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { input: [] } })
+  await j('DELETE', `/api/tasks/${other}`, { cookie: root })
+})
+
 test('uploads: missing field, size limit, task quota', async () => {
   const t = (await j('POST', `/api/projects/${project}/tasks`, { cookie: root })).body.id
   const url = `/api/tasks/${t}/files`
@@ -391,7 +427,7 @@ test('admin stats shape', async () => {
   const s = (await j('GET', '/api/admin/stats', { cookie: root })).body
   expect(s).toMatchObject({ users: 2, admins: 1, templates: 2, runs: 2 })
   expect(s.projects).toBeGreaterThanOrEqual(2)
-  expect(s.items).toBe(10)
+  expect(s.items).toBe(11)
   expect(s.storage).toBeGreaterThan(0)
   expect(s.tasksByStatus.failed).toBe(1)
   expect(s.runsByStatus).toEqual({ in_progress: 1, failed: 1 })

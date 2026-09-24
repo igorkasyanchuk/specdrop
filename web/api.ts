@@ -26,6 +26,7 @@ export async function createTask(projectId: string, template?: string) {
 }
 
 export const taskLink = (id: string) => `${location.origin}/t/${id}`
+export const shareLink = (shareId: string) => `${location.origin}/s/${shareId}`
 export const aiPrompt = (id: string) => `Use the specdrop skill to do this task and report results back to it: ${taskLink(id)}`
 // never throws: the toast says whether it worked (clipboard access can be denied)
 export async function copy(text: string) {

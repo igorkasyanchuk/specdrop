@@ -34,6 +34,7 @@ curl -s $H/api/tasks/$ID/md
 - Read all of it. Diagrams are given as text (nodes + edges) plus a PNG URL — open the PNG when layout matters.
 - Download attachments / images that matter (`curl -sO <url>`) and look at them.
 - "Previous runs" lists earlier attempts; if present, continue from them rather than redoing.
+- `@Title` links (`$H/t/<other id>`) are other specdrop tasks the author mentioned as context: read the relevant ones with `curl -s $H/api/tasks/<other id>/md`. Only read them; post results to this task only.
 - If the spec is ambiguous in a way that blocks you, ask the user before starting.
 
 ## 2. Start a run

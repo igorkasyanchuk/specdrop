@@ -19,18 +19,20 @@ vi.mock('./diagram.tsx', () => ({
 }))
 
 const when = '2026-01-02T03:04:00Z'
-const task = { id: 't1', title: 'Fix bug', status: 'ready', input: [{ type: 'heading' }] }
+const task = { id: 't1', title: 'Fix bug', status: 'ready', input: [{ type: 'heading' }], share_id: 's1' }
 let payload: any
+let url = '/api/tasks/t1'
 let fetch: ReturnType<typeof vi.fn>
 const writeText = vi.fn(async () => {})
 
 beforeEach(() => {
   vi.useFakeTimers()
   payload = { task, runs: [], owner: true, project: { id: 'p1', title: 'Alpha' } }
-  fetch = vi.fn(async (url: string, init?: RequestInit) => {
+  url = '/api/tasks/t1'
+  fetch = vi.fn(async (u: string, init?: RequestInit) => {
     if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => ({}) }
     if (payload instanceof Error) return { ok: false, status: (payload as any).status, statusText: payload.message, json: async () => ({}) }
-    expect(url).toBe('/api/tasks/t1')
+    expect(u).toBe(url)
     return { ok: true, status: 200, json: async () => structuredClone(payload) }
   })
   vi.stubGlobal('fetch', fetch)
@@ -151,16 +153,16 @@ describe('TaskPage owner', () => {
     expect(container.querySelectorAll('.crumbs li')).toHaveLength(0)
   })
 
-  it('copy buttons and empty-output prompt', async () => {
-    await open()
-    await act(async () => { fireEvent.click(screen.getByText('copy link')) })
-    expect(writeText).toHaveBeenLastCalledWith(`${location.origin}/t/t1`)
-    await act(async () => { fireEvent.click(screen.getByText('copy prompt for ai')) })
-    const prompt = (writeText.mock.calls.at(-1) as unknown as [string])[0]
-    expect(prompt).toContain('/t/t1')
-    writeText.mockClear()
-    fireEvent.click(screen.getByText(prompt, { selector: 'pre' }))
-    expect(writeText).toHaveBeenCalledWith(prompt)
+  it('share link in the top bar, prompt by the status, plain empty output', async () => {
+    const { container } = await open()
+    await act(async () => { fireEvent.click(screen.getByText('share')) })
+    expect(writeText).toHaveBeenLastCalledWith(`${location.origin}/s/s1`)
+    expect(container.querySelector('.topbar')!.textContent).not.toContain('copy prompt')
+    const prompt = container.querySelector('.task-head .copy.primary')!
+    await act(async () => { fireEvent.click(prompt) })
+    expect((writeText.mock.calls.at(-1) as unknown as [string])[0]).toContain('/t/t1')
+    expect(container.querySelector('.empty')!.textContent).toMatch(/^no runs yet — copy the prompt/)
+    expect(container.querySelector('.empty pre')).toBeNull()
   })
 })
 
@@ -177,6 +179,18 @@ describe('TaskPage viewer and template', () => {
     expect(screen.getByTestId('editor').dataset.editable).toBe('false')
   })
 
+  it('share view: read-only from /api/share, no prompt or share button', async () => {
+    url = '/api/share/s1'
+    payload = { task: { ...task, id: 's1', share_id: undefined }, runs: [], owner: false, project: null }
+    const r = render(<TaskPage id="s1" share />)
+    await tick()
+    screen.getByText('Fix bug', { selector: 'h1' })
+    expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+    expect(screen.queryByText('share')).toBeNull()
+    expect(screen.queryByText('copy prompt for ai')).toBeNull()
+    expect(r.container.querySelector('.empty')!.textContent).toBe('no runs yet')
+  })
+
   it('template: no status, sharing, output or polling', async () => {
     payload.task = { ...task, title: '' }
     await open(true)
@@ -185,7 +199,8 @@ describe('TaskPage viewer and template', () => {
     screen.getByText('Untitled template', { selector: '.crumb' })
     expect(screen.getByPlaceholderText('Untitled template')).toBeTruthy()
     expect(screen.queryByRole('combobox')).toBeNull()
-    expect(screen.queryByText('copy link')).toBeNull()
+    expect(screen.queryByText('share')).toBeNull()
+    expect(screen.queryByText('copy prompt for ai')).toBeNull()
     expect(screen.queryByText('output')).toBeNull()
     await tick(10000)
     expect(gets()).toBe(1)
@@ -264,6 +279,42 @@ describe('output', () => {
     expect(frames[1].title).toBe('HTML output')
     screen.getByText('HTML', { selector: 'summary' })
     expect(screen.queryByText('never')).toBeNull()
+  })
+
+  it('images in a row form one grid and open in the viewer', async () => {
+    payload.runs = [{ id: 'img0000', status: 'done', summary: '', created_at: when, finished_at: null, items: [
+      item(1, 'image', { url: '/files/a.png', caption: 'A' }),
+      item(2, 'image', { url: '/files/b.png', caption: 'B' }),
+      item(3, 'log', { text: 'between' }),
+      item(4, 'image', { url: '/files/c.png', caption: 'C' }),
+    ] }]
+    const { container } = await open()
+    expect([...container.querySelectorAll('.out-grid')].map((g) => g.querySelectorAll('img').length)).toEqual([2, 1])
+    fireEvent.click(screen.getByAltText('B'))
+    const viewer = container.ownerDocument.querySelector('dialog.lightbox')!
+    screen.getByText('2 / 3')
+    expect(viewer.querySelector('.lb-stage img')!.getAttribute('src')).toBe('/files/b.png')
+    fireEvent.click(screen.getByLabelText('Next'))
+    screen.getByText('3 / 3')
+    fireEvent.keyDown(viewer, { key: 'ArrowRight' })
+    screen.getByText('1 / 3')
+    fireEvent.keyDown(viewer, { key: 'ArrowLeft' })
+    screen.getByText('3 / 3')
+    fireEvent.click(screen.getByLabelText('Image 2'))
+    screen.getByText('2 / 3')
+    fireEvent.click(screen.getByLabelText('Previous'))
+    expect(screen.getByText('open ↗').getAttribute('href')).toBe('/files/a.png')
+    fireEvent.click(viewer.querySelector('.lb-stage')!) // outside the image
+    expect(container.ownerDocument.querySelector('dialog.lightbox')).toBeNull()
+    fireEvent.click(screen.getByText('C', { selector: 'figcaption' })) // not an image: nothing opens
+    expect(container.ownerDocument.querySelector('dialog.lightbox')).toBeNull()
+    fireEvent.click(screen.getByAltText('C'), { metaKey: true }) // ⌘-click: the browser opens the link in a new tab
+    expect(container.ownerDocument.querySelector('dialog.lightbox')).toBeNull()
+    expect(screen.getByAltText('C').closest('a')!.getAttribute('href')).toBe('/files/c.png')
+    fireEvent.click(screen.getByAltText('C').closest('a')!) // keyboard activation lands on the link
+    screen.getByText('3 / 3')
+    fireEvent(container.ownerDocument.querySelector('dialog.lightbox')!, new Event('cancel'))
+    expect(container.ownerDocument.querySelector('dialog.lightbox')).toBeNull()
   })
 
   it('tolerates malformed items', async () => {
