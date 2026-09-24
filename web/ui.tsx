@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, useState } from 'react'
+import { Component, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { api, copy } from './api.ts'
 
@@ -14,8 +14,8 @@ export function Status({ value }: { value: string }) {
 export function CopyButton({ label, text, primary, onCopy }: { label: string; text: string; primary?: boolean; onCopy?: () => void }) {
   const [done, setDone] = useState(false)
   return (
-    <button className={primary ? 'primary' : ''} onClick={async () => {
-      await copy(text)
+    <button className={primary ? 'copy primary' : 'copy'} onClick={async () => {
+      if (!(await copy(text))) return
       onCopy?.()
       setDone(true)
       setTimeout(() => setDone(false), 1500)
@@ -162,3 +162,21 @@ export function useAutosave(url: string) {
 export const SaveState = ({ state }: { state: 'saved' | 'saving' | 'error' }) => (
   <span className={`save-state ${state}`}>{state === 'saving' ? 'saving…' : state === 'error' ? 'save failed' : 'saved'}</span>
 )
+
+// Theme: 'system' follows the OS. The resolved light/dark sits on <html data-theme> (set before paint in index.html).
+// ponytail: stored per browser (localStorage), not on the account; move to the users table if it should follow you across devices
+export type Theme = 'system' | 'light' | 'dark'
+const THEME = 'specdrop:theme'
+export function getTheme(): Theme {
+  try { const t = localStorage.getItem(THEME); return t === 'light' || t === 'dark' ? t : 'system' } catch { return 'system' }
+}
+export function applyTheme(t = getTheme()) {
+  document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t
+  dispatchEvent(new Event('themechange'))
+}
+export function setTheme(t: Theme) {
+  try { localStorage.setItem(THEME, t) } catch {}
+  applyTheme(t)
+}
+const onTheme = (cb: () => void) => { addEventListener('themechange', cb); return () => removeEventListener('themechange', cb) }
+export const useColorScheme = () => useSyncExternalStore(onTheme, () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'))

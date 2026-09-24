@@ -2,7 +2,7 @@
 import { afterEach, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); document.querySelector('.toast')?.remove() }) // the copy toast lives outside React
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as any
 globalThis.DOMMatrixReadOnly ??= class {

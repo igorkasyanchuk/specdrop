@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { BlockNoteSchema, defaultBlockSpecs, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
@@ -10,6 +10,7 @@ import type { Diagram } from './diagram.tsx'
 import { SketchEditor, SketchView, emptySketch } from './sketch.tsx'
 import type { Sketch } from './sketch.tsx'
 import { upload } from './api.ts'
+import { useColorScheme } from './ui.tsx'
 
 // Blocks just inserted from the slash menu open their editor right away (not on later page loads).
 const openOnMount = new Set<string>()
@@ -118,6 +119,48 @@ async function insertFiles(editor: Editor, files: File[], at: { id: string }, pl
   }
 }
 
+// Voice → one paragraph after the cursor block (or at the end when the editor isn't focused). Web Speech API (Chrome, Edge, Safari); hidden where missing (Firefox).
+// ponytail: Chrome sends audio to Google for recognition; no offline or server-side fallback
+function Dictate({ editor }: { editor: Editor }) {
+  const [heard, setHeard] = useState<string | null>(null) // null = not listening
+  const [error, setError] = useState('')
+  const rec = useRef<any>(null)
+  useEffect(() => () => { if (rec.current) { rec.current.onend = null; rec.current.abort() } }, []) // unmounted (locked, left): drop the text
+  const Recognition = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
+  if (!Recognition) return null
+  const start = () => {
+    const at = editor.isFocused() ? editor.getTextCursorPosition().block.id : ''
+    const r = new Recognition()
+    let text = ''
+    Object.assign(r, { lang: navigator.language, continuous: true, interimResults: true })
+    r.onresult = (e: any) => setHeard(text = [...e.results].map((x: any) => x[0].transcript).join('').trim())
+    r.onerror = (e: any) => setError(e.error === 'not-allowed' ? 'microphone access was blocked' : `voice input failed: ${e.error}`)
+    r.onend = () => {
+      rec.current = null
+      setHeard(null)
+      if (!text) return
+      const ref = editor.getBlock(at) ?? editor.document.at(-1)!
+      const block = { type: 'paragraph' as const, content: text }
+      if (ref.type === 'paragraph' && Array.isArray(ref.content) && !ref.content.length) editor.updateBlock(ref, block)
+      else editor.insertBlocks([block], ref, 'after')
+    }
+    setError('')
+    setHeard('')
+    rec.current = r
+    r.start()
+  }
+  const listening = heard !== null
+  return (
+    <div className="dictate">
+      <button className={listening ? 'on' : ''} aria-pressed={listening} title="Speak; the text becomes a paragraph"
+        onMouseDown={(e) => e.preventDefault()} // keep the editor's cursor
+        onClick={() => (listening ? rec.current?.stop() : start())}>{listening ? '■ stop' : '● dictate'}</button>
+      {listening && <span className="hint">{heard || 'listening…'}</span>}
+      {error && <span className="error">{error}</span>}
+    </div>
+  )
+}
+
 type Props = { taskId: string; initial: unknown[]; editable: boolean; onChange: (blocks: unknown[]) => void }
 
 export function InputEditor({ taskId, initial, editable, onChange }: Props) {
@@ -132,6 +175,13 @@ export function InputEditor({ taskId, initial, editable, onChange }: Props) {
       return true
     },
   })
+  // BlockNote also fires onChange on remount (e.g. unlocking): only real edits may save, or a stale tab re-saves old text
+  const last = useRef<string>(undefined)
+  last.current ??= JSON.stringify(editor.document)
+  const changed = () => {
+    const doc = JSON.stringify(editor.document)
+    if (doc !== last.current) { last.current = doc; onChange(editor.document) }
+  }
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     const files = editable ? droppedFiles(e.dataTransfer) : []
     const target = (e.target as Element).closest?.('[data-id]')
@@ -144,10 +194,11 @@ export function InputEditor({ taskId, initial, editable, onChange }: Props) {
   }
   return (
     <div onDropCapture={onDrop}>
-    <BlockNoteView editor={editor} editable={editable} slashMenu={false} onChange={() => onChange(editor.document)}>
+    <BlockNoteView editor={editor} editable={editable} theme={useColorScheme()} slashMenu={false} onChange={changed}>
       <SuggestionMenuController triggerCharacter="/"
         getItems={async (q) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...diagramItems(editor)], q)} />
     </BlockNoteView>
+    {editable && <Dictate editor={editor} />}
     </div>
   )
 }

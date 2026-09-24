@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, PasswordDialog, Popover, SaveState, Status, useAutosave } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, PasswordDialog, Popover, SaveState, Status, applyTheme, getTheme, setTheme, useAutosave, useColorScheme } from './ui.tsx'
 
 const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
 
@@ -34,14 +34,47 @@ describe('small bits', () => {
     const writeText = vi.fn(async () => {})
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     const { rerender } = render(<CopyButton label="copy" text="t" />)
-    expect(screen.getByRole('button').className).toBe('')
+    expect(screen.getByRole('button').className).toBe('copy')
     await act(async () => { fireEvent.click(screen.getByRole('button')) })
     expect(writeText).toHaveBeenCalledWith('t')
     screen.getByText('copied ✓')
     await act(async () => { vi.advanceTimersByTime(1500) })
     screen.getByText('copy')
     rerender(<CopyButton label="copy" text="t" primary />)
-    expect(screen.getByRole('button').className).toBe('primary')
+    expect(screen.getByRole('button').className).toBe('copy primary')
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    await act(async () => { fireEvent.click(screen.getByRole('button')) })
+    screen.getByText('copy')
+  })
+})
+
+describe('theme', () => {
+  const Scheme = () => <p>{useColorScheme()}</p>
+  afterEach(() => { localStorage.clear(); delete document.documentElement.dataset.theme })
+
+  it('stores the choice and resolves system from the OS', async () => {
+    render(<Scheme />)
+    expect(getTheme()).toBe('system')
+    await act(async () => setTheme('dark'))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(getTheme()).toBe('dark')
+    screen.getByText('dark')
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    await act(async () => setTheme('system'))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    await act(async () => applyTheme())
+    screen.getByText('light')
+    localStorage.setItem('specdrop:theme', 'neon')
+    expect(getTheme()).toBe('system')
+  })
+
+  it('works without storage', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(getTheme()).toBe('system')
+    setTheme('light')
+    expect(document.documentElement.dataset.theme).toBe('light')
   })
 })
 

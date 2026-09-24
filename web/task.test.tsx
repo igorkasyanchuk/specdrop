@@ -47,6 +47,45 @@ const open = async (template = false) => {
 const gets = () => fetch.mock.calls.filter(([, i]) => !i?.method || i.method === 'GET').length
 const puts = () => fetch.mock.calls.filter(([, i]) => i?.method === 'PUT').map(([, i]) => JSON.parse(i.body))
 
+describe('lock', () => {
+  it('started or done tasks open read-only until unlocked', async () => {
+    payload.task = { ...task, status: 'done' }
+    await open()
+    expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+    expect(screen.queryByDisplayValue('Fix bug')).toBeNull()
+    screen.getByRole('heading', { name: 'Fix bug' })
+    expect(screen.queryByText(/for blocks/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'locked' }))
+    expect(screen.getByTestId('editor').dataset.editable).toBe('true')
+    screen.getByDisplayValue('Fix bug')
+    fireEvent.click(screen.getByRole('button', { name: 'editing' }))
+    expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+  })
+
+  it('an unlock holds for one status: the next locked status locks again', async () => {
+    payload.task = { ...task, status: 'done' }
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'locked' }))
+    expect(screen.getByTestId('editor').dataset.editable).toBe('true')
+    payload.task = { ...task, status: 'in_progress' }
+    await tick(5000)
+    expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+  })
+
+  it('locks when the status moves to in progress; draft, ready and failed stay open', async () => {
+    await open()
+    expect(screen.queryByRole('button', { name: 'locked' })).toBeNull()
+    expect(screen.getByTestId('editor').dataset.editable).toBe('true')
+    payload.task = { ...task, status: 'in_progress' }
+    await tick(5000)
+    expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+    screen.getByTitle(/locked while the task is in progress/)
+    payload.task = { ...task, status: 'failed' }
+    await tick(5000)
+    expect(screen.getByTestId('editor').dataset.editable).toBe('true')
+  })
+})
+
 describe('TaskPage load', () => {
   it('shows loading, then the task', async () => {
     render(<TaskPage id="t1" />)
@@ -161,7 +200,7 @@ describe('polling', () => {
     payload.runs = [{ id: 'r1234567890', status: 'done', summary: '', created_at: when, finished_at: null, items: [] }]
     await tick(5000)
     expect(gets()).toBe(2)
-    screen.getByDisplayValue('Local')
+    screen.getByRole('heading', { name: 'Local' }) // done → locked, local title kept
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
     screen.getByText('run r123456')
 
@@ -173,7 +212,7 @@ describe('polling', () => {
     payload = Object.assign(new Error('down'), { status: 502 })
     await tick(5000)
     expect(gets()).toBe(3)
-    screen.getByDisplayValue('Local')
+    screen.getByRole('heading', { name: 'Local' })
   })
 })
 

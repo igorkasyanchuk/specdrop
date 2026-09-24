@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aiPrompt, api, copy, createTask, fmtDate, taskLink, upload } from './api.ts'
+import { aiPrompt, api, copy, createTask, fmtDate, taskLink, toast, upload } from './api.ts'
 
 const res = (data: unknown, status = 200, statusText = 'OK') =>
   ({ ok: status < 400, status, statusText, json: async () => { if (data === undefined) throw new Error('no json'); return data } })
@@ -81,6 +81,23 @@ describe('helpers', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     await copy('hi')
     expect(writeText).toHaveBeenCalledWith('hi')
+    expect(document.querySelector('.toast[role=status]')!.textContent).toBe('copied to clipboardhi')
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new Error('denied') } } })
+    expect(await copy('no')).toBe(false)
+    expect(document.querySelector('.toast.failed b')!.textContent).toMatch(/couldn't copy/)
+  })
+
+  it('toast shows one short preview, then goes away', () => {
+    vi.useFakeTimers()
+    toast('a'.repeat(100))
+    toast('  two\n lines <b>x</b> ')
+    expect(document.querySelectorAll('.toast')).toHaveLength(1)
+    expect(document.querySelector('.toast span')!.textContent).toBe('two lines <b>x</b>')
+    toast('b'.repeat(100))
+    expect(document.querySelector('.toast span')!.textContent).toBe(`${'b'.repeat(80)}…`)
+    vi.advanceTimersByTime(2200)
+    expect(document.querySelector('.toast')).toBeNull()
+    vi.useRealTimers()
   })
 
   it('formats dates', () => {

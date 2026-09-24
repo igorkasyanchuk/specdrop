@@ -14,11 +14,13 @@ Everything is keyed by the task link — no token needed.
 specdrop is self-hosted, so pick the server (`H`, an origin like `https://specdrop.example.com`) in this order:
 
 1. the origin of the task link the user gave (`https://<host>/t/<id>` → `https://<host>`);
-2. `$SPECDROP_HOST`, when the user gave only a task ID;
+2. when the user gave only a task ID: `$SPECDROP_HOST`, else a `SPECDROP_HOST=` line in `.env` in the current project;
 3. the server this skill was installed from: `{{DEFAULT_HOST}}` (skip this if it is not a URL, e.g. the file was copied from the repo);
 4. otherwise ask the user.
 
 ```bash
+# rule 2: the env var wins, then the project's .env (plain, quoted or `export` lines)
+SPECDROP_HOST=${SPECDROP_HOST:-$(sed -nE "s/^(export +)?SPECDROP_HOST=[\"']?([^\"' #]+).*/\2/p" .env 2>/dev/null | tr -d '\r' | tail -1)}
 H=https://<host>   # from the rules above, no trailing slash
 ID=<task uuid>
 ```

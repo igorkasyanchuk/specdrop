@@ -12,6 +12,8 @@ type Run = { id: string; status: string; summary: string; created_at: string; fi
 type Task = { id: string; title: string; status: string; input: unknown[] }
 
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
+// an agent is on it or finished: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
+const LOCKED = ['in_progress', 'done']
 
 // template: same editor for /templates/:id — no status, sharing or output
 export function TaskPage({ id, template = false }: { id: string; template?: boolean }) {
@@ -20,6 +22,7 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
   const [owner, setOwner] = useState(false)
   const [project, setProject] = useState<{ id: string; title: string } | null>(null)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
+  const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
 
@@ -48,6 +51,9 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
   if (error) return <ErrorPage code={error.status === 404 ? 404 : 500} detail={error.status === 404 ? 'no such task' : error.message} />
   if (!task) return <Shell><p className="muted">Loading…</p></Shell>
 
+  const lockable = owner && !template && LOCKED.includes(task.status)
+  const unlocked = unlockedFor === task.status
+  const editable = owner && (!lockable || unlocked)
   const title = task.title || (template ? 'Untitled template' : 'Untitled task')
   const crumbs = template
     ? [{ label: 'templates', href: '/templates' }, { label: title }]
@@ -62,9 +68,15 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
     </>}>
       {template && <p className="eyebrow template-tag">template · start tasks from it with ⋯ in a project</p>}
       <header className="task-head">
-        {owner
+        {editable
           ? <input className="title-input" placeholder={template ? 'Untitled template' : 'Untitled task'} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
           : <h1>{title}</h1>}
+        {lockable && (
+          <button className={`lock${unlocked ? ' on' : ''}`} aria-pressed={unlocked} onClick={() => setUnlockedFor(unlocked ? null : task.status)}
+            title={unlocked ? 'Lock the spec again' : `Spec is locked while the task is ${task.status.replace('_', ' ')}. Click to edit`}>
+            <LockIcon open={unlocked} />{unlocked ? 'editing' : 'locked'}
+          </button>
+        )}
         {!template && (owner
           ? <select className="status-select" value={task.status} onChange={(e) => patch({ status: e.target.value }, 0)}>
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
@@ -75,9 +87,9 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
       <section>
         <p className="eyebrow section-label">input</p>
         <div className="editor-wrap">
-          <InputEditor taskId={id} initial={task.input} editable={owner} onChange={(input) => patch({ input })} />
+          <InputEditor taskId={id} initial={task.input} editable={editable} onChange={(input) => patch({ input })} />
         </div>
-        {owner && <p className="hint">type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch</p>}
+        {editable && <p className="hint">type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch</p>}
       </section>
 
       {!template && <section>
@@ -92,6 +104,13 @@ export function TaskPage({ id, template = false }: { id: string; template?: bool
     </Shell>
   )
 }
+
+const LockIcon = ({ open }: { open: boolean }) => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+    <rect x="3" y="7" width="10" height="7" rx="1.5" />
+    <path d={open ? 'M5.5 7V4.5a2.5 2.5 0 0 1 4.9-.6' : 'M5.5 7V4.5a2.5 2.5 0 0 1 5 0V7'} />
+  </svg>
+)
 
 function RunView({ run }: { run: Run }) {
   return (

@@ -4,8 +4,8 @@ import { TaskPage } from './task.tsx'
 import { Admin, Landing, Login, ProjectPage, Projects, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
-import { ErrorBoundary, ErrorPage } from './ui.tsx'
-import { api } from './api.ts'
+import { ErrorBoundary, ErrorPage, applyTheme } from './ui.tsx'
+import { api, toast } from './api.ts'
 import './styles.css'
 
 export function App() {
@@ -33,5 +33,15 @@ export function App() {
   return <MeContext.Provider value={me}>{page}</MeContext.Provider>
 }
 
+// getSelection() misses text selected inside inputs
+const selected = () => {
+  const a = document.activeElement
+  return a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement ? a.value.slice(a.selectionStart ?? 0, a.selectionEnd ?? 0) : getSelection()?.toString()
+}
+
 const root = document.getElementById('root')
-if (root) createRoot(root).render(<StrictMode><ErrorBoundary><App /></ErrorBoundary></StrictMode>)
+if (root) {
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme())
+  addEventListener('copy', () => { const s = selected(); if (s) toast(s) }) // ⌘C / right-click copy
+  createRoot(root).render(<StrictMode><ErrorBoundary><App /></ErrorBoundary></StrictMode>)
+}

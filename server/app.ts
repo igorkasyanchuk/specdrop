@@ -440,7 +440,7 @@ const skillOrigin = (c: Context) => {
 app.get('/skill/SKILL.md', (c) => {
   const origin = skillOrigin(c)
   c.header('content-type', 'text/markdown; charset=utf-8')
-  // the installed copy knows its home server; task links and $SPECDROP_HOST still win (see the skill)
+  // the installed copy knows its home server; task links, $SPECDROP_HOST and .env still win (see the skill)
   return c.body(fs.readFileSync(path.join(ROOT, 'skill/specdrop/SKILL.md'), 'utf8').replaceAll('{{DEFAULT_HOST}}', origin))
 })
 app.get('/install.sh', (c) => {
@@ -456,7 +456,7 @@ for DIR in "\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}" "\${AGENTS_SKILLS_DIR:-
   echo "specdrop skill installed to $DIR/specdrop"
 done
 echo 'Default server: ${origin}'
-echo 'Task links pick their own server; for bare task IDs on another server: export SPECDROP_HOST=https://your-host'
+echo 'Task links pick their own server; for bare task IDs on another server: export SPECDROP_HOST=https://your-host (or put that line in the project .env)'
 `)
 })
 

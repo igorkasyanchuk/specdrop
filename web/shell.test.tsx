@@ -78,6 +78,18 @@ describe('Shell', () => {
     expect(loc.href).toBe('/login')
   })
 
+  it('account menu switches the theme and keeps the menu open', () => {
+    shell()
+    fireEvent.click(screen.getByTitle('ann@x.io'))
+    const select = screen.getByLabelText('theme') as HTMLSelectElement
+    expect(select.value).toBe('system')
+    fireEvent.change(select, { target: { value: 'dark' } })
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('specdrop:theme')).toBe('dark')
+    expect((screen.getByLabelText('theme') as HTMLSelectElement).value).toBe('dark')
+    localStorage.clear()
+  })
+
   it('non-admin sees no admin link', () => {
     shell({ ...me!, admin: 0 })
     fireEvent.click(screen.getByTitle('ann@x.io'))

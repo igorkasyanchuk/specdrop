@@ -27,5 +27,26 @@ export async function createTask(projectId: string, template?: string) {
 
 export const taskLink = (id: string) => `${location.origin}/t/${id}`
 export const aiPrompt = (id: string) => `Use the specdrop skill to do this task and report results back to it: ${taskLink(id)}`
-export const copy = (text: string) => navigator.clipboard.writeText(text)
+// never throws: the toast says whether it worked (clipboard access can be denied)
+export async function copy(text: string) {
+  const ok = await navigator.clipboard.writeText(text).then(() => true, () => false)
+  toast(text, ok)
+  return ok
+}
+
+// Plain DOM so any copy (buttons, ⌘C in the page) can confirm itself; one toast at a time.
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+export function toast(copied: string, ok = true) {
+  document.querySelector('.toast')?.remove()
+  const el = document.createElement('div')
+  el.className = ok ? 'toast' : 'toast failed'
+  el.setAttribute('role', 'status')
+  const text = copied.replace(/\s+/g, ' ').trim()
+  el.innerHTML = `<b>${ok ? 'copied to clipboard' : "couldn't copy: select the text and press ⌘C"}</b><span></span>`
+  el.lastChild!.textContent = text.length > 80 ? `${text.slice(0, 80)}…` : text
+  document.body.append(el)
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => el.remove(), 2200)
+}
+
 export const fmtDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })

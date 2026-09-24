@@ -1,7 +1,8 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api.ts'
-import { Logo, PasswordDialog, Popover } from './ui.tsx'
+import { Logo, PasswordDialog, Popover, getTheme, setTheme } from './ui.tsx'
+import type { Theme } from './ui.tsx'
 
 export type Me = { id: string; email: string; admin: number } | null
 export const MeContext = createContext<Me>(null)
@@ -12,6 +13,7 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
   const [password, setPassword] = useState(false)
+  const [theme, pickTheme] = useState(getTheme)
 
   useEffect(() => {
     if (!me) return
@@ -44,6 +46,13 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
               <a href="/">projects</a>
               <a href="/templates">templates</a>
               {!!me.admin && <a href="/admin">admin</a>}
+              <label className="menu-row">theme
+                <select value={theme} onChange={(e) => { const t = e.target.value as Theme; setTheme(t); pickTheme(t) }}>
+                  <option value="system">system</option>
+                  <option value="light">light</option>
+                  <option value="dark">dark</option>
+                </select>
+              </label>
               <button onClick={() => setPassword(true)}>change password</button>
               <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
             </Popover>
