@@ -9,6 +9,11 @@ Object.assign(process.env, {
   MAX_FILE_MB: '0.001', MAX_TASK_MB: '0.002', MAX_BODY_KB: '4', MAX_RUNS: '3', MAX_ITEMS: '11', MAX_PROJECT_TASKS: '3', MAX_TASK_BLOCKS: '5',
 })
 delete process.env.PUBLIC_URL
+// assets of earlier builds on the shared volume: a fresh one is served, one older than a week is pruned on boot
+fs.mkdirSync(path.join(DATA_DIR, 'assets'))
+fs.writeFileSync(path.join(DATA_DIR, 'assets', 'old-build.css'), 'body{}')
+fs.writeFileSync(path.join(DATA_DIR, 'assets', 'stale.css'), 'body{}')
+fs.utimesSync(path.join(DATA_DIR, 'assets', 'stale.css'), new Date(0), new Date(0))
 const { app } = await import('./app.ts')
 const { db } = await import('./db.ts')
 
@@ -516,6 +521,16 @@ test('deletes remove uploads', async () => {
   expect(fs.existsSync(dir(bt))).toBe(false)
   expect((await j('GET', `/api/projects/${bp}`, { cookie: root })).status).toBe(404)
   expect((await j('GET', `/api/tasks/${bt}`)).status).toBe(404)
+})
+
+test('hashed assets of another build come from the shared volume; missing ones are a plain 404', async () => {
+  const old = await call('GET', '/assets/old-build.css')
+  expect(old.status).toBe(200)
+  expect(await old.text()).toBe('body{}')
+  expect(fs.existsSync(path.join(DATA_DIR, 'assets', 'stale.css'))).toBe(false)
+  const missing = await call('GET', '/assets/stale.css')
+  expect(missing.status).toBe(404)
+  expect(missing.headers.get('content-type')).toMatch(/text\/plain/)
 })
 
 test('skill, install script, unknown routes, SPA fallback', async () => {

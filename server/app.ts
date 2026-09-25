@@ -9,7 +9,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
 import { markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
 import {
-  UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, verifyPassword,
+  DATA_DIR, UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, verifyPassword,
 } from './db.ts'
 import type { User } from './db.ts'
 
@@ -557,10 +557,22 @@ app.get('/t/:id', async (c, next) => {
 
 // ---------- frontend ----------
 // Hashed /assets/* never change; everything else (index.html, icons, manifest) revalidates so a deploy shows up at once.
+const IMMUTABLE = 'public, max-age=31536000, immutable'
 app.use('/*', serveStatic({
   root: DIST,
-  onFound: (p, c) => { c.header('cache-control', p.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache') },
+  onFound: (p, c) => { c.header('cache-control', p.includes('/assets/') ? IMMUTABLE : 'no-cache') },
 }))
+// A deploy runs the old and new container side by side behind one proxy for a few seconds, so a page from one can ask
+// the other for its hashed CSS/JS (a 404 = an unstyled page). Each build copies its assets to the shared volume and
+// either container serves both. ponytail: pruned after a week on boot; a page open that long needs a reload
+const ASSETS = path.join(DATA_DIR, 'assets')
+fs.mkdirSync(ASSETS, { recursive: true })
+for (const f of fs.readdirSync(ASSETS)) {
+  if (Date.now() - fs.statSync(path.join(ASSETS, f)).mtimeMs > 7 * 864e5) fs.rmSync(path.join(ASSETS, f), { recursive: true, force: true })
+}
+if (fs.existsSync(path.join(DIST, 'assets'))) fs.cpSync(path.join(DIST, 'assets'), ASSETS, { recursive: true })
+app.use('/assets/*', serveStatic({ root: path.relative(process.cwd(), DATA_DIR), onFound: (_, c) => { c.header('cache-control', IMMUTABLE) } }))
+app.all('/assets/*', (c) => c.text('Not found', 404))
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path
