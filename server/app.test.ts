@@ -235,6 +235,27 @@ test('search', async () => {
   const hit = (await j('GET', '/api/search?q=%20login%20', { cookie: root })).body
   expect(hit.map((r: any) => r.id)).toEqual([taskId])
   expect((await j('GET', '/api/search', { cookie: bob })).body.map((r: any) => r.type)).toEqual(['project'])
+  expect(all.find((r: any) => r.id === taskId).status).toBe('ready')
+  expect(all.find((r: any) => r.id === tplId).status).toBeNull()
+  expect(all.find((r: any) => r.id === project).status).toBeNull()
+})
+
+test('archive: tasks by status, projects by flag; nothing is deleted', async () => {
+  const count = async () => (await j('GET', '/api/projects', { cookie: root })).body.find((p: any) => p.id === project)
+  const before = await count()
+  expect(before).toMatchObject({ archived: 0 })
+  expect((await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'archived' } })).body).toEqual({ ok: true })
+  expect(await count()).toMatchObject({ tasks: before.tasks - 1 })
+  expect((await j('GET', `/api/projects/${project}`, { cookie: root })).body.tasks.find((t: any) => t.id === taskId).status).toBe('archived')
+  expect((await j('PUT', `/api/projects/${project}`, { cookie: root, body: { archived: true } })).body).toEqual({ ok: true })
+  expect(await count()).toMatchObject({ archived: 1, title: 'Alpha 2' })
+  await j('PUT', `/api/projects/${project}`, { cookie: root, body: { archived: 'false' } }) // only true archives
+  expect(await count()).toMatchObject({ archived: 0 })
+  await j('PUT', `/api/projects/${project}`, { cookie: root, body: { archived: true } })
+  expect((await j('GET', '/api/search?q=alpha', { cookie: root })).body[0]).toMatchObject({ id: project, status: 'archived' })
+  await j('PUT', `/api/projects/${project}`, { cookie: root, body: { archived: false, title: 'Alpha 2' } })
+  await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'ready' } })
+  expect(await count()).toMatchObject({ archived: 0, tasks: before.tasks })
 })
 
 test('markdown endpoint and /t/:id content negotiation', async () => {
@@ -460,6 +481,12 @@ test('admin stats shape', async () => {
   expect(s.projects).toBeGreaterThanOrEqual(2)
   expect(s.items).toBe(11)
   expect(s.storage).toBeGreaterThan(0)
+  expect(s.content).toBeGreaterThan(0)
+  fs.writeFileSync(path.join(DATA_DIR, 'uploads', '.DS_Store'), 'x') // a stray file isn't a task dir
+  const users = (await j('GET', '/api/users', { cookie: root })).body
+  expect(users[0].files).toBeGreaterThan(0)
+  expect(users.reduce((n: number, u: any) => n + u.files, 0)).toBe(s.storage)
+  expect(users.reduce((n: number, u: any) => n + u.content, 0)).toBe(s.content)
   expect(s.tasksByStatus.failed).toBe(1)
   expect(s.runsByStatus).toEqual({ in_progress: 1, failed: 1 })
   expect(s.activity).toHaveLength(14)

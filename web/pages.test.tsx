@@ -179,6 +179,60 @@ describe('ProjectPage', () => {
   })
 })
 
+describe('archive', () => {
+  it('projects page hides archived ones and links to them; archive and unarchive', async () => {
+    routes['GET /api/projects'] = [
+      { id: 'p1', title: 'Live', tasks: 1, archived: 0, updated_at: when },
+      { id: 'p2', title: 'Old', tasks: 2, archived: 1, updated_at: when },
+    ]
+    const r = await mount(<Projects />)
+    expect(screen.queryByText('Old')).toBeNull()
+    expect(screen.getByText('archived (1)').getAttribute('href')).toBe('/archived')
+    await act(async () => { fireEvent.click(screen.getByText('archive')) })
+    expect(called('PUT /api/projects/p1')[0].body).toEqual({ archived: true })
+    expect(screen.queryByText('Live')).toBeNull()
+    screen.getByText('archived (2)')
+    r.unmount()
+
+    await mount(<Projects archived />)
+    screen.getByText('archived projects', { selector: 'h1' })
+    screen.getByText('Old')
+    expect(screen.queryByText('+ new project')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByText('unarchive')) })
+    expect(called('PUT /api/projects/p2')[0].body).toEqual({ archived: false })
+    screen.getByText('no archived projects.')
+  })
+
+  it('project page: archived tasks behind a toggle, archive and unarchive a task', async () => {
+    routes['GET /api/projects/p1?q='] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 1 }, tasks: [
+      { id: 't1', title: 'Live task', status: 'ready', updated_at: when },
+      { id: 't2', title: 'Old task', status: 'archived', updated_at: when },
+    ] }
+    await mount(<ProjectPage id="p1" />)
+    screen.getByText(/archived project/)
+    expect(screen.queryByText('Old task')).toBeNull()
+    fireEvent.click(screen.getByText('archived (1)'))
+    screen.getByText('Old task')
+    await act(async () => { fireEvent.click(screen.getByText('unarchive')) })
+    expect(called('PUT /api/tasks/t2')[0].body).toEqual({ status: 'draft' })
+    await act(async () => { fireEvent.click(screen.getAllByText('archive', { selector: 'button' })[0]) })
+    expect(called('PUT /api/tasks/t1')[0].body).toEqual({ status: 'archived' })
+    fireEvent.click(screen.getByText('archived (1)'))
+    expect(screen.queryByText('Live task')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByText('archive', { selector: 'button' })) })
+    screen.getByText('every task here is archived.')
+  })
+
+  it('settings archive and unarchive the project', async () => {
+    routes['GET /api/projects/p1'] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 0 }, tasks: [] }
+    await mount(<ProjectSettings id="p1" />)
+    await act(async () => { fireEvent.click(screen.getByText('archive project')) })
+    expect(called('PUT /api/projects/p1')[0].body).toEqual({ archived: true })
+    await act(async () => { fireEvent.click(screen.getByText('unarchive project')) })
+    expect(called('PUT /api/projects/p1')[1].body).toEqual({ archived: false })
+  })
+})
+
 describe('ProjectSettings', () => {
   const project = { id: 'p1', title: 'Alpha', description: 'desc' }
 
@@ -269,12 +323,12 @@ describe('Templates', () => {
 
 describe('Admin', () => {
   const stats = (storage: number, admins = 1) => ({
-    users: 2, admins, projects: 3, tasks: 4, templates: 1, runs: 5, items: 6, storage,
+    users: 2, admins, projects: 3, tasks: 4, templates: 1, runs: 5, items: 6, storage, content: 70,
     tasksByStatus: { draft: 2, in_progress: 1 }, runsByStatus: {},
     activity: [{ day: '2026-01-02', tasks: 1, runs: 3 }, { day: '2026-01-03', tasks: 0, runs: 0 }],
   })
   const users = [
-    { id: 'u1', email: 'ann@x.io', admin: 1, created_at: when, projects: 1, tasks: 2, last_active: when },
+    { id: 'u1', email: 'ann@x.io', admin: 1, created_at: when, projects: 1, tasks: 2, last_active: when, content: 40, files: 2048 },
     { id: 'u2', email: 'bob@x.io', first_name: 'Bob', last_name: 'Stone', admin: 0, created_at: when, projects: 0, tasks: 0, last_active: null },
     { id: 'u3', email: 'cat@x.io', admin: 1, created_at: when, projects: 0, tasks: 0, last_active: null },
   ]
@@ -307,6 +361,8 @@ describe('Admin', () => {
     await mount(<Admin />)
     screen.getByText('1 admin')
     screen.getByText('6 output items')
+    screen.getByText('70 B') // content: specs + output in the DB
+    expect(screen.getByText('1p · 2t · 2 KB').title).toBe('specs + output 40 B · files 2 KB')
     expect(screen.getByTitle('2026-01-02: 1 tasks, 3 runs').querySelector<HTMLElement>('.bar-runs')!.style.height).toBe('75%')
     screen.getByText('in progress')
     screen.getByText('(you)')

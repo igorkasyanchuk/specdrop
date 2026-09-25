@@ -12,9 +12,9 @@ type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
 type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string }
 
-const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
-// an agent is on it or finished: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
-const LOCKED = ['in_progress', 'done']
+const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
+// an agent is on it, finished, or the task is archived: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
+const LOCKED = ['in_progress', 'done', 'archived']
 // input | output side by side, remembered per task with the input's share of the width (drag the line between them);
 // negative while stacked, so the width survives turning columns off and on
 // ponytail: per browser (localStorage), like the theme; a tasks column if it should follow you across devices
@@ -109,8 +109,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       <div className={sideBySide ? 'task-cols' : undefined} style={sideBySide ? { gridTemplateColumns: gridColumns(split) } : undefined}>
       <section>
         <p className="eyebrow section-label">input</p>
-        {/* images open in the viewer: click when read-only, double-click while editing (a click selects the block) */}
-        <div className="editor-wrap" onClick={editable ? undefined : inputPics} onDoubleClick={editable ? inputPics : undefined}>
+        {/* big images show as a capped preview (styles.css); a click opens the full one in the viewer */}
+        <div className="editor-wrap" onClick={inputPics}>
           <InputEditor taskId={id} initial={task.input} editable={editable} onChange={(input) => patch({ input })} />
         </div>
         {editable && <SlashHint />}

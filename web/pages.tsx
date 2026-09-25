@@ -4,7 +4,7 @@ import { api, createTask, fmtDate, installCommand, taskLink } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, fullName, useAutosave } from './ui.tsx'
 
-type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number }
+type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number }
 
 // Debounced list loader with `q` search; `undefined` while loading, `null` when missing/forbidden.
 function useList<T>(url: (q: string) => string, q: string) {
@@ -54,31 +54,42 @@ function useDelete(noun: string, body: string, remove: (r: Row) => Promise<void>
   return [setRow, dialog] as const
 }
 
-// ---------- / : projects ----------
-export function Projects() {
+const archive = (id: string, archived: boolean) => api(`/api/projects/${id}`, { method: 'PUT', body: { archived } })
+
+// ---------- / : projects, /archived : archived projects ----------
+export function Projects({ archived = false }: { archived?: boolean }) {
   const [q, setQ] = useState('')
-  const [rows] = useList<Row[]>(() => '/api/projects', '')
-  const shown = rows?.filter((r) => `${r.title} ${r.description}`.toLowerCase().includes(q.toLowerCase()))
+  const [rows, setRows] = useList<Row[]>(() => '/api/projects', '')
+  const shown = rows?.filter((r) => !!r.archived === archived && `${r.title} ${r.description}`.toLowerCase().includes(q.toLowerCase()))
+  const archivedCount = rows?.filter((r) => r.archived).length
   const create = async () => {
     const { id } = await api<{ id: string }>('/api/projects', { method: 'POST', body: {} })
     location.href = `/p/${id}`
   }
+  const toggle = async (r: Row) => { await archive(r.id, !archived); setRows((rs) => rs!.map((x) => (x.id === r.id ? { ...x, archived: archived ? 0 : 1 } : x))) }
   return (
-    <Shell>
+    <Shell crumbs={archived ? [{ label: 'archived projects' }] : []}>
       <header className="task-head">
-        <h1>projects</h1>
-        <button className="primary" onClick={create}>+ new project</button>
+        <h1>{archived ? 'archived projects' : 'projects'}</h1>
+        {archived ? <a className="btn" href="/">← projects</a> : <>
+          {!!archivedCount && <a className="btn" href="/archived">archived ({archivedCount})</a>}
+          <button className="primary" onClick={create}>+ new project</button>
+        </>}
       </header>
+      {archived && <p className="hint">Archived projects keep all their tasks, runs and files; task links keep working.</p>}
       <Search q={q} setQ={setQ} noun="projects" />
       {rows === undefined ? <p className="muted">Loading…</p> : rows === null ? <p className="error">couldn’t load projects — reload to retry.</p> : !shown?.length ? (
-        <p className="empty">{q ? 'nothing matches.' : 'no projects yet — a project groups the tasks of one app, repo or client.'}</p>
+        <p className="empty">{q ? 'nothing matches.' : archived ? 'no archived projects.' : 'no projects yet — a project groups the tasks of one app, repo or client.'}</p>
       ) : (
         <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`}
           meta={(r) => <span className="mono muted count">{r.tasks} task{r.tasks === 1 ? '' : 's'}</span>}
-          actions={(r) => <a className="btn" href={`/p/${r.id}/settings`}>settings</a>} />
+          actions={(r) => <>
+            <button onClick={() => toggle(r)}>{archived ? 'unarchive' : 'archive'}</button>
+            <a className="btn" href={`/p/${r.id}/settings`}>settings</a>
+          </>} />
       )}
       {/* once there is a project the setup lives in the docs (account menu → docs) */}
-      {rows?.length === 0 && <InstallSkill />}
+      {!archived && rows?.length === 0 && <InstallSkill />}
     </Shell>
   )
 }
@@ -103,10 +114,12 @@ function InstallSkill() {
 }
 
 // ---------- /p/:id : project ----------
-type ProjectData = { project: { id: string; title: string; description: string }; tasks: Row[] }
+type ProjectData = { project: { id: string; title: string; description: string; archived: number }; tasks: Row[] }
 
+// archived tasks stay out of the list until "archived (n)" is on
 export function ProjectPage({ id }: { id: string }) {
   const [q, setQ] = useState('')
+  const [showArchived, setShowArchived] = useState(false)
   const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
   const [askDelete, dialog] = useDelete('task', 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
@@ -114,9 +127,16 @@ export function ProjectPage({ id }: { id: string }) {
   if (data === null) return <ErrorPage code={404} detail="no such project" />
   if (!data) return <Shell><p className="muted">Loading…</p></Shell>
   const { project } = data
+  const archivedCount = data.tasks.filter((t) => t.status === 'archived').length
+  const tasks = data.tasks.filter((t) => showArchived || t.status !== 'archived')
+  const setStatus = async (r: Row, status: string) => {
+    await api(`/api/tasks/${r.id}`, { method: 'PUT', body: { status } })
+    setData((d) => d && { ...d, tasks: d.tasks.map((x) => (x.id === r.id ? { ...x, status } : x)) })
+  }
 
   return (
     <Shell crumbs={[{ label: project.title || 'Untitled project' }]}>
+      {!!project.archived && <p className="eyebrow template-tag">archived project · unarchive it in settings or on the archived page</p>}
       <header className="task-head">
         <h1>{project.title || <span className="muted">Untitled project</span>}</h1>
         <button className="primary" onClick={() => createTask(id)}>+ new task</button>
@@ -124,10 +144,19 @@ export function ProjectPage({ id }: { id: string }) {
         <a className="btn" href={`/p/${id}/settings`}>settings</a>
       </header>
       {project.description && <p className="description">{project.description}</p>}
-      <Search q={q} setQ={setQ} noun="tasks" />
-      {!data.tasks.length ? <p className="empty">{q ? 'nothing matches.' : 'no tasks yet — hit “new task” or start from a template (⋯).'}</p> : (
-        <Rows rows={data.tasks} noun="task" href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
-          actions={(r) => <><CopyButton label="copy link" text={taskLink(r.id)} /><button onClick={() => askDelete(r)}>delete</button></>} />
+      <div className="list-tools">
+        <Search q={q} setQ={setQ} noun="tasks" />
+        {(!!archivedCount || showArchived) && <button className={`lock${showArchived ? ' on' : ''}`} aria-pressed={showArchived}
+          onClick={() => setShowArchived(!showArchived)} title="Show archived tasks in the list">archived ({archivedCount})</button>}
+      </div>
+      {!tasks.length ? <p className="empty">{q ? 'nothing matches.' : archivedCount ? 'every task here is archived.' : 'no tasks yet — hit “new task” or start from a template (⋯).'}</p> : (
+        <Rows rows={tasks} noun="task" href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
+          actions={(r) => <>
+            <CopyButton label="copy link" text={taskLink(r.id)} />
+            {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
+            <button onClick={() => setStatus(r, r.status === 'archived' ? 'draft' : 'archived')}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
+            <button onClick={() => askDelete(r)}>delete</button>
+          </>} />
       )}
       {dialog}
     </Shell>
@@ -157,6 +186,12 @@ export function ProjectSettings({ id }: { id: string }) {
         <textarea id="p-desc" className="field" rows={6} placeholder="What is this project: the app, repo or client, links, conventions. Shown under the project name; agents don’t see it."
           value={project.description} onChange={(e) => edit({ description: e.target.value })} />
       </form>
+      <p className="eyebrow section-label">archive</p>
+      <p className="hint">{project.archived
+        ? 'Archived: listed under projects → archived. Its tasks, runs and files are all kept.'
+        : 'Moves the project off the projects page (to projects → archived). Nothing is deleted; task links keep working.'}</p>
+      <button onClick={async () => { await archive(id, !project.archived); setProject({ ...project, archived: project.archived ? 0 : 1 }) }}>
+        {project.archived ? 'unarchive project' : 'archive project'}</button>
       <section className="danger-zone">
         <p className="eyebrow section-label">danger zone</p>
         <p className="hint">Deleting removes every task, run and uploaded file in this project. Shared task links stop working.</p>
@@ -198,13 +233,16 @@ export function Docs() {
           <pre>{install}</pre>
           <SkillDirs install={install} />
           <p className="hint">Tasks on another server: <code>export SPECDROP_HOST=https://your-host</code> or put that line in the project’s <code>.env</code>. Task links always pick their own server.</p></li>
-        <li><b>make a project</b> for each app, repo or client (its <b>settings</b> hold the name, description and delete), then <b>+ new task</b> in it.</li>
+        <li><b>make a project</b> for each app, repo or client (its <b>settings</b> hold the name, description, archive and delete), then <b>+ new task</b> in it.</li>
         <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
-          <kbd>@</kbd> links another task, paste or drop screenshots and files, <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).</li>
+          <kbd>@</kbd> links another task, paste or drop screenshots and files (big images show small: click one to see it full size),{' '}
+          <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.</li>
         <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out.</li>
+        <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you turn on <b>archived</b>;
+          an archived project moves to <b>projects → archived</b>. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
       </ol>
       <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (⋯ in a project).{' '}
         <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); theme and page width (up to full screen) live in the account menu. <kbd>⌘K</kbd> searches everything.</p>
@@ -243,10 +281,10 @@ export function Templates() {
 
 // ---------- /admin ----------
 type Stats = {
-  users: number; admins: number; projects: number; tasks: number; templates: number; runs: number; items: number; storage: number
+  users: number; admins: number; projects: number; tasks: number; templates: number; runs: number; items: number; storage: number; content: number
   tasksByStatus: Record<string, number>; runsByStatus: Record<string, number>; activity: { day: string; tasks: number; runs: number }[]
 }
-type UserRow = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string; projects: number; tasks: number; last_active: string | null }
+type UserRow = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string; projects: number; tasks: number; last_active: string | null; content: number; files: number }
 
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`
 
@@ -283,7 +321,7 @@ export function Admin() {
           <div className="stats">
             {([['users', `${stats.users}`, `${stats.admins} admin${stats.admins === 1 ? '' : 's'}`], ['projects', stats.projects, ''],
               ['tasks', stats.tasks, `${stats.templates} templates`], ['agent runs', stats.runs, `${stats.items} output items`],
-              ['storage', bytes(stats.storage), 'uploads']] as const).map(([label, value, sub]) => (
+              ['files', bytes(stats.storage), 'uploads on disk'], ['content', bytes(stats.content), 'specs + output in the DB']] as const).map(([label, value, sub]) => (
               <div key={label} className="stat"><span className="stat-label">{label}</span><span className="stat-value">{value}</span><span className="stat-sub">{sub}</span></div>
             ))}
           </div>
@@ -321,7 +359,7 @@ export function Admin() {
               <span className="task-title">{fullName(u) || u.email}{u.id === me.id && <span className="muted"> (you)</span>}
                 {fullName(u) && <span className="row-sub">{u.email}</span>}</span>
               <span className={`role ${u.admin ? 'admin' : ''}`}>{u.admin ? 'admin' : 'user'}</span>
-              <span className="mono muted count">{u.projects}p · {u.tasks}t</span>
+              <span className="mono muted count" title={`specs + output ${bytes(u.content)} · files ${bytes(u.files)}`}>{u.projects}p · {u.tasks}t · {bytes(u.content + u.files)}</span>
               <span className="mono muted when">{u.last_active ? `active ${fmtDate(u.last_active)}` : `joined ${fmtDate(u.created_at)}`}</span>
               <span className="actions">
                 <button onClick={() => setEditing(u)}>edit</button>

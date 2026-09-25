@@ -75,7 +75,7 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
   )
 }
 
-type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template' }
+type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template'; status?: string | null }
 const hitUrl = (h: Hit) => (h.type === 'project' ? `/p/${h.id}` : h.type === 'template' ? `/templates/${h.id}` : `/t/${h.id}`)
 
 export function SearchPalette({ onClose }: { onClose: () => void }) {
@@ -112,6 +112,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
           <li key={h.type + h.id} id={`hit-${i}`} role="option" aria-selected={i === active} className={i === active ? 'on' : ''}
             onMouseEnter={() => setActive(i)} onClick={() => go(h)}>
             <span className="hit-type">{h.type}</span>
+            <span className="hit-status">{h.status && <span className={`status status-${h.status}`} role="img" title={h.status.replace('_', ' ')} aria-label={h.status.replace('_', ' ')} />}</span>
             <span className="hit-title">{h.title || `Untitled ${h.type}`}</span>
             {h.sub && <span className="hit-sub">{h.sub}</span>}
           </li>

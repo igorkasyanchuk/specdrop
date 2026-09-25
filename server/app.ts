@@ -29,7 +29,8 @@ const DIST = path.relative(process.cwd(), path.join(ROOT, 'dist'))
 
 bootstrap(process.env.ADMIN_EMAIL ?? 'admin', PASSWORD)
 
-const TASK_STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
+// archived: out of the project's list unless asked for; nothing is deleted
+const TASK_STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 const RUN_STATUSES = ['in_progress', 'done', 'failed']
 const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'diagram', 'html']
 // Compared against when the email is unknown, so a miss costs the same scrypt as a hit.
@@ -49,6 +50,12 @@ function dirSize(dir: string): number {
     .filter((e) => e.isFile())
     .reduce((sum, e) => sum + fs.statSync(path.join(e.parentPath, e.name)).size, 0)
 }
+// bytes on disk per task id (one dir per task under UPLOADS)
+const uploadSizes = (): Record<string, number> => Object.fromEntries(fs.readdirSync(UPLOADS, { withFileTypes: true })
+  .filter((e) => e.isDirectory()).map((e) => [e.name, dirSize(path.join(UPLOADS, e.name))]))
+// bytes of spec + output JSON in the DB, per user
+const CONTENT = `coalesce((select sum(length(cast(t.input as blob))) from tasks t where t.user_id = u.id), 0) +
+  coalesce((select sum(length(cast(i.data as blob))) from items i join runs r on r.id = i.run_id join tasks t on t.id = r.task_id where t.user_id = u.id), 0)`
 
 async function saveFile(taskId: string, file: File) {
   if (file.size > MAX_FILE) throw new HttpError(413, `File larger than ${MAX_FILE / 1024 / 1024}MB`)
@@ -169,14 +176,22 @@ function owned<T extends { user_id: string | null }>(c: Context, table: 'project
 }
 
 // ---------- users (invite-only: admins add people) ----------
-app.get('/api/users', auth, adminOnly, (c) => c.json(db.prepare(`
+// ponytail: sizes are computed per call (SQL sums + a walk of the uploads dir); store them if this gets slow
+app.get('/api/users', auth, adminOnly, (c) => {
+  const sizes = uploadSizes(), files: Record<string, number> = {}
+  for (const t of db.prepare('select id, user_id from tasks').all() as { id: string; user_id: string }[]) files[t.user_id] = (files[t.user_id] ?? 0) + (sizes[t.id] ?? 0)
+  return c.json((db.prepare(`
   select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at,
     (select count(*) from projects p where p.user_id = u.id) as projects,
     (select count(*) from tasks t where t.user_id = u.id and t.template = 0) as tasks,
-    (select max(t.updated_at) from tasks t where t.user_id = u.id) as last_active
-  from users u order by u.created_at`).all()))
+    (select max(t.updated_at) from tasks t where t.user_id = u.id) as last_active,
+    ${CONTENT} as content
+  from users u order by u.created_at`).all() as { id: string }[]).map((u) => ({
+    ...u, files: files[u.id] ?? 0,
+  })))
+})
 
-// Admin dashboard numbers. ponytail: storage walks the uploads dir on each call; cache it if that gets slow.
+// Admin dashboard numbers. storage: uploaded files; content: spec + output JSON in the DB.
 app.get('/api/admin/stats', auth, adminOnly, (c) => {
   const count = (sql: string) => (db.prepare(`select count(*) as n from ${sql}`).get() as { n: number }).n
   const grouped = (sql: string) => Object.fromEntries((db.prepare(sql).all() as { k: string; n: number }[]).map((r) => [r.k, r.n]))
@@ -189,6 +204,7 @@ app.get('/api/admin/stats', auth, adminOnly, (c) => {
     users: count('users'), admins: count('users where admin = 1'), projects: count('projects'),
     tasks: count('tasks where template = 0'), templates: count('tasks where template = 1'),
     runs: count('runs'), items: count('items'), storage: dirSize(UPLOADS),
+    content: (db.prepare(`select coalesce(sum(${CONTENT}), 0) as n from users u`).get() as { n: number }).n,
     tasksByStatus: grouped('select status as k, count(*) as n from tasks where template = 0 group by status'),
     runsByStatus: grouped('select status as k, count(*) as n from runs group by status'),
     activity: days.map((day) => ({ day, tasks: tasks[day] ?? 0, runs: runs[day] ?? 0 })),
@@ -245,7 +261,7 @@ app.delete('/api/users/:id', auth, adminOnly, (c) => {
 
 // ---------- projects ----------
 app.get('/api/projects', auth, (c) => c.json(db.prepare(`
-  select p.id, p.title, p.description, p.updated_at, count(t.id) as tasks
+  select p.id, p.title, p.description, p.archived, p.updated_at, count(nullif(t.status, 'archived')) as tasks
   from projects p left join tasks t on t.project_id = p.id
   where p.user_id = ? group by p.id order by p.updated_at desc`).all(me(c).id)))
 
@@ -264,9 +280,9 @@ app.get('/api/projects/:id', auth, (c) => {
 
 app.put('/api/projects/:id', auth, async (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  const { title, description } = await json<{ title?: string; description?: string }>(c)
-  db.prepare('update projects set title = coalesce(?, title), description = coalesce(?, description), updated_at = ? where id = ?')
-    .run(title ?? null, description ?? null, now(), p.id)
+  const { title, description, archived } = await json<{ title?: string; description?: string; archived?: boolean }>(c)
+  db.prepare(`update projects set title = coalesce(?, title), description = coalesce(?, description), archived = coalesce(?, archived),
+    updated_at = ? where id = ?`).run(title ?? null, description ?? null, archived == null ? null : Number(archived === true), now(), p.id)
   return c.json({ ok: true })
 })
 
@@ -283,11 +299,9 @@ app.post('/api/projects/:id/tasks', auth, async (c) => {
   const body = await c.req.json<{ template?: string; suffix?: string }>().catch(() => ({} as { template?: string; suffix?: string }))
   const id = randomUUID()
   let title = '', input = '[]'
+  const tpl = body.template ? getTask(body.template) : null
   if (body.template) {
-    const tpl = getTask(body.template)
     if (!tpl?.template || tpl.user_id !== me(c).id) return c.json({ error: 'Template not found' }, 404)
-    const src = path.join(UPLOADS, tpl.id)
-    if (fs.existsSync(src)) fs.cpSync(src, path.join(UPLOADS, id), { recursive: true })
     // suffix: client-local date, e.g. "Bug report · Sep 23"
     const suffix = String(body.suffix ?? now().slice(0, 10)).slice(0, 40)
     title = tpl.title && `${tpl.title} · ${suffix}`
@@ -295,6 +309,9 @@ app.post('/api/projects/:id/tasks', auth, async (c) => {
   }
   db.prepare('insert into tasks (id, user_id, project_id, title, input, share_id, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, me(c).id, p.id, title, input, randomUUID().replaceAll('-', ''), now(), now())
+  // files after the row: a dir without its task is swept on boot (db.ts)
+  const src = tpl && path.join(UPLOADS, tpl.id)
+  if (src && fs.existsSync(src)) fs.cpSync(src, path.join(UPLOADS, id), { recursive: true })
   db.prepare('update projects set updated_at = ? where id = ?').run(now(), p.id)
   return c.json({ id })
 })
@@ -316,9 +333,10 @@ app.post('/api/templates', auth, (c) => {
 app.get('/api/search', auth, (c) => {
   const q = `%${(c.req.query('q') ?? '').trim()}%`
   const uid = me(c).id
-  const projects = db.prepare(`select id, title, description as sub, 'project' as type from projects
+  const projects = db.prepare(`select id, title, description as sub, 'project' as type, case archived when 1 then 'archived' end as status from projects
     where user_id = ? and (title like ? or description like ?) order by updated_at desc limit 6`).all(uid, q, q)
-  const tasks = db.prepare(`select t.id, t.title, p.title as sub, case t.template when 1 then 'template' else 'task' end as type
+  const tasks = db.prepare(`select t.id, t.title, p.title as sub, case t.template when 1 then 'template' else 'task' end as type,
+    case t.template when 1 then null else t.status end as status
     from tasks t left join projects p on p.id = t.project_id
     where t.user_id = ? and t.title like ? order by t.updated_at desc limit 12`).all(uid, q)
   return c.json([...projects, ...tasks])
@@ -550,7 +568,7 @@ app.get('*', (c) => {
   const exists = (kind: string, id: string) => kind === 'p'
     ? !!db.prepare('select 1 from projects where id = ?').get(id)
     : kind === 's' ? !!shareTaskId(id) : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
-  const found = ['/', '/login', '/templates', '/admin', '/docs'].includes(p) || (m && exists(m[1], m[2]))
+  const found = ['/', '/login', '/templates', '/admin', '/docs', '/archived'].includes(p) || (m && exists(m[1], m[2]))
   const html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html>'
   c.header('cache-control', 'no-cache')
   return c.html(html, found ? 200 : 404)

@@ -7,7 +7,7 @@ const res = (data: unknown, status = 200) => ({ ok: status < 400, status, status
 const me: Me = { id: 'u1', email: 'ann@x.io', admin: 1 }
 const hits = [
   { id: 'p1', title: 'Proj', sub: null, type: 'project' },
-  { id: 't1', title: '', sub: 'Proj', type: 'task' },
+  { id: 't1', title: '', sub: 'Proj', type: 'task', status: 'in_progress' },
   { id: 'm1', title: 'Tpl', sub: null, type: 'template' },
 ]
 let fetch: ReturnType<typeof vi.fn>
@@ -138,6 +138,8 @@ describe('SearchPalette', () => {
     expect(fetch).toHaveBeenCalledWith('/api/search?q=', expect.anything())
     expect(screen.getAllByRole('option')).toHaveLength(3)
     screen.getByText('Untitled task')
+    expect(screen.getByLabelText('in progress').className).toBe('status status-in_progress') // status dot, tasks only
+    expect(document.querySelectorAll('.hit-status .status')).toHaveLength(1)
     fireEvent.change(input, { target: { value: 'z' } })
     fireEvent.change(input, { target: { value: 'zzz' } })
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })

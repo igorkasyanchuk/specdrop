@@ -9,21 +9,26 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 ## Features
 
 - Block editor (BlockNote): headings, checklists, code, quotes, tables, images, file attachments — type `/`
-- Paste or drop files and screenshots straight into the editor: each becomes an uploaded image/file block
+- Paste or drop files and screenshots straight into the editor: each becomes an uploaded image/file block. Big images show as a small preview (drag the edge to resize); a click opens the full image
+- **Dictate**: speech to text at the cursor (Chrome, Edge, Safari), with a microphone and language picker
 - Diagram blocks in five types — flowchart, architecture, state machine, ER, swimlane: double-click to add, drag to connect, labelled arrows, one-click straighten, box-select + Del
 - Sketch blocks: freehand pen, lines, arrows, boxes, ellipses, text, eraser, undo
 - Every task has a public, unguessable link (UUID). The link gives read access and lets anyone post output
 - **Share** copies a separate read-only link (`/s/<share id>`): spec and output, no posting, the task id never shows
 - Type `@` in the spec to link another of your tasks; agents get it as a link they can read for context
 - Images in the spec and output open in a full-screen viewer (← →, thumbnail strip); output images show as a grid
+- The spec locks while an agent works on it, when it is done and when it is archived; click **locked** to edit anyway
+- **Columns** puts input and output side by side per task, with a draggable divider
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - Templates: reusable specs (blocks + files); start a task from one via the ⋯ menu
 - Installable as an app (PWA)
-- Invite-only accounts (email + password), projects with tasks and a settings page (name, description, delete), breadcrumbs, ⌘K search
-- Themes: system, light, dark, one dark, dracula, tokyo night, nord, solarized light, github light
-- Admins add users and see a stats dashboard
+- Invite-only accounts (email + password, first/last name), projects with tasks and a settings page (name, description, archive, delete), breadcrumbs, ⌘K search with each task's status
+- **Archive** instead of delete: a task's `archived` status hides it from its project (toggle **archived (n)** to see those), an archived project moves to `/archived`. Nothing is removed and links keep working
+- Deleting a task, project or user removes its uploaded files too; on boot, files of tasks that no longer exist are cleaned up
+- Themes: system, light, dark, one dark, dracula, tokyo night, nord, solarized light, github light; page width normal, wide or full screen
+- Admins add users and see a stats dashboard, including disk used by uploads and by spec/output content, total and per user
 
 ## Run
 
@@ -91,7 +96,7 @@ Public (anyone with the task id):
 | `POST /api/tasks/:id/tasks` | `{title, text}` (Markdown) → new draft task in the same project, same owner → `{id, url}` |
 | `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text) |
 
-Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id`, `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id`, `GET /api/search?q=`.
+Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id` (`PUT {archived: true}` archives), `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id` (`status`: `draft | ready | in_progress | done | failed | archived`), `GET /api/search?q=`.
 
 Admin: `GET/POST /api/users` (`{email, password, admin, first_name, last_name}`), `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`. Everyone can `PATCH /api/users/<own id>` with `{password, email, first_name, last_name}`.
 

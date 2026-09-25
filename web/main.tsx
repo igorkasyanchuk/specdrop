@@ -33,6 +33,7 @@ export function App() {
     if (p === '/templates') return <Templates />
     if (p === '/admin') return <Admin />
     if (p === '/') return <Projects />
+    if (p === '/archived') return <Projects archived />
     return <ErrorPage code={404} />
   })()
   return <MeContext.Provider value={me}>{page}</MeContext.Provider>

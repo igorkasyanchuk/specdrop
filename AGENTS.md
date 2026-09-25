@@ -7,7 +7,7 @@ Task specs for AI agents. A user writes a Notion-like spec (text, checklists, li
 ## Stack
 
 - **Server:** Node + Hono (`@hono/node-server`), built-in `node:sqlite`. It runs `.ts` directly through Node type stripping, so the server has no build step.
-- **Web:** Vite + React 19, BlockNote (Mantine UI) for the editor, `@xyflow/react` for diagrams, `react-markdown` + `remark-gfm` for output. No router: `web/main.tsx` switches on `location.pathname` (`/`, `/p/:id[/settings]`, `/t/:id`, `/s/:id`, `/templates[/:id]`, `/admin`, `/docs` (public), `/login`).
+- **Web:** Vite + React 19, BlockNote (Mantine UI) for the editor, `@xyflow/react` for diagrams, `react-markdown` + `remark-gfm` for output. No router: `web/main.tsx` switches on `location.pathname` (`/`, `/p/:id[/settings]`, `/archived`, `/t/:id`, `/s/:id`, `/templates[/:id]`, `/admin`, `/docs` (public), `/login`).
 - Frontend packages are `devDependencies`, because they are bundled into `dist/` and pruned from the image.
 
 ## Layout
@@ -22,7 +22,7 @@ server/markdown.ts     BlockNote JSON → Markdown for agents, agent Markdown �
 server/*.test.ts, web/*.test.tsx   vitest; web/test-setup.ts holds jsdom polyfills
 web/main.tsx           router: loads /api/me, redirects to /login unless the page is a public /t/:id
 web/shell.tsx          page frame: logo + breadcrumbs, account menu, ⌘K search palette
-web/pages.tsx          Landing (logged-out /), Projects, ProjectPage (⋯ template menu), ProjectSettings (name, description, delete), Docs, Templates, Admin dashboard, Login
+web/pages.tsx          Landing (logged-out /), Projects (+ archived), ProjectPage (⋯ template menu, archived toggle), ProjectSettings (name, description, archive, delete), Docs, Templates, Admin dashboard, Login
 web/task.tsx           task page: title/status, input editor, output runs, 5s polling
 web/editor.tsx         BlockNote setup, `modalBlock` (diagram + sketch blocks), slash menu items
 web/diagram.tsx        diagram editor/viewer, shapes, labelled edges, straighten, auto-layout, PNG export
@@ -55,12 +55,12 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 ## Domain model
 
 - `users(id, email unique nocase, first_name, last_name, password scrypt salt:hash, admin 0|1)`. Invite-only: admins create users at `/admin`; there is no signup. Everyone edits their own name/email (account menu → profile), admins anyone's.
-- `projects(id, user_id, title, description)`. User → Projects → Tasks, User → Templates.
-- `tasks(id uuid, user_id, project_id, title, status, input JSON, template 0|1, …)`. Tasks always have a project; templates never do. `status` is one of `draft | ready | in_progress | done | failed`. `input` is the BlockNote document.
+- `projects(id, user_id, title, description, archived 0|1)`. Archived projects leave `/` for `/archived`; nothing else changes. User → Projects → Tasks, User → Templates.
+- `tasks(id uuid, user_id, project_id, title, status, input JSON, template 0|1, …)`. Tasks always have a project; templates never do. `status` is one of `draft | ready | in_progress | done | failed | archived`; archived tasks are hidden in their project's list behind a toggle and lock the spec like `in_progress`/`done`. Archiving never deletes. `input` is the BlockNote document.
 - **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), owner-only (public routes 404 them), listed at `/api/templates`. `POST /api/projects/:id/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.
 - `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
 - `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
-- Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 10) and `MAX_TASK_MB` (default 100).
+- Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Deleting a task/project/user removes its dirs; `db.ts` also removes dirs of missing tasks on boot. `/api/admin/stats` and `/api/users` report upload bytes (`storage`/`files`) and spec + output JSON bytes (`content`). Limits come from `MAX_FILE_MB` (default 10) and `MAX_TASK_MB` (default 100).
 - Everything writable through a task link is capped (constants at the top of `server/app.ts`, env overrides): JSON bodies `MAX_BODY_KB` (1024) via one `/api/*` `bodyLimit` that only lets multipart through at file size on the two upload routes; `MAX_RUNS` (100) and `MAX_ITEMS` (1000) per task; `MAX_PROJECT_TASKS` (1000) per project and `MAX_TASK_BLOCKS` (2000, block JSON is ~20x the Markdown) per task for `POST /api/tasks/:id/tasks`.
 - The item cap is enforced inside the insert (`insert … select … where count < MAX_ITEMS`) so parallel posts can't pass it; a rejected multipart upload deletes its file.
 - Backups: `server/backup.ts`, checked every 10 min from `server/index.ts`, due every `BACKUP_HOURS` (24) since the last *fully successful* backup (`backups/last-ok` marker; deploys restart often, and failures retry on the next tick). `vacuum into` snapshot + `uploads/` → `DATA_DIR/backups/*.tar.gz` (written as `.part`, renamed when tar finishes), newest `BACKUP_KEEP` (3) kept, pushed to S3/R2/B2 when `BACKUP_S3_URL` is set (SigV4 signed by hand, no SDK; tested against the AWS reference vector). Restore steps are in the README.

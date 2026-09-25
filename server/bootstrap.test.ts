@@ -11,6 +11,8 @@ legacy.exec(`create table tasks (id text primary key, title text not null defaul
   input text not null default '[]', created_at text not null, updated_at text not null);
   insert into tasks (id, title, created_at, updated_at) values ('old-1', 'Old', '2025-01-01', '2025-01-01');`)
 legacy.close()
+// files of a task that no longer exists, and of one that does
+for (const id of ['gone', 'old-1']) fs.mkdirSync(path.join(DATA_DIR, 'uploads', id, 'f'), { recursive: true })
 Object.assign(process.env, { DATA_DIR, ADMIN_EMAIL: 'boss@x.dev', ADMIN_PASSWORD: 'bosspass1' })
 delete process.env.SESSION_SECRET
 const { db, bootstrap, sessionSecret, verifyPassword } = await import('./db.ts')
@@ -18,6 +20,10 @@ const { db, bootstrap, sessionSecret, verifyPassword } = await import('./db.ts')
 test('migrations add the later columns', () => {
   const cols = (db.prepare('pragma table_info(tasks)').all() as { name: string }[]).map((c) => c.name)
   expect(cols).toEqual(expect.arrayContaining(['template', 'user_id', 'project_id']))
+})
+
+test('boot removes upload dirs of deleted tasks', () => {
+  expect(fs.readdirSync(path.join(DATA_DIR, 'uploads'))).toEqual(['old-1'])
 })
 
 test('reopening a migrated DB is a no-op; tasks without a share id get one, templates never', async () => {

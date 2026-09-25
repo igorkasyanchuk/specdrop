@@ -41,6 +41,8 @@ if (!cols.includes('share_id')) db.exec('alter table tasks add column share_id t
 const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)
 if (!userCols.includes('first_name')) db.exec(`alter table users add column first_name text not null default ''`)
 if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)
+const projectCols = (db.prepare('pragma table_info(projects)').all() as { name: string }[]).map((c) => c.name)
+if (!projectCols.includes('archived')) db.exec('alter table projects add column archived integer not null default 0')
 // share_id: read-only link (/s/:id). The task id itself is a write key for agents, so it never goes into a share.
 db.exec(`create index if not exists tasks_project on tasks(project_id); create index if not exists tasks_user on tasks(user_id);
   create unique index if not exists tasks_share on tasks(share_id);
@@ -114,3 +116,9 @@ export const getRuns = (taskId: string): Run[] => {
 
 export const removeUploads = (taskIds: string[]) =>
   taskIds.forEach((id) => fs.rmSync(path.join(UPLOADS, path.basename(id)), { recursive: true, force: true }))
+
+// Boot: upload dirs whose task is gone (deleted before deletes removed files, or a crash in between).
+// Dirs are listed before tasks: rows are inserted before their dirs, so a task created meanwhile (deploy overlap) is known.
+const dirs = fs.readdirSync(UPLOADS)
+const known = new Set((db.prepare('select id from tasks').all() as { id: string }[]).map((t) => t.id))
+removeUploads(dirs.filter((d) => !known.has(d)))

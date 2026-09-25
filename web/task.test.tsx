@@ -152,7 +152,7 @@ describe('TaskPage owner', () => {
     await tick()
     expect(puts()[1]).toEqual({ status: 'done' })
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['draft', 'ready', 'in progress', 'done', 'failed'])
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['draft', 'ready', 'in progress', 'done', 'failed', 'archived'])
   })
 
   it('untitled project crumb; no project → no crumbs', async () => {
