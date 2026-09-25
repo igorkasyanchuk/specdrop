@@ -1,6 +1,6 @@
-import { test } from 'vitest'
+import { expect, test } from 'vitest'
 import assert from 'node:assert/strict'
-import { blocksToMarkdown, normalizeDiagram, taskToMarkdown } from './markdown.ts'
+import { blocksToMarkdown, markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
 
 const t = (text: string, styles = {}) => ({ type: 'text', text, styles })
 
@@ -39,6 +39,7 @@ test('task markdown includes API instructions with absolute urls', () => {
   const md = taskToMarkdown({ id: 'abc', title: 'T', status: 'draft', input: [], created_at: '', updated_at: '' }, [], 'https://h')
   assert.match(md, /^# T\n/)
   assert.match(md, /curl -s -X POST https:\/\/h\/api\/tasks\/abc\/runs/)
+  assert.match(md, /POST https:\/\/h\/api\/tasks\/abc\/tasks /)
 })
 
 test('every block type and edge case', () => {
@@ -131,4 +132,18 @@ test('mentions become task links; brackets in titles are escaped', () => {
     { type: 'mention', props: { id: 'a1', title: 'Fix [auth]' } }, t(' and '), { type: 'mention', props: { id: 'b2' } }, t(' '), { type: 'mention', props: { title: 'Gone' } },
   ] } as any], 'https://h')
   assert.equal(md, '[@Fix \\[auth\\]](https://h/t/a1) and [@task](https://h/t/b2) @Gone')
+})
+
+test('markdownToBlocks: agent Markdown round-trips through the editor format', () => {
+  const md = '# Title\r\n\nintro line\n- [ ] todo\n* [x] done\n- bullet\n1. one\n2) two\n> quoted\n```ts\nconst a = 1\n\n```\n```\nopen fence'
+  const blocks = markdownToBlocks(md)
+  expect(blocks.map((b) => b.type)).toEqual(['heading', 'paragraph', 'checkListItem', 'checkListItem', 'bulletListItem',
+    'numberedListItem', 'numberedListItem', 'quote', 'codeBlock', 'codeBlock'])
+  expect(blocks[3].props).toEqual({ checked: true })
+  expect(blocks[8]).toMatchObject({ props: { language: 'ts' }, content: [{ text: 'const a = 1\n' }] })
+  expect(blocks[9].props).toEqual({ language: 'text' })
+  expect(blocksToMarkdown(blocks)).toContain('- [ ] todo\n- [x] done\n- bullet\n1. one\n2. two')
+  expect(markdownToBlocks('#### deep')[0].props).toEqual({ level: 3 })
+  expect(markdownToBlocks('```\n```')[0].content).toEqual([])
+  expect(markdownToBlocks('')).toEqual([])
 })

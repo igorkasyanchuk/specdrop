@@ -57,10 +57,8 @@ function useDelete(noun: string, body: string, remove: (r: Row) => Promise<void>
 // ---------- / : projects ----------
 export function Projects() {
   const [q, setQ] = useState('')
-  const [rows, setRows] = useList<Row[]>(() => '/api/projects', '')
+  const [rows] = useList<Row[]>(() => '/api/projects', '')
   const shown = rows?.filter((r) => `${r.title} ${r.description}`.toLowerCase().includes(q.toLowerCase()))
-  const [askDelete, dialog] = useDelete('project', 'All its tasks, runs and uploaded files are removed for good. Shared task links stop working.',
-    async (r) => { await api(`/api/projects/${r.id}`, { method: 'DELETE' }); setRows((rs) => rs!.filter((x) => x.id !== r.id)) })
   const create = async () => {
     const { id } = await api<{ id: string }>('/api/projects', { method: 'POST', body: {} })
     location.href = `/p/${id}`
@@ -77,30 +75,30 @@ export function Projects() {
       ) : (
         <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`}
           meta={(r) => <span className="mono muted count">{r.tasks} task{r.tasks === 1 ? '' : 's'}</span>}
-          actions={(r) => <button onClick={() => askDelete(r)}>delete</button>} />
+          actions={(r) => <a className="btn" href={`/p/${r.id}/settings`}>settings</a>} />
       )}
-      {dialog}
-      <InstallSkill />
+      {/* once there is a project the setup lives in the docs (account menu → docs) */}
+      {rows?.length === 0 && <InstallSkill />}
     </Shell>
   )
 }
 
-// Installing the skill is a one-time step: open until the command has been copied once, then folded to its heading.
-const SKILL_COPIED = 'specdrop:skill-copied'
+const SkillDirs = ({ install }: { install: string }) => (
+  <p className="hint">
+    Writes <code>SKILL.md</code> to <code>~/.claude/skills</code> (Claude Code reads only this one), <code>~/.agents/skills</code>{' '}
+    (Codex and other Agent Skills tools) and, when Cursor is installed, <code>~/.cursor/skills</code>.{' '}
+    <a href="/skill/SKILL.md" target="_blank">View SKILL.md</a> <CopyButton label="copy" text={install} />
+  </p>
+)
+
 function InstallSkill() {
   const install = installCommand()
-  // read once: re-renders after a copy must not snap the block shut while it is being read
-  const [copied] = useState(() => { try { return localStorage.getItem(SKILL_COPIED) === '1' } catch { return false } })
   return (
-    <details className="install" open={!copied}>
-      <summary className="eyebrow section-label">install the agent skill</summary>
+    <section className="install">
+      <p className="eyebrow section-label">install the agent skill</p>
       <pre>{install}</pre>
-      <p className="hint">
-        For Claude Code (<code>~/.claude/skills</code>) and Codex, Cursor and other Agent Skills tools (<code>~/.agents/skills</code>).{' '}
-        <a href="/skill/SKILL.md" target="_blank">View SKILL.md</a>{' '}
-        <CopyButton label="copy" text={install} onCopy={() => { try { localStorage.setItem(SKILL_COPIED, '1') } catch {} }} />
-      </p>
-    </details>
+      <SkillDirs install={install} />
+    </section>
   )
 }
 
@@ -110,38 +108,65 @@ type ProjectData = { project: { id: string; title: string; description: string }
 export function ProjectPage({ id }: { id: string }) {
   const [q, setQ] = useState('')
   const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
-  const [project, setProject] = useState<ProjectData['project'] | null>(null)
-  const { save, state } = useAutosave(`/api/projects/${id}`)
-  useEffect(() => { if (data && !project) setProject(data.project) }, [data, project])
   const [askDelete, dialog] = useDelete('task', 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
-  const [deleteProject, setDeleteProject] = useState(false)
 
   if (data === null) return <ErrorPage code={404} detail="no such project" />
-  if (!data || !project) return <Shell><p className="muted">Loading…</p></Shell>
-  const edit = (patch: Partial<ProjectData['project']>) => { setProject({ ...project, ...patch }); save(patch) }
+  if (!data) return <Shell><p className="muted">Loading…</p></Shell>
+  const { project } = data
 
   return (
-    <Shell crumbs={[{ label: project.title || 'Untitled project' }]} actions={<SaveState state={state} />}>
+    <Shell crumbs={[{ label: project.title || 'Untitled project' }]}>
       <header className="task-head">
-        <input className="title-input" placeholder="Untitled project" value={project.title} onChange={(e) => edit({ title: e.target.value })} />
+        <h1>{project.title || <span className="muted">Untitled project</span>}</h1>
         <button className="primary" onClick={() => createTask(id)}>+ new task</button>
         <TemplateMenu projectId={id} />
+        <a className="btn" href={`/p/${id}/settings`}>settings</a>
       </header>
-      <textarea className="description" rows={2} placeholder="What is this project? Agents don’t see this — it’s for you."
-        value={project.description} onChange={(e) => edit({ description: e.target.value })} />
+      {project.description && <p className="description">{project.description}</p>}
       <Search q={q} setQ={setQ} noun="tasks" />
       {!data.tasks.length ? <p className="empty">{q ? 'nothing matches.' : 'no tasks yet — hit “new task” or start from a template (⋯).'}</p> : (
         <Rows rows={data.tasks} noun="task" href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
           actions={(r) => <><CopyButton label="copy link" text={taskLink(r.id)} /><button onClick={() => askDelete(r)}>delete</button></>} />
       )}
       {dialog}
-      <p className="danger-zone"><button onClick={() => setDeleteProject(true)}>delete project</button></p>
-      {deleteProject && (
-        <ConfirmDialog title={`delete “${project.title || 'Untitled project'}”?`} action="delete project"
+    </Shell>
+  )
+}
+
+// ---------- /p/:id/settings ----------
+export function ProjectSettings({ id }: { id: string }) {
+  const [project, setProject] = useState<ProjectData['project'] | null>(null)
+  const { save, state } = useAutosave(`/api/projects/${id}`)
+  const [deleting, setDeleting] = useState(false)
+  const [error, setError] = useState<{ status?: number; message: string } | null>(null)
+  useEffect(() => { api<ProjectData>(`/api/projects/${id}`).then((d) => setProject(d.project)).catch(setError) }, [id])
+
+  if (error) return <ErrorPage code={error.status === 404 ? 404 : 500} detail={error.status === 404 ? 'no such project' : error.message} />
+  if (!project) return <Shell><p className="muted">Loading…</p></Shell>
+  const edit = (patch: Partial<ProjectData['project']>) => { setProject({ ...project, ...patch }); save(patch) }
+  const title = project.title || 'Untitled project'
+
+  return (
+    <Shell crumbs={[{ label: title, href: `/p/${id}` }, { label: 'settings' }]} actions={<SaveState state={state} />}>
+      <header className="task-head"><h1>project settings</h1></header>
+      <form className="settings" onSubmit={(e) => e.preventDefault()}>
+        <label className="eyebrow section-label" htmlFor="p-title">name</label>
+        <input id="p-title" className="field" placeholder="Untitled project" maxLength={200} value={project.title} onChange={(e) => edit({ title: e.target.value })} />
+        <label className="eyebrow section-label" htmlFor="p-desc">description</label>
+        <textarea id="p-desc" className="field" rows={6} placeholder="What is this project: the app, repo or client, links, conventions. Shown under the project name; agents don’t see it."
+          value={project.description} onChange={(e) => edit({ description: e.target.value })} />
+      </form>
+      <section className="danger-zone">
+        <p className="eyebrow section-label">danger zone</p>
+        <p className="hint">Deleting removes every task, run and uploaded file in this project. Shared task links stop working.</p>
+        <button onClick={() => setDeleting(true)}>delete project</button>
+      </section>
+      {deleting && (
+        <ConfirmDialog title={`delete “${title}”?`} action="delete project"
           body="All its tasks, runs and uploaded files are removed for good. Shared task links stop working."
           onConfirm={async () => { await api(`/api/projects/${id}`, { method: 'DELETE' }); location.href = '/' }}
-          onClose={() => setDeleteProject(false)} />
+          onClose={() => setDeleting(false)} />
       )}
     </Shell>
   )
@@ -158,6 +183,33 @@ function TemplateMenu({ projectId }: { projectId: string }) {
         : templates.map((t) => <button key={t.id} role="menuitem" onClick={() => createTask(projectId, t.id)}>{t.title || 'Untitled template'}</button>)}
       <a href="/templates" role="menuitem">manage templates →</a>
     </Popover>
+  )
+}
+
+// ---------- /docs ----------
+export function Docs() {
+  const install = installCommand()
+  const me = useContext(MeContext)
+  return (
+    <Shell crumbs={[{ label: 'docs' }]}>
+      <header className="task-head"><h1>how to use specdrop</h1></header>
+      <ol className="docs">
+        <li><b>install the agent skill</b> once per machine, for Claude Code, Codex, Cursor and other Agent Skills tools:
+          <pre>{install}</pre>
+          <SkillDirs install={install} />
+          <p className="hint">Tasks on another server: <code>export SPECDROP_HOST=https://your-host</code> or put that line in the project’s <code>.env</code>. Task links always pick their own server.</p></li>
+        <li><b>make a project</b> for each app, repo or client (its <b>settings</b> hold the name, description and delete), then <b>+ new task</b> in it.</li>
+        <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
+          <kbd>@</kbd> links another task, paste or drop screenshots and files, <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).</li>
+        <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
+          logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
+        <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.</li>
+        <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out.</li>
+      </ol>
+      <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (⋯ in a project).{' '}
+        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); theme and page width (up to full screen) live in the account menu. <kbd>⌘K</kbd> searches everything.</p>
+      {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
+    </Shell>
   )
 }
 

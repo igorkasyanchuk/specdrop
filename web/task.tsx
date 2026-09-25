@@ -113,7 +113,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         <div className="editor-wrap" onClick={editable ? undefined : inputPics} onDoubleClick={editable ? inputPics : undefined}>
           <InputEditor taskId={id} initial={task.input} editable={editable} onChange={(input) => patch({ input })} />
         </div>
-        {editable && <p className="hint">type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch; <kbd>@</kbd> to link another task</p>}
+        {editable && <SlashHint />}
         {inputLightbox}
       </section>
 
@@ -127,6 +127,20 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       </section>}
       </div>
     </Shell>
+  )
+}
+
+// dismissed once for every task and template (per browser), like the theme
+const HINT = 'specdrop:slash-hint'
+function SlashHint() {
+  const [shown, setShown] = useState(() => { try { return localStorage.getItem(HINT) !== 'hidden' } catch { return true } })
+  if (!shown) return null
+  return (
+    <p className="hint slash-hint">
+      <span>type <kbd>/</kbd> for blocks — headings, checklists, code, images, files, diagrams, sketch; <kbd>@</kbd> to link another task</span>
+      <button className="x" aria-label="Hide this tip" title="Hide this tip (all tasks)"
+        onClick={() => { try { localStorage.setItem(HINT, 'hidden') } catch {} setShown(false) }}>×</button>
+    </p>
   )
 }
 

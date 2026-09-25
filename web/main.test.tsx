@@ -7,6 +7,8 @@ vi.mock('./pages.tsx', async () => {
   const { MeContext } = await import('./shell.tsx')
   return {
     Admin: () => <p>admin</p>,
+    Docs: () => <p>docs</p>,
+    ProjectSettings: ({ id }: { id: string }) => <p>settings {id}</p>,
     Landing: () => <p>landing</p>,
     Login: () => <p>login</p>,
     ProjectPage: ({ id }: { id: string }) => <p>project {id}</p>,
@@ -36,6 +38,8 @@ describe('App routing', () => {
     ['/', 'projects ann@x.io'],
     ['/login', 'login'],
     ['/p/abc-1', 'project abc-1'],
+    ['/p/abc-1/settings', 'settings abc-1'],
+    ['/docs', 'docs'],
     ['/t/t-1', 'task t-1'],
     ['/templates', 'templates'],
     ['/templates/tp1', 'template tp1'],
@@ -53,6 +57,11 @@ describe('App routing', () => {
   it('public task works logged out', async () => {
     await visit('/t/t-2', null)
     screen.getByText('task t-2')
+  })
+
+  it('docs work logged out', async () => {
+    await visit('/docs', null)
+    screen.getByText('docs')
   })
 
   it('login page works logged out', async () => {

@@ -88,7 +88,7 @@ describe('Shell', () => {
     expect(localStorage.getItem('specdrop:theme')).toBe('dark')
     expect((screen.getByLabelText('theme') as HTMLSelectElement).value).toBe('dark')
     expect([...(screen.getByLabelText('theme') as HTMLSelectElement).options].map((o) => o.textContent))
-      .toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'solarized light'])
+      .toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord', 'solarized light', 'github light'])
     fireEvent.change(select, { target: { value: 'dracula' } })
     expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', palette: 'dracula' })
     fireEvent.change(select, { target: { value: 'light' } })
@@ -96,7 +96,7 @@ describe('Shell', () => {
     localStorage.clear()
   })
 
-  it('account menu: page width, profile and the how-to doc', async () => {
+  it('account menu: page width, profile and the docs link', async () => {
     const reload = vi.fn()
     vi.stubGlobal('location', { ...loc, origin: 'http://sd', reload })
     shell({ ...me!, first_name: 'zed', last_name: 'Q' })
@@ -109,12 +109,7 @@ describe('Shell', () => {
     fireEvent.change(screen.getByLabelText('page width'), { target: { value: 'full' } })
     expect(document.documentElement.dataset.width).toBe('full')
     expect(localStorage.getItem('specdrop:width')).toBe('full')
-    fireEvent.click(screen.getByText('how to use specdrop'))
-    const help = screen.getByRole('dialog', { name: 'How to use specdrop' })
-    expect(help.querySelector('pre')!.textContent).toBe('curl -fsSL http://sd/install.sh | sh')
-    fireEvent.click(screen.getByText('close'))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getByTitle('ann@x.io'))
+    expect(screen.getByText('docs · how to use specdrop').getAttribute('href')).toBe('/docs')
     fireEvent.click(screen.getByText('profile'))
     await act(async () => { fireEvent.submit(screen.getByText('your profile').closest('form')!) })
     expect(fetch).toHaveBeenCalledWith('/api/users/u1', expect.objectContaining({ method: 'PATCH' }))

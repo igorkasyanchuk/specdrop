@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { Admin, Login, ProjectPage, Projects, Templates } from './pages.tsx'
+import { Admin, Docs, Login, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
 
@@ -50,24 +50,21 @@ describe('Projects', () => {
     { id: 'p2', title: '', tasks: 3, updated_at: when },
   ]
 
-  it('install block is open until the command is copied once', async () => {
-    localStorage.clear()
-    routes['GET /api/projects'] = rows
-    const r = render(<MeContext.Provider value={me}><Projects /></MeContext.Provider>)
-    await tick()
-    const block = () => r.container.querySelector('details.install') as HTMLDetailsElement
-    expect(block().open).toBe(true)
+  it('install block only while there are no projects', async () => {
+    routes['GET /api/projects'] = []
+    const r = await mount(<Projects />)
+    screen.getByText(/no projects yet/)
+    const block = r.container.querySelector('.install')!
+    within(block as HTMLElement).getByText('curl -fsSL http://sd/install.sh | sh')
     screen.getByText('~/.agents/skills')
-    await act(async () => { fireEvent.click(within(block()).getByText('copy')) })
-    expect(localStorage.getItem('specdrop:skill-copied')).toBe('1')
+    screen.getByText('~/.cursor/skills')
     r.unmount()
-    const again = render(<MeContext.Provider value={me}><Projects /></MeContext.Provider>)
-    await tick()
-    expect((again.container.querySelector('details.install') as HTMLDetailsElement).open).toBe(false)
-    localStorage.clear()
+    routes['GET /api/projects'] = rows
+    const again = await mount(<Projects />)
+    expect(again.container.querySelector('.install')).toBeNull()
   })
 
-  it('lists, filters, creates and deletes', async () => {
+  it('lists, filters, creates and links to settings', async () => {
     routes['GET /api/projects'] = rows
     routes['POST /api/projects'] = { id: 'new' }
     render(<MeContext.Provider value={me}><Projects /></MeContext.Provider>)
@@ -78,20 +75,14 @@ describe('Projects', () => {
     screen.getByText('Untitled project')
     screen.getByText('web app')
     expect(screen.getByText('Alpha').closest('a')!.getAttribute('href')).toBe('/p/p1')
-    screen.getByText('curl -fsSL http://sd/install.sh | sh')
+    expect(screen.getAllByText('settings').map((a) => a.getAttribute('href'))).toEqual(['/p/p1/settings', '/p/p2/settings'])
+    expect(screen.queryByText('delete')).toBeNull()
 
     fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: 'WEB' } })
     expect(screen.queryByText('Untitled project')).toBeNull()
     fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: 'zzz' } })
     screen.getByText('nothing matches.')
     fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: '' } })
-
-    fireEvent.click(screen.getAllByText('delete')[1])
-    screen.getByText('delete “Untitled project”?')
-    await confirmDelete('delete project')
-    expect(called('DELETE /api/projects/p2')).toHaveLength(1)
-    expect(screen.queryByText('Untitled project')).toBeNull()
-    screen.getByText('Alpha')
 
     await act(async () => { fireEvent.click(screen.getByText('+ new project')) })
     expect(loc.href).toBe('/p/new')
@@ -120,7 +111,7 @@ describe('ProjectPage', () => {
     screen.getByText('Loading…')
   })
 
-  it('edits with autosave, lists and deletes tasks, searches', async () => {
+  it('shows name and description, lists and deletes tasks, searches', async () => {
     routes['GET /api/projects/p1?q='] = data()
     routes['GET /api/projects/p1?q=zz'] = data([])
     routes['GET /api/templates'] = []
@@ -129,13 +120,10 @@ describe('ProjectPage', () => {
     screen.getByText('Untitled task')
     expect(screen.getByText('Do it').closest('a')!.getAttribute('href')).toBe('/t/t1')
 
-    fireEvent.change(screen.getByPlaceholderText('Untitled project'), { target: { value: '' } })
-    fireEvent.change(screen.getByDisplayValue('desc'), { target: { value: 'new desc' } })
-    screen.getByText('saving…')
-    expect(screen.getByText('Untitled project', { selector: '.crumb' }))
-    await tick(700)
-    expect(called('PUT /api/projects/p1')[0].body).toEqual({ title: '', description: 'new desc' })
-    screen.getByText('saved')
+    screen.getByText('Alpha', { selector: 'h1' })
+    screen.getByText('desc', { selector: '.description' })
+    expect(screen.getByText('settings').getAttribute('href')).toBe('/p/p1/settings')
+    expect(screen.queryByText('delete project')).toBeNull()
 
     fireEvent.click(screen.getAllByText('delete')[0])
     screen.getByText('delete “Do it”?')
@@ -183,9 +171,47 @@ describe('ProjectPage', () => {
     expect(called('GET /api/templates')).toHaveLength(1)
   })
 
+  it('untitled, no description', async () => {
+    routes['GET /api/projects/p1?q='] = { project: { id: 'p1', title: '', description: '' }, tasks: [] }
+    const r = await mount(<ProjectPage id="p1" />)
+    screen.getByText('Untitled project', { selector: 'h1 span' })
+    expect(r.container.querySelector('.description')).toBeNull()
+  })
+})
+
+describe('ProjectSettings', () => {
+  const project = { id: 'p1', title: 'Alpha', description: 'desc' }
+
+  it('404s a missing project, loads first, other errors are 500s', async () => {
+    routes['GET /api/projects/p1'] = new Fail(404, 'nope')
+    const r = render(<ProjectSettings id="p1" />)
+    screen.getByText('Loading…')
+    await tick()
+    screen.getByText(/no such project/)
+    r.unmount()
+    routes['GET /api/projects/p1'] = new Fail(500, 'boom')
+    await mount(<ProjectSettings id="p1" />)
+    screen.getByText('500')
+    screen.getByText(/boom/)
+  })
+
+  it('edits name and description with autosave', async () => {
+    routes['GET /api/projects/p1'] = { project, tasks: [] }
+    await mount(<ProjectSettings id="p1" />)
+    expect(screen.getByText('Alpha', { selector: '.crumb' }).getAttribute('href')).toBe('/p/p1')
+    fireEvent.change(screen.getByLabelText('name'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('description'), { target: { value: 'new desc' } })
+    screen.getByText('saving…')
+    screen.getByText('Untitled project', { selector: '.crumb' })
+    fireEvent.submit(screen.getByLabelText('name').closest('form')!)
+    await tick(700)
+    expect(called('PUT /api/projects/p1')[0].body).toEqual({ title: '', description: 'new desc' })
+    screen.getByText('saved')
+  })
+
   it('deletes the project', async () => {
-    routes['GET /api/projects/p1?q='] = data()
-    await mount(<ProjectPage id="p1" />)
+    routes['GET /api/projects/p1'] = { project, tasks: [] }
+    await mount(<ProjectSettings id="p1" />)
     fireEvent.click(screen.getByText('delete project'))
     screen.getByText('delete “Alpha”?')
     fireEvent.click(within(document.querySelector('dialog')!).getByText('cancel'))
@@ -194,6 +220,21 @@ describe('ProjectPage', () => {
     await confirmDelete('delete project')
     expect(called('DELETE /api/projects/p1')).toHaveLength(1)
     expect(loc.href).toBe('/')
+  })
+})
+
+describe('Docs', () => {
+  it('setup and how-to, log in link when logged out', async () => {
+    await mount(<Docs />, null)
+    screen.getByText('curl -fsSL http://sd/install.sh | sh')
+    screen.getByText('~/.cursor/skills')
+    screen.getByText('follow-ups')
+    expect(screen.getByText('log in →').getAttribute('href')).toBe('/login')
+  })
+
+  it('no log in link for users', async () => {
+    await mount(<Docs />)
+    expect(screen.queryByText('log in →')).toBeNull()
   })
 })
 

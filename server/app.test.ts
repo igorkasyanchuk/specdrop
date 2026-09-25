@@ -6,7 +6,7 @@ import path from 'node:path'
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'specdrop-'))
 Object.assign(process.env, {
   DATA_DIR, ADMIN_EMAIL: 'Root@x.dev', ADMIN_PASSWORD: 'rootpass1', SESSION_SECRET: 'test-secret',
-  MAX_FILE_MB: '0.001', MAX_TASK_MB: '0.002', MAX_BODY_KB: '4', MAX_RUNS: '3', MAX_ITEMS: '11',
+  MAX_FILE_MB: '0.001', MAX_TASK_MB: '0.002', MAX_BODY_KB: '4', MAX_RUNS: '3', MAX_ITEMS: '11', MAX_PROJECT_TASKS: '3', MAX_TASK_BLOCKS: '5',
 })
 delete process.env.PUBLIC_URL
 const { app } = await import('./app.ts')
@@ -282,6 +282,27 @@ test('runs: start, patch, validate', async () => {
   expect(runs[0]).toMatchObject({ summary: '', status: 'in_progress', finished_at: null })
 })
 
+test('agents create follow-up tasks in the task’s project', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: bob, body: { title: 'agent-made' } })).body.id
+  const src = (await j('POST', `/api/projects/${p}/tasks`, { cookie: bob })).body.id
+  const made = await j('POST', `/api/tasks/${src}/tasks`, { body: { title: ' Follow up ', text: '## Why\n- [ ] do it' }, headers: { host: 'a.dev' } })
+  expect(made.status).toBe(200)
+  expect(made.body.url).toBe(`http://a.dev/t/${made.body.id}`)
+  const t = db.prepare('select * from tasks where id = ?').get(made.body.id) as any
+  expect(t).toMatchObject({ project_id: p, user_id: bobId, title: 'Follow up', status: 'draft', template: 0 })
+  expect(JSON.parse(t.input).map((b: any) => b.type)).toEqual(['heading', 'checkListItem'])
+  expect(t.share_id).toMatch(/^[0-9a-f]{32}$/)
+  expect((await j('GET', `/api/projects/${p}`, { cookie: bob })).body.tasks).toHaveLength(2)
+  expect((await j('POST', `/api/tasks/${src}/tasks`, { body: { title: 1 } })).status).toBe(400)
+  expect((await j('POST', `/api/tasks/${src}/tasks`, { body: [] })).status).toBe(400)
+  expect(await j('POST', `/api/tasks/${src}/tasks`, { body: { text: 'a\nb\nc\nd\ne\nf' } })).toEqual({ status: 413, body: { error: 'Spec too long (5 blocks max)' } })
+  expect((await j('POST', `/api/tasks/${tplId}/tasks`, { body: {} })).status).toBe(404)
+  expect((await j('POST', `/api/tasks/${tplId}/tasks`, { cookie: root, body: {} })).body).toEqual({ error: 'Templates have no project' })
+  expect((await j('POST', '/api/tasks/missing/tasks', { body: {} })).status).toBe(404)
+  expect((await j('POST', `/api/tasks/${src}/tasks`, { body: {} })).status).toBe(200)
+  expect(await j('POST', `/api/tasks/${src}/tasks`, { body: {} })).toEqual({ status: 409, body: { error: 'Task limit reached (3 per project)' } })
+})
+
 test('run items: every kind, validation, multipart', async () => {
   const url = `/api/tasks/${taskId}/runs/${runId}/items`
   const ok = [
@@ -483,6 +504,7 @@ test('skill, install script, unknown routes, SPA fallback', async () => {
   expect(script).toContain('export SPECDROP_HOST=')
   expect(script).toContain('$HOME/.claude/skills')
   expect(script).toContain('$HOME/.agents/skills')
+  expect(script).toContain('$HOME/.cursor/skills')
   for (const host of ['x.dev$(id)', "x.dev'", 'x.dev`id`'])
     for (const url of ['/install.sh', '/skill/SKILL.md'])
       expect(await j('GET', url, { headers: { host } })).toEqual({ status: 400, body: { error: 'Bad host' } })
@@ -493,7 +515,8 @@ test('skill, install script, unknown routes, SPA fallback', async () => {
   const p = (await j('POST', '/api/projects', { cookie: root, body: {} })).body.id
   const pages: [string, number][] = [
     ['/', 200], ['/login', 200], ['/templates', 200], ['/admin', 200], ['/nope', 404], ['/a/b/c', 404],
-    [`/p/${p}`, 200], ['/p/missing', 404], [`/templates/${tplId}`, 200], ['/templates/orphan', 404],
+    [`/p/${p}`, 200], ['/p/missing', 404], [`/p/${p}/settings`, 200], ['/p/missing/settings', 404], ['/docs', 200],
+    [`/t/${taskId}/settings`, 404], [`/templates/${tplId}`, 200], ['/templates/orphan', 404],
   ]
   for (const [url, status] of pages) {
     const res = await call('GET', url)

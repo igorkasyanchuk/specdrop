@@ -7,7 +7,7 @@ Task specs for AI agents. A user writes a Notion-like spec (text, checklists, li
 ## Stack
 
 - **Server:** Node + Hono (`@hono/node-server`), built-in `node:sqlite`. It runs `.ts` directly through Node type stripping, so the server has no build step.
-- **Web:** Vite + React 19, BlockNote (Mantine UI) for the editor, `@xyflow/react` for diagrams, `react-markdown` + `remark-gfm` for output. No router: `web/main.tsx` switches on `location.pathname` (`/`, `/p/:id`, `/t/:id`, `/templates[/:id]`, `/admin`, `/login`).
+- **Web:** Vite + React 19, BlockNote (Mantine UI) for the editor, `@xyflow/react` for diagrams, `react-markdown` + `remark-gfm` for output. No router: `web/main.tsx` switches on `location.pathname` (`/`, `/p/:id[/settings]`, `/t/:id`, `/s/:id`, `/templates[/:id]`, `/admin`, `/docs` (public), `/login`).
 - Frontend packages are `devDependencies`, because they are bundled into `dist/` and pruned from the image.
 
 ## Layout
@@ -18,11 +18,11 @@ server/reset-password.ts  `npm run reset-password [-- email]`: new random passwo
 server/backup.ts       daily DB snapshot + uploads archive, optional S3 push (hand-rolled SigV4)
 server/app.ts          all routes, auth, uploads, static serving (exports `app` for tests)
 server/db.ts           schema + migrations, password hashing, first-boot bootstrap, task/run helpers
-server/markdown.ts     BlockNote JSON → Markdown for agents; shared Diagram/Task/Run types
+server/markdown.ts     BlockNote JSON → Markdown for agents, agent Markdown → blocks (`markdownToBlocks`); shared Diagram/Task/Run types
 server/*.test.ts, web/*.test.tsx   vitest; web/test-setup.ts holds jsdom polyfills
 web/main.tsx           router: loads /api/me, redirects to /login unless the page is a public /t/:id
 web/shell.tsx          page frame: logo + breadcrumbs, account menu, ⌘K search palette
-web/pages.tsx          Landing (logged-out /), Projects, ProjectPage (⋯ template menu), Templates, Admin dashboard, Login
+web/pages.tsx          Landing (logged-out /), Projects, ProjectPage (⋯ template menu), ProjectSettings (name, description, delete), Docs, Templates, Admin dashboard, Login
 web/task.tsx           task page: title/status, input editor, output runs, 5s polling
 web/editor.tsx         BlockNote setup, `modalBlock` (diagram + sketch blocks), slash menu items
 web/diagram.tsx        diagram editor/viewer, shapes, labelled edges, straighten, auto-layout, PNG export
@@ -30,7 +30,7 @@ web/sketch.tsx         freehand sketch editor/viewer (pen, line, arrow, box, ell
 web/api.ts, web/ui.tsx small helpers
 web/styles.css         design tokens: indie-terminal look, Geist + Geist Mono, one orange accent, light/dark
 public/                PWA manifest + icons (copied into dist/ by Vite)
-skill/specdrop/SKILL.md  agent skill, served at /skill/SKILL.md (with `{{DEFAULT_HOST}}` filled in from the serving host), installed by /install.sh into `~/.claude/skills` and `~/.agents/skills` (Codex, Cursor, other Agent Skills tools); the Projects page folds the install block once its command was copied (localStorage); server order: task link → `$SPECDROP_HOST` → `SPECDROP_HOST=` in the project's `.env` → that default
+skill/specdrop/SKILL.md  agent skill, served at /skill/SKILL.md (with `{{DEFAULT_HOST}}` filled in from the serving host), installed by /install.sh into `~/.claude/skills` (Claude Code reads only this one), `~/.agents/skills` (Codex, other Agent Skills tools) and `~/.cursor/skills` when `~/.cursor` exists; setup lives on `/docs`, the Projects page shows the install block only while there are no projects; server order: task link → `$SPECDROP_HOST` → `SPECDROP_HOST=` in the project's `.env` → that default
 ```
 
 ## Commands
@@ -61,7 +61,7 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 - `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
 - `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
 - Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Limits come from `MAX_FILE_MB` (default 10) and `MAX_TASK_MB` (default 100).
-- Everything writable through a task link is capped (constants at the top of `server/app.ts`, env overrides): JSON bodies `MAX_BODY_KB` (1024) via one `/api/*` `bodyLimit` that only lets multipart through at file size on the two upload routes; `MAX_RUNS` (100) and `MAX_ITEMS` (1000) per task.
+- Everything writable through a task link is capped (constants at the top of `server/app.ts`, env overrides): JSON bodies `MAX_BODY_KB` (1024) via one `/api/*` `bodyLimit` that only lets multipart through at file size on the two upload routes; `MAX_RUNS` (100) and `MAX_ITEMS` (1000) per task; `MAX_PROJECT_TASKS` (1000) per project and `MAX_TASK_BLOCKS` (2000, block JSON is ~20x the Markdown) per task for `POST /api/tasks/:id/tasks`.
 - The item cap is enforced inside the insert (`insert … select … where count < MAX_ITEMS`) so parallel posts can't pass it; a rejected multipart upload deletes its file.
 - Backups: `server/backup.ts`, checked every 10 min from `server/index.ts`, due every `BACKUP_HOURS` (24) since the last *fully successful* backup (`backups/last-ok` marker; deploys restart often, and failures retry on the next tick). `vacuum into` snapshot + `uploads/` → `DATA_DIR/backups/*.tar.gz` (written as `.part`, renamed when tar finishes), newest `BACKUP_KEEP` (3) kept, pushed to S3/R2/B2 when `BACKUP_S3_URL` is set (SigV4 signed by hand, no SDK; tested against the AWS reference vector). Restore steps are in the README.
 - SQLite: WAL + `busy_timeout = 5000` (set first) because during a deploy the old and new containers share the file for a few seconds. `server/index.ts` closes the server and DB on SIGTERM.
@@ -75,7 +75,7 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 - **Users:** email + password. Session is an HMAC-signed `sid` cookie `userId:stamp`, where the stamp is derived from the password hash, so changing a password ends the other sessions. The key is `SESSION_SECRET` or a random one in `DATA_DIR/session.secret`. Each user sees and edits only their own projects, tasks and templates; `owned()` in `server/app.ts` 404s anything else.
 - **Admins:** additionally manage users (`/api/users`) and see `/api/admin/stats`. An admin can't change their own role or delete themselves.
 - Upgrading a pre-users DB: bootstrap gives all existing tasks to the first admin and moves loose tasks into an "Inbox" project.
-- **Anyone with the task UUID:** can read the task and write output (runs, items, uploads), with no tokens. This is the product decision; don't add write tokens unless asked.
+- **Anyone with the task UUID:** can read the task, write output (runs, items, uploads) and add draft tasks to its project (`POST /api/tasks/:id/tasks`, `{title, text}` Markdown → blocks via `markdownToBlocks`, owned by the project owner), with no tokens. This is the product decision; don't add write tokens unless asked.
 - **Agent-facing Markdown:** available at `GET /api/tasks/:id/md` or `GET /t/:id` with a non-HTML `Accept`. `@mentions` (inline `mention` content `{id, title}`) become `[@title](<base>/t/<id>)` links, so they hand out that task's link too.
 - **Read-only share:** `tasks.share_id` (set on insert, backfilled on boot, not for templates), page `/s/:shareId`, `GET /api/share/:shareId`. The response replaces the task id with the share id (`/t/<id>` links become `/s/<shareId>`), turns mentions into plain text, and blanks mentioned ids and every `/t/`, `/api/tasks/`, `/files/` UUID link (other tasks' write keys); `/files/<shareId>/…` maps to the task's uploads. The task id must never reach a share viewer.
 

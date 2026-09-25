@@ -131,6 +131,35 @@ export function blocksToMarkdown(blocks: Block[], base = ''): string {
   return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
+// Agent-written Markdown → BlockNote blocks for tasks created over the API: headings, lists, checklists, fenced code,
+// quotes; everything else is a plain paragraph per line.
+// ponytail: line-based, no inline styles, links or nesting; use BlockNote's parser client-side if agents need more
+export function markdownToBlocks(md: string): Block[] {
+  const blocks: Block[] = []
+  const para = (type: string, text: string, props: Record<string, unknown> = {}) =>
+    blocks.push({ type, props, content: text ? [{ type: 'text', text, styles: {} }] : [], children: [] })
+  const lines = md.replace(/\r/g, '').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]
+    const fence = l.match(/^```\s*([\w+-]*)/)
+    if (fence) {
+      const code: string[] = []
+      while (++i < lines.length && !lines[i].startsWith('```')) code.push(lines[i])
+      para('codeBlock', code.join('\n'), { language: fence[1] || 'text' })
+      continue
+    }
+    let m
+    if (!l.trim()) continue
+    else if ((m = l.match(/^(#{1,6})\s+(.*)/))) para('heading', m[2], { level: Math.min(3, m[1].length) })
+    else if ((m = l.match(/^\s*[-*]\s+\[([ xX])\]\s*(.*)/))) para('checkListItem', m[2], { checked: m[1] !== ' ' })
+    else if ((m = l.match(/^\s*[-*]\s+(.*)/))) para('bulletListItem', m[1])
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))) para('numberedListItem', m[1])
+    else if ((m = l.match(/^>\s?(.*)/))) para('quote', m[1])
+    else para('paragraph', l)
+  }
+  return blocks
+}
+
 export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
   const api = `${base}/api/tasks/${task.id}`
   const lines = [
@@ -167,6 +196,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
     '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
+    '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project and returns \`{"id","url"}\`.`,
     '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB; `413` = too large, `409` = task has too many runs or items.',
   )
   return lines.join('\n') + '\n'

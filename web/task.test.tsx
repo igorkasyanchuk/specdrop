@@ -121,12 +121,24 @@ describe('TaskPage load', () => {
 })
 
 describe('TaskPage owner', () => {
+  it('the slash tip closes for every task', async () => {
+    localStorage.clear()
+    const r = await open()
+    fireEvent.click(screen.getByLabelText('Hide this tip'))
+    expect(screen.queryByText(/for blocks/)).toBeNull()
+    expect(localStorage.getItem('specdrop:slash-hint')).toBe('hidden')
+    r.unmount()
+    await open()
+    expect(screen.queryByText(/for blocks/)).toBeNull()
+    localStorage.clear()
+  })
+
   it('edits title, status and input with autosave', async () => {
     await open()
     expect(screen.getByText('Alpha').getAttribute('href')).toBe('/p/p1')
     screen.getByText('Fix bug', { selector: '.crumb' })
     screen.getByText('saved')
-    screen.getByText(/type/, { selector: 'p.hint' })
+    screen.getByText(/for blocks/)
     expect(screen.getByTestId('editor').dataset.editable).toBe('true')
 
     fireEvent.change(screen.getByDisplayValue('Fix bug'), { target: { value: '' } })
@@ -238,7 +250,7 @@ describe('TaskPage viewer and template', () => {
     screen.getByText('in progress')
     expect(screen.queryByRole('combobox')).toBeNull()
     expect(screen.queryByText('saved')).toBeNull()
-    expect(screen.queryByText(/type/, { selector: 'p.hint' })).toBeNull()
+    expect(screen.queryByText(/for blocks/)).toBeNull()
     expect(screen.getByTestId('editor').dataset.editable).toBe('false')
   })
 

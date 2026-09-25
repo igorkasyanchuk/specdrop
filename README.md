@@ -17,10 +17,12 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Type `@` in the spec to link another of your tasks; agents get it as a link they can read for context
 - Images in the spec and output open in a full-screen viewer (← →, thumbnail strip); output images show as a grid
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
+- Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - Templates: reusable specs (blocks + files); start a task from one via the ⋯ menu
 - Installable as an app (PWA)
-- Invite-only accounts (email + password), projects with tasks, breadcrumbs, ⌘K search
+- Invite-only accounts (email + password), projects with tasks and a settings page (name, description, delete), breadcrumbs, ⌘K search
+- Themes: system, light, dark, one dark, dracula, tokyo night, nord, solarized light, github light
 - Admins add users and see a stats dashboard
 
 ## Run
@@ -40,6 +42,7 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 | `MAX_FILE_MB` / `MAX_TASK_MB` | `10` / `100` | max size of one uploaded file / all files of one task |
 | `MAX_BODY_KB` | `1024` | max JSON request body (run summary, one output item, …) |
 | `MAX_RUNS` / `MAX_ITEMS` | `100` / `1000` | max runs per task / output items per task |
+| `MAX_PROJECT_TASKS` / `MAX_TASK_BLOCKS` | `1000` / `2000` | agents can't add tasks (`POST /api/tasks/:id/tasks`) to a project that has this many / with more blocks than this |
 | `BACKUP_HOURS` | `24` | how often to back up (DB snapshot + uploads as one `.tar.gz`); `0` turns backups off |
 | `BACKUP_KEEP` | `3` | archives kept in `DATA_DIR/backups` |
 | `BACKUP_S3_URL` | off | also push each archive here, path-style: `https://<account>.r2.cloudflarestorage.com/<bucket>/<prefix>` or `https://s3.<region>.amazonaws.com/<bucket>/<prefix>` |
@@ -65,13 +68,13 @@ New resource → this repo → Build pack **Dockerfile**, port `3000`. Add a per
 
 ## Agent skill
 
-On the home page there is a one-liner, or:
+The docs page (`/docs`, account menu → docs; shown on the home page until you have a project) has a one-liner, or:
 
 ```bash
 curl -fsSL https://HOST/install.sh | sh
 ```
 
-This puts [`skill/specdrop/SKILL.md`](skill/specdrop/SKILL.md) into `~/.claude/skills/specdrop` (Claude Code) and `~/.agents/skills/specdrop` (Codex, Cursor and other [Agent Skills](https://agentskills.io) tools; override with `CLAUDE_SKILLS_DIR` / `AGENTS_SKILLS_DIR`), with the server it was installed from as the default. The agent uses the server from the task link first; for a bare task ID it uses `$SPECDROP_HOST` (e.g. `export SPECDROP_HOST=https://specdrop.example.com`), then a `SPECDROP_HOST=` line in the project's `.env`, and then that default, so one installed skill works with several specdrop servers. Then tell your agent: *"Use the specdrop skill to do this task: https://HOST/t/…"* — the **Copy prompt for AI** button copies exactly that.
+This puts [`skill/specdrop/SKILL.md`](skill/specdrop/SKILL.md) into `~/.claude/skills/specdrop` (Claude Code, which doesn't read `~/.agents`), `~/.agents/skills/specdrop` (Codex and other [Agent Skills](https://agentskills.io) tools; override with `CLAUDE_SKILLS_DIR` / `AGENTS_SKILLS_DIR`) and, when `~/.cursor` exists, `~/.cursor/skills/specdrop` (Cursor), with the server it was installed from as the default. The agent uses the server from the task link first; for a bare task ID it uses `$SPECDROP_HOST` (e.g. `export SPECDROP_HOST=https://specdrop.example.com`), then a `SPECDROP_HOST=` line in the project's `.env`, and then that default, so one installed skill works with several specdrop servers. Then tell your agent: *"Use the specdrop skill to do this task: https://HOST/t/…"* — the **Copy prompt for AI** button copies exactly that.
 
 ## API
 
@@ -85,6 +88,7 @@ Public (anyone with the task id):
 | `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary}` |
 | `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x`; `link` items show at the top of their run |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
+| `POST /api/tasks/:id/tasks` | `{title, text}` (Markdown) → new draft task in the same project, same owner → `{id, url}` |
 | `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text) |
 
 Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id`, `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id`, `GET /api/search?q=`.

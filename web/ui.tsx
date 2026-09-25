@@ -253,7 +253,7 @@ export const SaveState = ({ state }: { state: 'saved' | 'saving' | 'error' }) =>
 // ponytail: stored per browser (localStorage), not on the account; move to the users table if it should follow you across devices
 export const THEMES = {
   system: '', light: 'light', dark: 'dark',
-  'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', 'solarized-light': 'light',
+  'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'solarized-light': 'light', 'github-light': 'light',
 } as const
 export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'

@@ -7,7 +7,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
-import { normalizeDiagram, taskToMarkdown } from './markdown.ts'
+import { markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
 import {
   UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, verifyPassword,
 } from './db.ts'
@@ -22,6 +22,8 @@ const MAX_TASK = Number(process.env.MAX_TASK_MB ?? 100) * MB
 const MAX_BODY = Number(process.env.MAX_BODY_KB ?? 1024) * 1024
 const MAX_RUNS = Number(process.env.MAX_RUNS ?? 100)
 const MAX_ITEMS = Number(process.env.MAX_ITEMS ?? 1000)
+const MAX_PROJECT_TASKS = Number(process.env.MAX_PROJECT_TASKS ?? 1000)
+const MAX_TASK_BLOCKS = Number(process.env.MAX_TASK_BLOCKS ?? 2000)
 const ROOT = path.resolve(import.meta.dirname, '..')
 const DIST = path.relative(process.cwd(), path.join(ROOT, 'dist'))
 
@@ -404,6 +406,26 @@ app.post('/api/tasks/:id/runs', async (c) => {
   return c.json({ id })
 })
 
+// Follow-up tasks from an agent: a new draft in the same project and for the same owner, who edits it on the web.
+// The count check sits inside the insert so parallel posts can't pass the cap.
+app.post('/api/tasks/:id/tasks', async (c) => {
+  const t = await task(c)
+  if (!t.project_id) return c.json({ error: 'Templates have no project' }, 400)
+  const { title, text } = await json<{ title?: unknown; text?: unknown }>(c)
+  if (title != null && typeof title !== 'string' || text != null && typeof text !== 'string') return c.json({ error: 'title and text must be strings' }, 400)
+  // short lines expand ~20x into block JSON: cap blocks, not just the body size
+  const blocks = markdownToBlocks(text ?? '')
+  if (blocks.length > MAX_TASK_BLOCKS) return c.json({ error: `Spec too long (${MAX_TASK_BLOCKS} blocks max)` }, 413)
+  const id = randomUUID()
+  const info = db.prepare(`insert into tasks (id, user_id, project_id, title, input, share_id, created_at, updated_at)
+    select ?, ?, ?, ?, ?, ?, ?, ? where (select count(*) from tasks where project_id = ?) < ?`)
+    .run(id, t.user_id, t.project_id, (title ?? '').trim().slice(0, 200), JSON.stringify(blocks),
+      randomUUID().replaceAll('-', ''), now(), now(), t.project_id, MAX_PROJECT_TASKS)
+  if (!info.changes) return c.json({ error: `Task limit reached (${MAX_PROJECT_TASKS} per project)` }, 409)
+  db.prepare('update projects set updated_at = ? where id = ?').run(now(), t.project_id)
+  return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
+})
+
 const run = (c: Context, taskId: string) => {
   const r = db.prepare('select * from runs where id = ? and task_id = ?').get(c.req.param('runId')!, taskId) as any
   if (!r) throw new HttpError(404, 'Run not found')
@@ -491,12 +513,15 @@ app.get('/install.sh', (c) => {
   return c.body(`#!/bin/sh
 set -e
 SKILL=$(curl -fsSL '${origin}/skill/SKILL.md')
-# Claude Code reads ~/.claude/skills; Codex, Cursor and other Agent Skills tools read ~/.agents/skills
-for DIR in "\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}" "\${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"; do
-  mkdir -p "$DIR/specdrop"
-  printf '%s\n' "$SKILL" > "$DIR/specdrop/SKILL.md"
-  echo "specdrop skill installed to $DIR/specdrop"
-done
+# Claude Code reads only ~/.claude/skills; Codex and other Agent Skills tools read ~/.agents/skills; Cursor reads ~/.cursor/skills
+put() {
+  mkdir -p "$1/specdrop"
+  printf '%s\n' "$SKILL" > "$1/specdrop/SKILL.md"
+  echo "specdrop skill installed to $1/specdrop"
+}
+put "\${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}"
+put "\${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
+if [ -d "$HOME/.cursor" ]; then put "$HOME/.cursor/skills"; fi
 echo 'Default server: ${origin}'
 echo 'Task links pick their own server; for bare task IDs on another server: export SPECDROP_HOST=https://your-host (or put that line in the project .env)'
 `)
@@ -521,11 +546,11 @@ app.use('/*', serveStatic({
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path
-  const m = p.match(/^\/(t|s|templates|p)\/([\w-]+)$/)
+  const m = p.match(/^\/(t|s|templates|p)\/([\w-]+)$/) ?? p.match(/^\/(p)\/([\w-]+)\/settings$/)
   const exists = (kind: string, id: string) => kind === 'p'
     ? !!db.prepare('select 1 from projects where id = ?').get(id)
     : kind === 's' ? !!shareTaskId(id) : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
-  const found = ['/', '/login', '/templates', '/admin'].includes(p) || (m && exists(m[1], m[2]))
+  const found = ['/', '/login', '/templates', '/admin', '/docs'].includes(p) || (m && exists(m[1], m[2]))
   const html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html>'
   c.header('cache-control', 'no-cache')
   return c.html(html, found ? 200 : 404)

@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TaskPage } from './task.tsx'
-import { Admin, Landing, Login, ProjectPage, Projects, Templates } from './pages.tsx'
+import { Admin, Docs, Landing, Login, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
 import { ErrorBoundary, ErrorPage, applyTheme } from './ui.tsx'
@@ -21,10 +21,13 @@ export function App() {
     const shared = match(/^\/s\/([\w-]+)$/)
     if (shared) return <TaskPage id={shared} share /> // public, read-only
     if (p === '/login') return <Login />
+    if (p === '/docs') return <Docs /> // public
     if (!me && p === '/') return <Landing />
     if (!me) { location.replace('/login'); return null }
     const project = match(/^\/p\/([\w-]+)$/)
     if (project) return <ProjectPage id={project} />
+    const settings = match(/^\/p\/([\w-]+)\/settings$/)
+    if (settings) return <ProjectSettings id={settings} />
     const template = match(/^\/templates\/([\w-]+)$/)
     if (template) return <TaskPage id={template} template />
     if (p === '/templates') return <Templates />

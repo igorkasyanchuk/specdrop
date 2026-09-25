@@ -94,6 +94,21 @@ curl -s -X PATCH $H/api/tasks/$ID/runs/$RUN -H 'content-type: application/json' 
 
 Use `"status":"failed"` with a summary of what blocked you if you could not complete it. Never leave a run `in_progress`.
 
+## Create follow-up tasks
+
+When the user asks you to create a specdrop task (or the work turns up something that deserves its own spec), add it to
+the same project as the task you were given. `text` is Markdown: `#` headings, `- [ ]` checklists, `-` / `1.` lists,
+`>` quotes and fenced code become editor blocks; other lines become paragraphs (no inline formatting or links).
+
+```bash
+jq -n --arg title "Add CSV import" --rawfile text spec.md '{title:$title,text:$text}' |
+  curl -s -X POST $H/api/tasks/$ID/tasks -H 'content-type: application/json' -d @-
+# → {"id":"<new id>","url":"$H/t/<new id>"}
+```
+
+The new task is a `draft` owned by the project's owner, who edits it on the web. Give the user its `url`, and post it
+as a `link` item if you have a run open. Don't start working on it unless asked. `409` = the project is full, `413` = the spec is too long (over 2000 blocks by default).
+
 ## Diagram format
 
 ```json

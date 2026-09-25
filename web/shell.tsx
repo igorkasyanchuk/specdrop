@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { api, installCommand } from './api.ts'
-import { CopyButton, Logo, PasswordDialog, Popover, ProfileDialog, fullName, getTheme, getWidth, setTheme, setWidth, THEMES } from './ui.tsx'
+import { api } from './api.ts'
+import { Logo, PasswordDialog, Popover, ProfileDialog, fullName, getTheme, getWidth, setTheme, setWidth, THEMES } from './ui.tsx'
 import type { Theme, Width } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
@@ -12,7 +12,7 @@ export type Crumb = { label: string; href?: string }
 export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; actions?: ReactNode; children: ReactNode }) {
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
-  const [dialog, setDialog] = useState<'password' | 'profile' | 'help' | null>(null)
+  const [dialog, setDialog] = useState<'password' | 'profile' | null>(null)
   const [theme, pickTheme] = useState(getTheme)
   const [width, pickWidth] = useState(getWidth)
 
@@ -59,7 +59,7 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
                   <option value="full">full screen</option>
                 </select>
               </label>
-              <button onClick={() => setDialog('help')}>how to use specdrop</button>
+              <a href="/docs">docs · how to use specdrop</a>
               <button onClick={() => setDialog('profile')}>profile</button>
               <button onClick={() => setDialog('password')}>change password</button>
               <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
@@ -71,33 +71,7 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
       {search && <SearchPalette onClose={() => setSearch(false)} />}
       {me && dialog === 'password' && <PasswordDialog userId={me.id} title="change your password" onClose={() => setDialog(null)} />}
       {me && dialog === 'profile' && <ProfileDialog user={me} title="your profile" onSaved={() => location.reload()} onClose={() => setDialog(null)} />}
-      {dialog === 'help' && <HelpDialog onClose={() => setDialog(null)} />}
     </main>
-  )
-}
-
-export function HelpDialog({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { ref.current?.showModal() }, [])
-  const install = installCommand()
-  return (
-    <dialog ref={ref} className="confirm help" aria-label="How to use specdrop" onCancel={(e) => { e.preventDefault(); onClose() }}
-      onClick={(e) => { if (e.target === ref.current) onClose() }}>
-      <p className="confirm-title plain">how to use specdrop</p>
-      <ol>
-        <li><b>install the agent skill</b> once per machine, for Claude Code, Codex, Cursor and other Agent Skills tools:
-          <pre>{install}</pre><CopyButton label="copy" text={install} /></li>
-        <li><b>make a project</b> for each app, repo or client, then <b>+ new task</b> in it.</li>
-        <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
-          <kbd>@</kbd> links another task, paste or drop screenshots and files, <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).</li>
-        <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
-          logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
-        <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.</li>
-      </ol>
-      <p className="confirm-body"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (⋯ in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); theme and page width (up to full screen) live in this menu. <kbd>⌘K</kbd> searches everything.</p>
-      <div className="confirm-actions"><button autoFocus onClick={onClose}>close</button></div>
-    </dialog>
   )
 }
 
