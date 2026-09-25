@@ -22,9 +22,9 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
-- Templates: reusable specs (blocks + files); start a task from one via the ⋯ menu
+- Templates: reusable specs (blocks + files); start a task from one in the + new task dialog
 - Installable as an app (PWA)
-- Invite-only accounts (email + password, first/last name), projects with tasks and a settings page (name, description, archive, delete), breadcrumbs, ⌘K search with each task's status
+- Invite-only accounts (email + password, first/last name), projects with tasks and a settings page (name, description, archive, delete), breadcrumbs, ⌘K search with each task's status and your last 3 visited tasks on top, an optional quick access bar in the header with every in-progress task (account menu)
 - **Archive** instead of delete: a task's `archived` status hides it from its project (toggle **archived (n)** to see those), an archived project moves to `/archived`. Nothing is removed and links keep working
 - Deleting a task, project or user removes its uploaded files too; on boot, files of tasks that no longer exist are cleaned up
 - Themes: system, light, dark, one dark, dracula, tokyo night, nord, solarized light, github light; page width normal, wide or full screen
@@ -45,6 +45,7 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 | `PUBLIC_URL` | from request headers | e.g. `https://specdrop.example.com`; used in links given to agents |
 | `DATA_DIR` | `/data` | SQLite DB + uploads — mount a volume here |
 | `MAX_FILE_MB` / `MAX_TASK_MB` | `10` / `100` | max size of one uploaded file / all files of one task |
+| `MAX_VIDEO_MB` | `50` | max size of one uploaded video (`video/*`) |
 | `MAX_BODY_KB` | `1024` | max JSON request body (run summary, one output item, …) |
 | `MAX_RUNS` / `MAX_ITEMS` | `100` / `1000` | max runs per task / output items per task |
 | `MAX_PROJECT_TASKS` / `MAX_TASK_BLOCKS` | `1000` / `2000` | agents can't add tasks (`POST /api/tasks/:id/tasks`) to a project that has this many / with more blocks than this |
@@ -91,7 +92,7 @@ Public (anyone with the task id):
 | `GET /api/tasks/:id` | task + runs as JSON |
 | `POST /api/tasks/:id/runs` | start run → `{id}` |
 | `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary}` |
-| `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x`; `link` items show at the top of their run |
+| `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x` (becomes `image`, `video` (plays inline) or `file`); `link` items show at the top of their run |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
 | `POST /api/tasks/:id/tasks` | `{title, text}` (Markdown) → new draft task in the same project, same owner → `{id, url}` |
 | `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text) |

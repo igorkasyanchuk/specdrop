@@ -188,6 +188,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"markdown","text":"## Result\\n..."}'`,
     `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"link","url":"https://github.com/o/r/pull/1","title":"PR"}'`,
     `curl -s -X POST ${api}/runs/<run>/items -F file=@screenshot.png`,
+    `curl -s -X POST ${api}/runs/<run>/items -F file=@demo.mp4 -F caption="Screen recording"   # video/* plays inline`,
     `# 3. finish: status done | failed`,
     `curl -s -X PATCH ${api}/runs/<run> -H 'content-type: application/json' -d '{"status":"done","summary":"One line summary"}'`,
     '```',
@@ -197,7 +198,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     `Full diagram format: ${base}/skill/SKILL.md`,
     '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
     '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project and returns \`{"id","url"}\`.`,
-    '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB; `413` = too large, `409` = task has too many runs or items.',
+    '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB, videos up to 50 MB; `413` = too large, `409` = task has too many runs or items.',
   )
   return lines.join('\n') + '\n'
 }

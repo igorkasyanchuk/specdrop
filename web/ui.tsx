@@ -284,5 +284,9 @@ export function setWidth(w: Width) {
   try { localStorage.setItem(WIDTH, w) } catch {}
   document.documentElement.dataset.width = w
 }
+// Quick access bar in the header (in-progress tasks), per browser; on by default.
+const QUICK = 'specdrop:quick'
+export function getQuick() { try { return localStorage.getItem(QUICK) !== 'off' } catch { return true } }
+export function setQuick(on: boolean) { try { localStorage.setItem(QUICK, on ? 'on' : 'off') } catch {} }
 const onTheme = (cb: () => void) => { addEventListener('themechange', cb); return () => removeEventListener('themechange', cb) }
 export const useColorScheme = () => useSyncExternalStore(onTheme, () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'))

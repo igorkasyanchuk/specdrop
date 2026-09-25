@@ -18,6 +18,7 @@ const SECRET = process.env.SESSION_SECRET || sessionSecret()
 // Limits: everything writable through a public task link is capped. Env overrides, defaults in the README.
 const MB = 1024 * 1024
 const MAX_FILE = Number(process.env.MAX_FILE_MB ?? 10) * MB
+const MAX_VIDEO = Number(process.env.MAX_VIDEO_MB ?? 50) * MB
 const MAX_TASK = Number(process.env.MAX_TASK_MB ?? 100) * MB
 const MAX_BODY = Number(process.env.MAX_BODY_KB ?? 1024) * 1024
 const MAX_RUNS = Number(process.env.MAX_RUNS ?? 100)
@@ -32,7 +33,7 @@ bootstrap(process.env.ADMIN_EMAIL ?? 'admin', PASSWORD)
 // archived: out of the project's list unless asked for; nothing is deleted
 const TASK_STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 const RUN_STATUSES = ['in_progress', 'done', 'failed']
-const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'diagram', 'html']
+const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'video', 'diagram', 'html']
 // Compared against when the email is unknown, so a miss costs the same scrypt as a hit.
 const DUMMY_HASH = hashPassword(randomUUID())
 
@@ -57,15 +58,25 @@ const uploadSizes = (): Record<string, number> => Object.fromEntries(fs.readdirS
 const CONTENT = `coalesce((select sum(length(cast(t.input as blob))) from tasks t where t.user_id = u.id), 0) +
   coalesce((select sum(length(cast(i.data as blob))) from items i join runs r on r.id = i.run_id join tasks t on t.id = r.task_id where t.user_id = u.id), 0)`
 
+// curl -F sends videos as application/octet-stream: the extension says what they are
+const VIDEO_EXT: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' }
+const mimeOf = (f: File) => {
+  if (f.type && f.type !== 'application/octet-stream') return f.type
+  return VIDEO_EXT[f.name.split('.').pop()!.toLowerCase()] ?? f.type
+}
+
 async function saveFile(taskId: string, file: File) {
-  if (file.size > MAX_FILE) throw new HttpError(413, `File larger than ${MAX_FILE / 1024 / 1024}MB`)
+  const mime = mimeOf(file)
+  // ponytail: the type is the caller's word, so a non-video named .mp4 gets the video limit; MAX_TASK still caps the task
+  const max = mime.startsWith('video/') ? MAX_VIDEO : MAX_FILE
+  if (file.size > max) throw new HttpError(413, `File larger than ${max / MB}MB`)
   const dir = path.join(UPLOADS, taskId)
   if (dirSize(dir) + file.size > MAX_TASK) throw new HttpError(413, 'Task storage quota exceeded')
   const id = randomUUID()
   const name = (file.name || 'file').replace(/[^\w.-]+/g, '_').slice(-100).replace(/^\.+/, '_')
   fs.mkdirSync(path.join(dir, id), { recursive: true })
   fs.writeFileSync(path.join(dir, id, name), Buffer.from(await file.arrayBuffer()))
-  return { url: `/files/${taskId}/${id}/${name}`, name: file.name || name, size: file.size, mime: file.type }
+  return { url: `/files/${taskId}/${id}/${name}`, name: file.name || name, size: file.size, mime }
 }
 
 const baseUrl = (c: Context) => {
@@ -132,7 +143,7 @@ app.use('*', secureHeaders({ xFrameOptions: 'DENY', crossOriginResourcePolicy: f
 // Multipart uploads to the two file routes may carry a file; every other API body is small JSON.
 const UPLOAD_ROUTE = /^\/api\/tasks\/[^/]+\/(files|runs\/[^/]+\/items)$/
 const tooLarge = (c: Context) => c.json({ error: 'Request body too large' }, 413)
-const fileBody = bodyLimit({ maxSize: MAX_FILE + 64 * 1024, onError: tooLarge })
+const fileBody = bodyLimit({ maxSize: Math.max(MAX_FILE, MAX_VIDEO) + 64 * 1024, onError: tooLarge })
 const jsonBody = bodyLimit({ maxSize: MAX_BODY, onError: tooLarge })
 app.use('/api/*', (c, next) =>
   (UPLOAD_ROUTE.test(c.req.path) && c.req.header('content-type')?.startsWith('multipart/') ? fileBody : jsonBody)(c, next))
@@ -330,17 +341,26 @@ app.post('/api/templates', auth, (c) => {
 })
 
 // ---------- search (⌘K): your projects, tasks, templates; recent first when q is empty ----------
+// recent=<ids>: the tasks last visited in this browser, listed first in that order
 app.get('/api/search', auth, (c) => {
   const q = `%${(c.req.query('q') ?? '').trim()}%`
   const uid = me(c).id
+  const ids = (c.req.query('recent') ?? '').split(',').filter(Boolean).slice(0, 3)
+  const one = db.prepare(`select t.id, t.title, p.title as sub, 'task' as type, t.status, 1 as recent
+    from tasks t join projects p on p.id = t.project_id where t.id = ? and t.user_id = ? and t.template = 0 and t.title like ?`)
+  const recent = ids.map((id) => one.get(id, uid, q)).filter(Boolean) as { id: string }[]
   const projects = db.prepare(`select id, title, description as sub, 'project' as type, case archived when 1 then 'archived' end as status from projects
     where user_id = ? and (title like ? or description like ?) order by updated_at desc limit 6`).all(uid, q, q)
   const tasks = db.prepare(`select t.id, t.title, p.title as sub, case t.template when 1 then 'template' else 'task' end as type,
     case t.template when 1 then null else t.status end as status
     from tasks t left join projects p on p.id = t.project_id
-    where t.user_id = ? and t.title like ? order by t.updated_at desc limit 12`).all(uid, q)
-  return c.json([...projects, ...tasks])
+    where t.user_id = ? and t.title like ? order by t.updated_at desc limit 12`).all(uid, q) as { id: string }[]
+  return c.json([...recent, ...projects, ...tasks.filter((t) => !recent.some((r) => r.id === t.id))])
 })
+
+// header quick access: every task an agent is working on right now
+app.get('/api/active', auth, (c) => c.json(db.prepare(`select id, title from tasks
+  where user_id = ? and template = 0 and status = 'in_progress' order by updated_at desc limit 20`).all(me(c).id)))
 
 // ---------- task edits (owner) ----------
 app.put('/api/tasks/:id', auth, async (c) => {
@@ -472,12 +492,12 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
     const body = await c.req.parseBody()
     if (!(body.file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
     data = await saveFile(t.id, body.file)
-    kind = String(data.mime).startsWith('image/') ? 'image' : 'file'
+    kind = (['image', 'video'].find((k) => String(data.mime).startsWith(`${k}/`))) ?? 'file'
     if (typeof body.caption === 'string') data.caption = body.caption
   } else {
     ;({ kind, ...data } = await json<{ kind: string }>(c))
     if (!ITEM_KINDS.includes(kind)) return c.json({ error: `kind must be one of ${ITEM_KINDS}` }, 400)
-    if ((kind === 'link' || kind === 'file' || kind === 'image') && !/^(https?:\/\/|\/files\/)/.test(String(data.url)))
+    if (['link', 'file', 'image', 'video'].includes(kind) && !/^(https?:\/\/|\/files\/)/.test(String(data.url)))
       return c.json({ error: 'url must be http(s)' }, 400)
     if (kind === 'diagram') {
       const d = normalizeDiagram(data.diagram)

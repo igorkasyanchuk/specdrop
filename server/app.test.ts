@@ -243,6 +243,23 @@ test('search', async () => {
   expect(all.find((r: any) => r.id === taskId).status).toBe('ready')
   expect(all.find((r: any) => r.id === tplId).status).toBeNull()
   expect(all.find((r: any) => r.id === project).status).toBeNull()
+
+  // recent: last visited tasks first, in order; templates, unknown and other people's ids dropped; no duplicates
+  const recent = (await j('GET', `/api/search?recent=${tplId},missing,${taskId}`, { cookie: root })).body
+  expect(recent[0]).toMatchObject({ id: taskId, type: 'task', recent: 1, sub: 'Alpha 2' })
+  expect(recent.filter((r: any) => r.id === taskId)).toHaveLength(1)
+  expect(recent.find((r: any) => r.id === tplId).recent).toBeUndefined()
+  expect((await j('GET', `/api/search?q=zzz&recent=${taskId}`, { cookie: root })).body).toEqual([])
+  expect((await j('GET', `/api/search?recent=${taskId}`, { cookie: bob })).body.map((r: any) => r.id)).not.toContain(taskId)
+})
+
+test('active: in-progress tasks of the signed-in user', async () => {
+  expect((await j('GET', '/api/active')).status).toBe(401)
+  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([])
+  await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'in_progress' } })
+  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([{ id: taskId, title: 'Fix login' }])
+  expect((await j('GET', '/api/active', { cookie: bob })).body).toEqual([])
+  await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'ready' } })
 })
 
 test('archive: tasks by status, projects by flag; nothing is deleted', async () => {
@@ -431,6 +448,23 @@ test('uploads: missing field, size limit, task quota', async () => {
   expect((await j('POST', url, { body: form('b.bin', 900) })).status).toBe(200)
   expect((await j('POST', url, { body: form('c.bin', 900) })).body.error).toBe('Task storage quota exceeded')
   expect((await j('POST', '/api/tasks/missing/files', { body: form('a', 1) })).status).toBe(404)
+})
+
+test('videos: own size limit, type from the extension, video items', async () => {
+  const t = (await j('POST', `/api/projects/${project}/tasks`, { cookie: root })).body.id
+  const up = await j('POST', `/api/tasks/${t}/files`, { body: form('clip.MP4', 1100) }) // over MAX_FILE, under MAX_VIDEO
+  expect(up).toMatchObject({ status: 200, body: { name: 'clip.MP4', mime: 'video/mp4' } })
+  expect((await j('POST', `/api/tasks/${t}/files`, { body: form('x.bin', 1100) })).status).toBe(413)
+  const run = (await j('POST', `/api/tasks/${t}/runs`)).body.id
+  const url = `/api/tasks/${t}/runs/${run}/items`
+  const vid = await j('POST', url, { body: form('rec.webm', 10, 'video/webm', 'Recording') })
+  expect(vid.body).toMatchObject({ kind: 'video', mime: 'video/webm', caption: 'Recording' })
+  expect((await j('POST', url, { body: { kind: 'video', url: up.body.url } })).body.kind).toBe('video')
+  expect((await j('POST', url, { body: { kind: 'video', url: 'data:video/mp4,x' } })).status).toBe(400)
+  const served = await call('GET', up.body.url, { headers: { range: 'bytes=0-9' } })
+  expect(served.status).toBe(206) // seeking needs ranges
+  expect(served.headers.get('content-type')).toBe('video/mp4')
+  await j('DELETE', `/api/tasks/${t}`, { cookie: root })
 })
 
 test('/files 404, traversal and headers', async () => {

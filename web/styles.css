@@ -199,7 +199,13 @@ a.crumb:hover { color: var(--accent); }
 .crumb.current { color: var(--ink); }
 .search-btn { color: var(--soft); }
 .search-btn kbd { margin-left: 4px; }
-@media (max-width: 640px) { .search-btn kbd, .crumbs li:not(:last-child) { display: none; } }
+/* quick access bar: in-progress tasks, centered between the crumbs and the page actions */
+.quick { display: flex; gap: 6px; min-width: 0; max-width: 50%; overflow-x: auto; scrollbar-width: none; font: 12px var(--mono); }
+.quick a { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 22ch; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--soft); text-decoration: none; white-space: nowrap; }
+.quick a span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.quick a:hover, .quick a[aria-current] { color: var(--ink); border-color: var(--accent); }
+.quick .status { flex: none; }
+@media (max-width: 640px) { .search-btn kbd, .quick, .crumbs li:not(:last-child) { display: none; } }
 .account > button { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-weight: 600; background: var(--surface); }
 .menu-pop > p.menu-head:first-child::before { content: ''; }
 
@@ -296,6 +302,12 @@ button.danger:hover:not(:disabled) { background: var(--ink); border-color: var(-
 .menu-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; padding: 7px 10px 3px; border-top: 1px dashed var(--line); font: 13px var(--mono); color: var(--soft); }
 .menu-row select { padding: 3px 6px; }
 .template-tag { margin: 0 0 10px; color: var(--accent); }
+dialog.confirm.new-task { padding: 0; }
+.new-task-body { padding: 20px; }
+.new-task .choices { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.new-task .choices button { text-align: left; }
+.new-task .choices .section-label { margin: 10px 0 0; }
+.new-task .confirm-actions { justify-content: space-between; }
 
 /* 404 / 500 */
 .error-page .error-code { font: 700 clamp(88px, 18vw, 160px)/1 var(--mono); letter-spacing: -0.06em; margin: 8vh 0 12px; color: var(--ink); }
@@ -360,7 +372,9 @@ a.btn.primary:hover { background: var(--ink); border-color: var(--ink); color: v
 .out-image { margin: 0; min-width: 0; }
 .out-image .thumb { display: block; width: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; cursor: zoom-in; background: var(--surface); }
 .out-image img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
-.out-image figcaption { font: 12px var(--mono); color: var(--soft); margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-video { margin: 0; }
+.out-video video { display: block; width: 100%; max-height: 70vh; border: 1px solid var(--line); border-radius: 6px; background: #000; }
+.out-video figcaption, .out-image figcaption { font: 12px var(--mono); color: var(--soft); margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-wrap [data-content-type='image'] img { cursor: zoom-in; }
 /* a pasted screenshot previews small until resized by hand (then BlockNote sets width); the viewer shows it full */
 .editor-wrap [data-content-type='image'] img.bn-visual-media:not([width]) { max-height: 320px; width: auto; max-width: 100%; }

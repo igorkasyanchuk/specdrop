@@ -144,31 +144,45 @@ describe('ProjectPage', () => {
     routes['GET /api/projects/p1?q='] = data()
     routes['GET /api/templates'] = [{ id: 'tp1', title: 'Bug' }, { id: 'tp2', title: '' }]
     routes['POST /api/projects/p1/tasks'] = { id: 'n1' }
-    await mount(<ProjectPage id="p1" />)
+    const r = await mount(<ProjectPage id="p1" />)
+    expect(screen.queryByTitle('More options')).toBeNull() // templates live only in the new-task dialog
     await act(async () => { fireEvent.click(screen.getByText('+ new task')) })
+    expect(called('POST /api/projects/p1/tasks')).toHaveLength(0)
+    let dlg = screen.getByRole('dialog', { name: 'New task' })
+    within(dlg).getByText('Untitled template')
+    expect(within(dlg).getByText('manage templates →').getAttribute('href')).toBe('/templates')
+    await act(async () => { fireEvent.click(within(dlg).getByText('blank task')) })
     expect(called('POST /api/projects/p1/tasks')[0].body).toBeUndefined()
     expect(loc.href).toBe('/t/n1')
+    expect((within(dlg).getByText('Bug') as HTMLButtonElement).disabled).toBe(true) // one create at a time
+    r.unmount()
 
-    fireEvent.click(screen.getByTitle('More options'))
-    await tick()
-    screen.getByText('Untitled template')
-    expect(screen.getByText('manage templates →').getAttribute('href')).toBe('/templates')
-    await act(async () => { fireEvent.click(screen.getByText('Bug')) })
+    await mount(<ProjectPage id="p1" />)
+    await act(async () => { fireEvent.click(screen.getByText('+ new task')) })
+    dlg = screen.getByRole('dialog', { name: 'New task' })
+    await act(async () => { fireEvent.click(within(dlg).getByText('Bug')) })
     expect(called('POST /api/projects/p1/tasks')[1].body).toMatchObject({ template: 'tp1' })
   })
 
-  it('template menu: loading, empty on error', async () => {
+  it('new-task dialog: loading, empty on error, failed create re-enables, cancel closes', async () => {
     routes['GET /api/projects/p1?q='] = data()
     let fail!: () => void
     routes['GET /api/templates'] = () => new Promise((_, rej) => { fail = () => rej(new Error('x')) })
+    routes['POST /api/projects/p1/tasks'] = new Fail(409, 'full')
     await mount(<ProjectPage id="p1" />)
     expect(called('GET /api/templates')).toHaveLength(0)
-    fireEvent.click(screen.getByTitle('More options'))
+    fireEvent.click(screen.getByText('+ new task'))
     screen.getByText('loading…')
     await act(async () => fail())
     screen.getByText('no templates yet')
-    fireEvent.click(screen.getByTitle('More options'))
-    expect(called('GET /api/templates')).toHaveLength(1)
+    await act(async () => { fireEvent.click(screen.getByText('blank task')) })
+    expect((screen.getByText('blank task') as HTMLButtonElement).disabled).toBe(false)
+    expect(loc.href).toBe('')
+    fireEvent.click(screen.getByText('cancel'))
+    expect(screen.queryByRole('dialog', { name: 'New task' })).toBeNull()
+    fireEvent.click(screen.getByText('+ new task'))
+    fireEvent.click(screen.getByRole('dialog', { name: 'New task' })) // backdrop
+    expect(screen.queryByRole('dialog', { name: 'New task' })).toBeNull()
   })
 
   it('untitled, no description', async () => {

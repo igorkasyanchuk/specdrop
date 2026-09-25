@@ -1,8 +1,8 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { api, createTask, fmtDate, installCommand, taskLink } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
-import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, fullName, useAutosave } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, ProfileDialog, SaveState, Status, fullName, useAutosave } from './ui.tsx'
 
 type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number }
 
@@ -120,6 +120,7 @@ type ProjectData = { project: { id: string; title: string; description: string; 
 export function ProjectPage({ id }: { id: string }) {
   const [q, setQ] = useState('')
   const [showArchived, setShowArchived] = useState(false)
+  const [newTask, setNewTask] = useState(false)
   const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
   const [askDelete, dialog] = useDelete('task', 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
@@ -139,8 +140,7 @@ export function ProjectPage({ id }: { id: string }) {
       {!!project.archived && <p className="eyebrow template-tag">archived project · unarchive it in settings or on the archived page</p>}
       <header className="task-head">
         <h1>{project.title || <span className="muted">Untitled project</span>}</h1>
-        <button className="primary" onClick={() => createTask(id)}>+ new task</button>
-        <TemplateMenu projectId={id} />
+        <button className="primary" onClick={() => setNewTask(true)}>+ new task</button>
         <a className="btn" href={`/p/${id}/settings`}>settings</a>
       </header>
       {project.description && <p className="description">{project.description}</p>}
@@ -149,7 +149,7 @@ export function ProjectPage({ id }: { id: string }) {
         {(!!archivedCount || showArchived) && <button className={`lock${showArchived ? ' on' : ''}`} aria-pressed={showArchived}
           onClick={() => setShowArchived(!showArchived)} title="Show archived tasks in the list">archived ({archivedCount})</button>}
       </div>
-      {!tasks.length ? <p className="empty">{q ? 'nothing matches.' : archivedCount ? 'every task here is archived.' : 'no tasks yet — hit “new task” or start from a template (⋯).'}</p> : (
+      {!tasks.length ? <p className="empty">{q ? 'nothing matches.' : archivedCount ? 'every task here is archived.' : 'no tasks yet — hit “new task” to start blank or from a template.'}</p> : (
         <Rows rows={tasks} noun="task" href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
           actions={(r) => <>
             <CopyButton label="copy link" text={taskLink(r.id)} />
@@ -159,6 +159,7 @@ export function ProjectPage({ id }: { id: string }) {
           </>} />
       )}
       {dialog}
+      {newTask && <NewTaskDialog projectId={id} onClose={() => setNewTask(false)} />}
     </Shell>
   )
 }
@@ -207,17 +208,32 @@ export function ProjectSettings({ id }: { id: string }) {
   )
 }
 
-function TemplateMenu({ projectId }: { projectId: string }) {
+// + new task: blank or from one of your templates
+function NewTaskDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
   const [templates, setTemplates] = useState<Row[] | null>(null)
-  const load = (open: boolean) => { if (open) api<Row[]>('/api/templates').then(setTemplates).catch(() => setTemplates([])) }
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { ref.current?.showModal(); api<Row[]>('/api/templates').then(setTemplates).catch(() => setTemplates([])) }, [])
+  const create = (template?: string) => { setBusy(true); createTask(projectId, template).catch(() => setBusy(false)) }
   return (
-    <Popover label="⋯" title="More options" onToggle={load}>
-      <p className="menu-head">create from template</p>
-      {templates === null ? <p className="menu-note">loading…</p>
-        : templates.length === 0 ? <p className="menu-note">no templates yet</p>
-        : templates.map((t) => <button key={t.id} role="menuitem" onClick={() => createTask(projectId, t.id)}>{t.title || 'Untitled template'}</button>)}
-      <a href="/templates" role="menuitem">manage templates →</a>
-    </Popover>
+    <dialog ref={ref} className="confirm new-task" aria-label="New task" onCancel={(e) => { e.preventDefault(); onClose() }}
+      onClick={(e) => { if (e.target === ref.current) onClose() }}>
+      {/* the dialog has no padding of its own, so only a backdrop click targets it */}
+      <div className="new-task-body">
+      <p className="confirm-title plain">new task</p>
+      <div className="choices">
+        <button autoFocus className="primary" disabled={busy} onClick={() => create()}>blank task</button>
+        <p className="eyebrow section-label">from a template</p>
+        {templates === null ? <p className="menu-note">loading…</p>
+          : templates.length === 0 ? <p className="menu-note">no templates yet</p>
+          : templates.map((t) => <button key={t.id} disabled={busy} onClick={() => create(t.id)}>{t.title || 'Untitled template'}</button>)}
+      </div>
+      <div className="confirm-actions">
+        <a className="btn" href="/templates">manage templates →</a>
+        <button onClick={onClose}>cancel</button>
+      </div>
+      </div>
+    </dialog>
   )
 }
 
@@ -244,8 +260,8 @@ export function Docs() {
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you turn on <b>archived</b>;
           an archived project moves to <b>projects → archived</b>. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
       </ol>
-      <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (⋯ in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); theme and page width (up to full screen) live in the account menu. <kbd>⌘K</kbd> searches everything.</p>
+      <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
+        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); theme, page width (up to full screen) and the quick access bar (your in-progress tasks, centered in the header) live in the account menu. <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
     </Shell>
   )
@@ -267,7 +283,7 @@ export function Templates() {
         <h1>templates</h1>
         <button className="primary" onClick={create}>+ new template</button>
       </header>
-      <p className="hint">Start a task from a template with the ⋯ button in any project.</p>
+      <p className="hint">Start a task from a template with + new task in any project.</p>
       <Search q={q} setQ={setQ} noun="templates" />
       {rows === undefined ? <p className="muted">Loading…</p> : !rows?.length ? (
         <p className="empty">{q ? 'nothing matches.' : 'no templates yet — create one with the blocks you reuse (checklists, sections, diagrams).'}</p>

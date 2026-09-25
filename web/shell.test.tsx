@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { MeContext, SearchPalette, Shell } from './shell.tsx'
+import { MeContext, SearchPalette, Shell, recentTasks, visitTask } from './shell.tsx'
 import type { Me } from './shell.tsx'
 
 const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
@@ -16,7 +16,7 @@ const loc = { href: '', pathname: '/' }
 beforeEach(() => {
   loc.href = ''
   vi.stubGlobal('location', loc)
-  fetch = vi.fn(async (url: string) => url.startsWith('/api/search') ? res(url.endsWith('q=zzz') ? [] : hits) : res({}))
+  fetch = vi.fn(async (url: string) => url.startsWith('/api/search') ? res(url.includes('q=zzz&') ? [] : hits) : res({}))
   vi.stubGlobal('fetch', fetch)
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
@@ -117,6 +117,38 @@ describe('Shell', () => {
     localStorage.clear()
   })
 
+  it('quick access bar: in-progress tasks in the header, toggled in the account menu', async () => {
+    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [{ id: 'a1', title: 'Deploy' }, { id: 'a2', title: '' }] : {}))
+    loc.pathname = '/t/a1'
+    shell()
+    await act(async () => {})
+    const bar = screen.getByLabelText('In-progress tasks')
+    expect(screen.getByText('Deploy').closest('a')!.getAttribute('href')).toBe('/t/a1')
+    expect(screen.getByText('Deploy').closest('a')!.getAttribute('aria-current')).toBe('page')
+    screen.getByText('Untitled task')
+    expect(bar.querySelectorAll('a')).toHaveLength(2)
+    fireEvent.click(screen.getByTitle('ann@x.io'))
+    const toggle = screen.getByLabelText('quick access bar') as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+    fireEvent.click(toggle)
+    expect(screen.queryByLabelText('In-progress tasks')).toBeNull()
+    expect(localStorage.getItem('specdrop:quick')).toBe('off')
+    fireEvent.click(screen.getByLabelText('quick access bar'))
+    expect(localStorage.getItem('specdrop:quick')).toBe('on')
+    loc.pathname = '/'
+    localStorage.clear()
+  })
+
+  it('quick access bar: empty state; no bar when logged out', async () => {
+    fetch.mockImplementation(async () => res([]))
+    shell()
+    await act(async () => {})
+    screen.getByText('nothing in progress')
+    fetch.mockClear()
+    shell(null)
+    expect(fetch).not.toHaveBeenCalledWith('/api/active', expect.anything())
+  })
+
   it('non-admin sees no admin link', () => {
     shell({ ...me!, admin: 0 })
     fireEvent.click(screen.getByTitle('ann@x.io'))
@@ -135,7 +167,7 @@ describe('SearchPalette', () => {
 
   it('loads immediately, then debounces queries', async () => {
     const { input } = await open()
-    expect(fetch).toHaveBeenCalledWith('/api/search?q=', expect.anything())
+    expect(fetch).toHaveBeenCalledWith('/api/search?q=&recent=', expect.anything())
     expect(screen.getAllByRole('option')).toHaveLength(3)
     screen.getByText('Untitled task')
     expect(screen.getByLabelText('in progress').className).toBe('status status-in_progress') // status dot, tasks only
@@ -147,6 +179,22 @@ describe('SearchPalette', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(20) })
     expect(fetch).toHaveBeenCalledTimes(2)
     screen.getByText('nothing matches “zzz”')
+  })
+
+  it('last 3 visited tasks go to the server and lead the list as recent', async () => {
+    for (const id of ['a', 'b', 'c', 'b', 'd']) visitTask(id)
+    expect(recentTasks()).toEqual(['d', 'b', 'c'])
+    fetch.mockImplementation(async () => res([{ id: 'd', title: 'Last', sub: 'P', type: 'task', status: 'done', recent: 1 }, ...hits]))
+    await open()
+    expect(fetch).toHaveBeenCalledWith('/api/search?q=&recent=d%2Cb%2Cc', expect.anything())
+    expect(screen.getAllByRole('option')[0].textContent).toMatch(/^recent.*Last/)
+    localStorage.setItem('specdrop:recent', '{"x":1}')
+    expect(recentTasks()).toEqual([])
+    localStorage.setItem('specdrop:recent', '[1,"ok"]')
+    expect(recentTasks()).toEqual(['ok'])
+    localStorage.setItem('specdrop:recent', 'nope')
+    expect(recentTasks()).toEqual([])
+    localStorage.clear()
   })
 
   it('keyboard moves and opens hits', async () => {

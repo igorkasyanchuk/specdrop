@@ -69,7 +69,7 @@ Item kinds (JSON body, `content-type: application/json`):
 | `diagram` | `diagram` (see below) | architecture / flow of what you built |
 | `html` | `html`, `title` | self-contained HTML page (report, mockup), rendered in a sandboxed iframe |
 
-Files (screenshots, builds, reports) — multipart upload, becomes an `image` or `file` item:
+Files (screenshots, screen recordings, builds, reports) — multipart upload, becomes an `image`, `video` (plays inline) or `file` item:
 
 ```bash
 curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -F file=@screenshot.png -F caption="Login page"

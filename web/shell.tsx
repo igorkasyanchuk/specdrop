@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api.ts'
-import { Logo, PasswordDialog, Popover, ProfileDialog, fullName, getTheme, getWidth, setTheme, setWidth, THEMES } from './ui.tsx'
+import { Logo, PasswordDialog, Popover, ProfileDialog, fullName, getQuick, getTheme, getWidth, setQuick, setTheme, setWidth, THEMES } from './ui.tsx'
 import type { Theme, Width } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
@@ -15,6 +15,7 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
   const [dialog, setDialog] = useState<'password' | 'profile' | null>(null)
   const [theme, pickTheme] = useState(getTheme)
   const [width, pickWidth] = useState(getWidth)
+  const [quick, pickQuick] = useState(getQuick)
 
   useEffect(() => {
     if (!me) return
@@ -38,6 +39,8 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
           ))}
         </ol>
         <span className="grow" />
+        {me && quick && <QuickAccess />}
+        <span className="grow" />
         {actions}
         {me && (
           <>
@@ -59,6 +62,9 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
                   <option value="full">full screen</option>
                 </select>
               </label>
+              <label className="menu-row">quick access bar
+                <input type="checkbox" checked={quick} onChange={(e) => { setQuick(e.target.checked); pickQuick(e.target.checked) }} />
+              </label>
               <a href="/docs">docs · how to use specdrop</a>
               <button onClick={() => setDialog('profile')}>profile</button>
               <button onClick={() => setDialog('password')}>change password</button>
@@ -75,7 +81,37 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
   )
 }
 
-type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template'; status?: string | null }
+// center of the header: one click to any task an agent is working on (account menu → quick access bar)
+function QuickAccess() {
+  const [tasks, setTasks] = useState<{ id: string; title: string }[]>([])
+  useEffect(() => {
+    const load = () => api<typeof tasks>('/api/active').then(setTasks).catch(() => {})
+    load()
+    const t = setInterval(() => !document.hidden && load(), 15000) // agents start and finish while a page stays open
+    return () => clearInterval(t)
+  }, [])
+  return (
+    <div className="quick" aria-label="In-progress tasks">
+      {tasks.length ? tasks.map((t) => (
+        <a key={t.id} href={`/t/${t.id}`} title={t.title || 'Untitled task'} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}>
+          <span className="status status-in_progress" aria-hidden /><span>{t.title || 'Untitled task'}</span>
+        </a>
+      )) : <span className="muted">nothing in progress</span>}
+    </div>
+  )
+}
+
+// the last tasks you opened in this browser, newest first; ⌘K lists them on top
+// ponytail: per browser (localStorage), like the theme
+const RECENT = 'specdrop:recent'
+export function recentTasks(): string[] {
+  try { const r = JSON.parse(localStorage.getItem(RECENT) ?? '[]'); return Array.isArray(r) ? r.filter((x) => typeof x === 'string') : [] } catch { return [] }
+}
+export function visitTask(id: string) {
+  try { localStorage.setItem(RECENT, JSON.stringify([id, ...recentTasks().filter((x) => x !== id)].slice(0, 3))) } catch {}
+}
+
+type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template'; status?: string | null; recent?: number }
 const hitUrl = (h: Hit) => (h.type === 'project' ? `/p/${h.id}` : h.type === 'template' ? `/templates/${h.id}` : `/t/${h.id}`)
 
 export function SearchPalette({ onClose }: { onClose: () => void }) {
@@ -86,7 +122,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
 
   useEffect(() => { ref.current?.showModal() }, [])
   useEffect(() => {
-    const t = setTimeout(() => api<Hit[]>(`/api/search?q=${encodeURIComponent(q)}`)
+    const t = setTimeout(() => api<Hit[]>(`/api/search?q=${encodeURIComponent(q)}&recent=${encodeURIComponent(recentTasks().join(','))}`)
       .then((h) => { setHits(h); setActive(0) }).catch(() => setHits([])), q ? 120 : 0)
     return () => clearTimeout(t)
   }, [q])
@@ -111,7 +147,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
         {list.map((h, i) => (
           <li key={h.type + h.id} id={`hit-${i}`} role="option" aria-selected={i === active} className={i === active ? 'on' : ''}
             onMouseEnter={() => setActive(i)} onClick={() => go(h)}>
-            <span className="hit-type">{h.type}</span>
+            <span className="hit-type">{h.recent ? 'recent' : h.type}</span>
             <span className="hit-status">{h.status && <span className={`status status-${h.status}`} role="img" title={h.status.replace('_', ' ')} aria-label={h.status.replace('_', ' ')} />}</span>
             <span className="hit-title">{h.title || `Untitled ${h.type}`}</span>
             {h.sub && <span className="hit-sub">{h.sub}</span>}

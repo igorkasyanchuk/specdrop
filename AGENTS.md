@@ -21,8 +21,8 @@ server/db.ts           schema + migrations, password hashing, first-boot bootstr
 server/markdown.ts     BlockNote JSON → Markdown for agents, agent Markdown → blocks (`markdownToBlocks`); shared Diagram/Task/Run types
 server/*.test.ts, web/*.test.tsx   vitest; web/test-setup.ts holds jsdom polyfills
 web/main.tsx           router: loads /api/me, redirects to /login unless the page is a public /t/:id
-web/shell.tsx          page frame: logo + breadcrumbs, account menu, ⌘K search palette
-web/pages.tsx          Landing (logged-out /), Projects (+ archived), ProjectPage (⋯ template menu, archived toggle), ProjectSettings (name, description, archive, delete), Docs, Templates, Admin dashboard, Login
+web/shell.tsx          page frame: logo + breadcrumbs, quick access bar (in-progress tasks, toggle in the account menu), account menu, ⌘K search palette (last 3 visited tasks first, kept in localStorage)
+web/pages.tsx          Landing (logged-out /), Projects (+ archived), ProjectPage (+ new task dialog: blank or template, archived toggle), ProjectSettings (name, description, archive, delete), Docs, Templates, Admin dashboard, Login
 web/task.tsx           task page: title/status, input editor, output runs, 5s polling
 web/editor.tsx         BlockNote setup, `modalBlock` (diagram + sketch blocks), slash menu items
 web/diagram.tsx        diagram editor/viewer, shapes, labelled edges, straighten, auto-layout, PNG export
@@ -59,8 +59,8 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 - `tasks(id uuid, user_id, project_id, title, status, input JSON, template 0|1, …)`. Tasks always have a project; templates never do. `status` is one of `draft | ready | in_progress | done | failed | archived`; archived tasks are hidden in their project's list behind a toggle and lock the spec like `in_progress`/`done`. Archiving never deletes. `input` is the BlockNote document.
 - **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), owner-only (public routes 404 them), listed at `/api/templates`. `POST /api/projects/:id/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.
 - `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
-- `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | diagram | html`.
-- Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Deleting a task/project/user removes its dirs; `db.ts` also removes dirs of missing tasks on boot. `/api/admin/stats` and `/api/users` report upload bytes (`storage`/`files`) and spec + output JSON bytes (`content`). Limits come from `MAX_FILE_MB` (default 10) and `MAX_TASK_MB` (default 100).
+- `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | video | diagram | html`; multipart uploads become `image`/`video`/`file` by MIME type (octet-stream `.mp4/.m4v/.mov/.webm` count as video).
+- Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Deleting a task/project/user removes its dirs; `db.ts` also removes dirs of missing tasks on boot. `/api/admin/stats` and `/api/users` report upload bytes (`storage`/`files`) and spec + output JSON bytes (`content`). Limits come from `MAX_FILE_MB` (default 10), `MAX_VIDEO_MB` (default 50, for `video/*`) and `MAX_TASK_MB` (default 100).
 - Everything writable through a task link is capped (constants at the top of `server/app.ts`, env overrides): JSON bodies `MAX_BODY_KB` (1024) via one `/api/*` `bodyLimit` that only lets multipart through at file size on the two upload routes; `MAX_RUNS` (100) and `MAX_ITEMS` (1000) per task; `MAX_PROJECT_TASKS` (1000) per project and `MAX_TASK_BLOCKS` (2000, block JSON is ~20x the Markdown) per task for `POST /api/tasks/:id/tasks`.
 - The item cap is enforced inside the insert (`insert … select … where count < MAX_ITEMS`) so parallel posts can't pass it; a rejected multipart upload deletes its file.
 - Backups: `server/backup.ts`, checked every 10 min from `server/index.ts`, due every `BACKUP_HOURS` (24) since the last *fully successful* backup (`backups/last-ok` marker; deploys restart often, and failures retry on the next tick). `vacuum into` snapshot + `uploads/` → `DATA_DIR/backups/*.tar.gz` (written as `.part`, renamed when tar finishes), newest `BACKUP_KEEP` (3) kept, pushed to S3/R2/B2 when `BACKUP_S3_URL` is set (SigV4 signed by hand, no SDK; tested against the AWS reference vector). Restore steps are in the README.
@@ -103,7 +103,7 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 ## Known gaps (from the pre-production audit, accepted for now)
 
 - Container runs as root; `node:24-alpine` tag is not pinned (prod is Node 24, the README says ≥ 22.18).
-- Uploads are buffered in memory (capped by `MAX_FILE_MB`); parallel uploads can overshoot `MAX_TASK_MB`.
+- Uploads are buffered in memory (capped by the larger of `MAX_FILE_MB` / `MAX_VIDEO_MB`, since the type is known only after reading the body); parallel uploads can overshoot `MAX_TASK_MB`.
 - Logout only clears the cookie; a copied `sid` stays valid until the password changes.
 - JSON is parsed regardless of `content-type`; `SameSite=Lax` is what blocks cross-site posts.
 - The login throttle is global, so an attacker can slow logins for everyone.

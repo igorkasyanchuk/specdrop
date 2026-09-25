@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, cleanup } from '@testing-library/react'
 import { TaskPage } from './task.tsx'
 import { MeContext } from './shell.tsx'
 
@@ -31,6 +31,7 @@ beforeEach(() => {
   url = '/api/tasks/t1'
   fetch = vi.fn(async (u: string, init?: RequestInit) => {
     if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => ({}) }
+    if (u === '/api/active') return { ok: true, status: 200, json: async () => [] }
     if (payload instanceof Error) return { ok: false, status: (payload as any).status, statusText: payload.message, json: async () => ({}) }
     expect(u).toBe(url)
     return { ok: true, status: 200, json: async () => structuredClone(payload) }
@@ -46,7 +47,7 @@ const open = async (template = false) => {
   await tick()
   return r
 }
-const gets = () => fetch.mock.calls.filter(([, i]) => !i?.method || i.method === 'GET').length
+const gets = () => fetch.mock.calls.filter(([u, i]) => u === url && (!i?.method || i.method === 'GET')).length
 const puts = () => fetch.mock.calls.filter(([, i]) => i?.method === 'PUT').map(([, i]) => JSON.parse(i.body))
 
 describe('lock', () => {
@@ -254,6 +255,18 @@ describe('TaskPage viewer and template', () => {
     expect(screen.getByTestId('editor').dataset.editable).toBe('false')
   })
 
+  it('only the owner\'s visits count as recent tasks', async () => {
+    localStorage.clear()
+    payload.owner = false
+    await open()
+    expect(localStorage.getItem('specdrop:recent')).toBeNull()
+    cleanup()
+    payload.owner = true
+    await open()
+    expect(localStorage.getItem('specdrop:recent')).toBe('["t1"]')
+    localStorage.clear()
+  })
+
   it('share view: read-only from /api/share, no prompt or share button', async () => {
     url = '/api/share/s1'
     payload = { task: { ...task, id: 's1', share_id: undefined }, runs: [], owner: false, project: null }
@@ -357,6 +370,18 @@ describe('output', () => {
     expect(frames[1].title).toBe('HTML output')
     screen.getByText('HTML', { selector: 'summary' })
     expect(screen.queryByText('never')).toBeNull()
+  })
+
+  it('videos play inline with a caption', async () => {
+    payload.runs = [{ id: 'r1234567', status: 'done', summary: '', created_at: when, finished_at: when, items: [
+      item(1, 'video', { url: '/files/t1/a/rec.mp4', name: 'rec.mp4', caption: 'Recording' }),
+      item(2, 'video', { url: '/files/t1/b/x.webm' }),
+    ] }]
+    const { container } = await open()
+    const videos = container.querySelectorAll('video')
+    expect([...videos].map((v) => v.getAttribute('src'))).toEqual(['/files/t1/a/rec.mp4', '/files/t1/b/x.webm'])
+    videos.forEach((v) => expect(v.controls).toBe(true))
+    expect([...container.querySelectorAll('.out-video figcaption')].map((f) => f.textContent)).toEqual(['Recording'])
   })
 
   it('images in a row form one grid and open in the viewer', async () => {

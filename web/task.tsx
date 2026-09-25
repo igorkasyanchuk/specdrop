@@ -6,7 +6,7 @@ import { InputEditor } from './editor.tsx'
 import { DiagramView } from './diagram.tsx'
 import { api, aiPrompt, fmtDate, shareLink } from './api.ts'
 import { CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, useAutosave, useLightbox } from './ui.tsx'
-import { Shell } from './shell.tsx'
+import { Shell, visitTask } from './shell.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
@@ -59,6 +59,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
     return () => { alive = false; clearInterval(t) }
   }, [id, template, share])
 
+  useEffect(() => { if (owner && !template && !share) visitTask(id) }, [owner, id, template, share])
+
   const patch = (p: Partial<Task>, delay?: number) => {
     // the editor owns its document; keeping input out of state avoids re-rendering outputs per keystroke
     if (!p.input) setTask((t) => (t ? { ...t, ...p } : t))
@@ -87,7 +89,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         title={cols ? 'Input above output' : 'Input and output side by side (this task)'}>columns</button>}
       {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
-      {template && <p className="eyebrow template-tag">template · start tasks from it with ⋯ in a project</p>}
+      {template && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project</p>}
       <header className="task-head">
         {editable
           ? <input className="title-input" placeholder={template ? 'Untitled template' : 'Untitled task'} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
@@ -235,6 +237,13 @@ function OutputItem({ item: { kind, data, created_at } }: { item: Item }) {
       return (
         <figure className="out-image">
           <a className="thumb" href={data.url} target="_blank" rel="noopener noreferrer"><img src={data.url} alt={str(data.caption) || str(data.name)} loading="lazy" /></a>
+          {(data.caption || data.name) && <figcaption>{str(data.caption) || str(data.name)}</figcaption>}
+        </figure>
+      )
+    case 'video':
+      return (
+        <figure className="out-video">
+          <video src={data.url} controls preload="metadata" />
           {(data.caption || data.name) && <figcaption>{str(data.caption) || str(data.name)}</figcaption>}
         </figure>
       )
