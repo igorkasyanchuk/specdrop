@@ -572,7 +572,8 @@ for (const f of fs.readdirSync(ASSETS)) {
 }
 if (fs.existsSync(path.join(DIST, 'assets'))) fs.cpSync(path.join(DIST, 'assets'), ASSETS, { recursive: true })
 app.use('/assets/*', serveStatic({ root: path.relative(process.cwd(), DATA_DIR), onFound: (_, c) => { c.header('cache-control', IMMUTABLE) } }))
-app.all('/assets/*', (c) => c.text('Not found', 404))
+// never cached: Cloudflare would otherwise keep this 404 (and tell browsers to) for hours, even once the file exists
+app.all('/assets/*', (c) => { c.header('cache-control', 'no-store'); return c.text('Not found', 404) })
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path

@@ -531,6 +531,7 @@ test('hashed assets of another build come from the shared volume; missing ones a
   const missing = await call('GET', '/assets/stale.css')
   expect(missing.status).toBe(404)
   expect(missing.headers.get('content-type')).toMatch(/text\/plain/)
+  expect(missing.headers.get('cache-control')).toBe('no-store')
 })
 
 test('skill, install script, unknown routes, SPA fallback', async () => {
