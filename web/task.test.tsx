@@ -179,13 +179,53 @@ describe('TaskPage owner', () => {
     fireEvent.click(cols)
     expect(cols.getAttribute('aria-pressed')).toBe('true')
     expect(r.container.querySelector('.task-cols')!.querySelectorAll('section')).toHaveLength(2)
-    expect(localStorage.getItem('specdrop:cols:t1')).toBe('1')
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('50')
+    // the line between them: drag (clamped to 20–80%), keys, double-click evens out
+    const grid = r.container.querySelector<HTMLElement>('.task-cols')!
+    const line = screen.getByRole('separator')
+    grid.getBoundingClientRect = () => ({ left: 100, width: 1000 }) as DOMRect
+    fireEvent.pointerDown(line)
+    fireEvent.pointerMove(window, { clientX: 400 })
+    expect(grid.style.gridTemplateColumns).toBe('minmax(0, 30fr) 40px minmax(0, 70fr)')
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('50') // saved on release
+    fireEvent.pointerMove(window, { clientX: 1090 })
+    fireEvent.pointerUp(window)
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('80')
+    fireEvent.pointerMove(window, { clientX: 400 })
+    expect(line.getAttribute('aria-valuenow')).toBe('80') // released: moves no longer resize
+    fireEvent.pointerDown(line, { button: 2 }) // right-click: no drag
+    fireEvent.pointerMove(window, { clientX: 400 })
+    expect(grid.style.gridTemplateColumns).toBe('minmax(0, 80fr) 40px minmax(0, 20fr)')
+    fireEvent.pointerDown(line)
+    expect(document.body.classList.contains('resizing')).toBe(true)
+    fireEvent.pointerCancel(window) // e.g. an OS gesture: the drag ends as if released
+    expect(document.body.classList.contains('resizing')).toBe(false)
+    fireEvent.keyDown(line, { key: 'ArrowLeft' })
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('75')
+    fireEvent.keyDown(line, { key: 'Enter' })
+    fireEvent.keyDown(line, { key: 'ArrowRight' })
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('80')
     r.unmount()
     const again = await open()
-    expect(again.container.querySelector('.task-cols')).not.toBeNull()
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('80')
+    fireEvent.doubleClick(screen.getByRole('separator'))
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('50')
+    again.unmount()
+    localStorage.setItem('specdrop:cols:t1', '1') // saved before the splitter: an even split
+    const old = await open()
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('50')
+    old.unmount()
+    localStorage.setItem('specdrop:cols:t1', '5')
+    const clamped = await open()
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('20')
     fireEvent.click(screen.getByRole('button', { name: 'columns' }))
-    expect(again.container.querySelector('.task-cols')).toBeNull()
-    expect(localStorage.getItem('specdrop:cols:t1')).toBeNull()
+    expect(clamped.container.querySelector('.task-cols')).toBeNull()
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('-20') // stacked, width kept
+    clamped.unmount()
+    const back = await open()
+    expect(back.container.querySelector('.task-cols')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'columns' }))
+    expect(screen.getByRole('separator').getAttribute('aria-valuenow')).toBe('20')
   })
 })
 

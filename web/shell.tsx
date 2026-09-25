@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, installCommand } from './api.ts'
-import { CopyButton, Logo, PasswordDialog, Popover, ProfileDialog, fullName, getTheme, getWidth, setTheme, setWidth } from './ui.tsx'
+import { CopyButton, Logo, PasswordDialog, Popover, ProfileDialog, fullName, getTheme, getWidth, setTheme, setWidth, THEMES } from './ui.tsx'
 import type { Theme, Width } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
@@ -49,15 +49,14 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
               {!!me.admin && <a href="/admin">admin</a>}
               <label className="menu-row">theme
                 <select value={theme} onChange={(e) => { const t = e.target.value as Theme; setTheme(t); pickTheme(t) }}>
-                  <option value="system">system</option>
-                  <option value="light">light</option>
-                  <option value="dark">dark</option>
+                  {(Object.keys(THEMES) as Theme[]).map((t) => <option key={t} value={t}>{t.replace('-', ' ')}</option>)}
                 </select>
               </label>
               <label className="menu-row">page width
                 <select value={width} onChange={(e) => { const w = e.target.value as Width; setWidth(w); pickWidth(w) }}>
                   <option value="normal">normal</option>
                   <option value="wide">wide</option>
+                  <option value="full">full screen</option>
                 </select>
               </label>
               <button onClick={() => setDialog('help')}>how to use specdrop</button>
@@ -90,13 +89,13 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
           <pre>{install}</pre><CopyButton label="copy" text={install} /></li>
         <li><b>make a project</b> for each app, repo or client, then <b>+ new task</b> in it.</li>
         <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
-          <kbd>@</kbd> links another task, paste or drop screenshots and files, <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone).</li>
+          <kbd>@</kbd> links another task, paste or drop screenshots and files, <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.</li>
       </ol>
       <p className="confirm-body"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (⋯ in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task; theme and page width live in this menu. <kbd>⌘K</kbd> searches everything.</p>
+        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); theme and page width (up to full screen) live in this menu. <kbd>⌘K</kbd> searches everything.</p>
       <div className="confirm-actions"><button autoFocus onClick={onClose}>close</button></div>
     </dialog>
   )

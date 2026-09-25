@@ -220,8 +220,10 @@ describe('pasting and dropping files', () => {
     expect(onChange).not.toHaveBeenCalled() // nothing said: no stray empty paragraph
     await click(button('● dictate'))
     expect(rec.continuous).toBe(true)
+    screen.getByText('starting the mic…')
+    await act(async () => rec.onaudiostart())
     screen.getByText('listening…')
-    expect(screen.queryByTitle('Microphone settings')).toBeNull() // no picker while listening
+    expect(screen.queryByTitle('Dictation settings')).toBeNull() // no picker while listening
     await act(async () => rec.onresult(said(0, ['hello', true])))
     expect(texts(doc())).toEqual(['first', 'hello']) // not focused: a new paragraph at the end
     await act(async () => rec.onresult(said(1, ['hello', true], [' big world', false])))
@@ -280,7 +282,7 @@ describe('pasting and dropping files', () => {
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, enumerateDevices: async () => devices } })
     const fail = (name: string) => getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }))
     const mic = () => screen.getByLabelText<HTMLSelectElement>('Microphone')
-    const cog = () => act(async () => { fireEvent.click(screen.getByTitle('Microphone settings')) })
+    const cog = () => act(async () => { fireEvent.click(screen.getByTitle('Dictation settings')) })
     const { unmount } = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
     expect(screen.queryByLabelText('Microphone')).toBeNull() // folded under ⚙
     await cog()
@@ -313,7 +315,7 @@ describe('pasting and dropping files', () => {
     expect(mic().value).toBe('')
     localStorage.setItem('specdrop:mic', 'gone-id')
     const saved = await setup([{ id: 'a', type: 'paragraph', content: 'x' }])
-    await act(async () => { fireEvent.click(saved.getAllByTitle('Microphone settings').at(-1)!) })
+    await act(async () => { fireEvent.click(saved.getAllByTitle('Dictation settings').at(-1)!) })
     expect((saved.getAllByLabelText('Microphone').at(-1) as HTMLSelectElement).selectedOptions[0].textContent).toBe('saved microphone')
     saved.unmount()
     for (const [name, text] of [['NotAllowedError', /microphone access was blocked/], ['NotReadableError', /busy in another app/], ['AbortError', /^microphone failed: AbortError$/]] as const) {
@@ -348,6 +350,101 @@ describe('pasting and dropping files', () => {
     screen.getByText('● dictate')
     delete (navigator as any).mediaDevices
     localStorage.clear()
+    vi.unstubAllGlobals()
+  })
+
+  test('dictation keeps listening through silences; unreachable cloud speech falls back to this device', async () => {
+    let rec: any, now = 0
+    const recs: any[] = []
+    const available = vi.fn(async (_: unknown) => 'available')
+    const install = vi.fn(async (_: unknown) => true)
+    vi.stubGlobal('SpeechRecognition', Object.assign(class { start() { rec = this; recs.push(this) } stop() {} abort() {} }, { available, install }))
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const { doc, unmount } = await setup([{ id: 'a', type: 'paragraph' }])
+    await click(button('● dictate'))
+    expect(rec.lang).toBe(navigator.language)
+    expect(rec.processLocally).toBeUndefined()
+    await act(async () => rec.onresult(said(0, ['one', false])))
+    now += 8000 // the browser gives up after a silence
+    await act(async () => { rec.onerror({ error: 'no-speech' }); rec.onend() })
+    expect(recs).toHaveLength(2) // …and a new session takes over
+    screen.getByText(/heard nothing yet/)
+    screen.getByText('■ stop')
+    await act(async () => rec.onresult(said(0, ['two', true])))
+    expect(screen.queryByText(/heard nothing yet/)).toBeNull()
+    expect(texts(doc())).toEqual(['one two'])
+    await act(async () => rec.onend()) // ended right away: no restart loop
+    expect(recs).toHaveLength(2)
+    screen.getByText('● dictate')
+    await click(button('● dictate'))
+    now += 61_000 // a minute without words: the mic closes
+    await act(async () => { rec.onerror({ error: 'no-speech' }); rec.onend() })
+    expect(recs).toHaveLength(3)
+    screen.getByText('● dictate')
+    screen.getByText('stopped after a minute without words')
+    // the cloud service is out of reach: on-device recognition, remembered
+    await click(button('● dictate'))
+    now += 5000
+    await act(async () => { rec.onerror({ error: 'network' }); await rec.onend() })
+    expect(available).toHaveBeenLastCalledWith({ langs: [navigator.language], processLocally: true })
+    expect(recs).toHaveLength(5)
+    expect(rec.processLocally).toBe(true)
+    expect(localStorage.getItem('specdrop:speech-local')).toBe('1')
+    expect(screen.queryByText(/can't reach a speech service/)).toBeNull()
+    await click(button('■ stop'))
+    await act(async () => { fireEvent.click(screen.getByTitle('Dictation settings')) })
+    screen.getByText('speech runs on this device')
+    await click(button('use online'))
+    expect(localStorage.getItem('specdrop:speech-local')).toBeNull()
+    // not installed yet: the download needs a click
+    available.mockResolvedValue('downloadable')
+    if (!screen.queryByLabelText('Language')) await act(async () => { fireEvent.click(screen.getByTitle('Dictation settings')) })
+    fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'uk-UA' } })
+    expect(localStorage.getItem('specdrop:lang')).toBe('uk-UA')
+    await click(button('● dictate'))
+    expect(rec.lang).toBe('uk-UA')
+    await act(async () => { rec.onerror({ error: 'network' }); await rec.onend() })
+    screen.getByText(/can't reach a speech service/)
+    screen.getByText('● dictate')
+    let done!: (ok: boolean) => void
+    install.mockImplementationOnce(() => new Promise((r) => { done = r }))
+    await click(button('download offline speech'))
+    expect(install).toHaveBeenLastCalledWith({ langs: ['uk-UA'], processLocally: true })
+    expect(button('downloading…')).toHaveProperty('disabled', true)
+    await act(async () => done(false))
+    install.mockImplementationOnce(() => { throw new TypeError('sync') })
+    await click(button('download offline speech'))
+    screen.getByText('download offline speech')
+    await click(button('download offline speech'))
+    expect(screen.getByText(/offline speech is ready/).className).toBe('hint')
+    expect(localStorage.getItem('specdrop:speech-local')).toBe('1')
+    // on the device, a language that isn't installed yet: offer its download instead of a dead end
+    available.mockResolvedValueOnce('downloadable')
+    await click(button('● dictate'))
+    expect(rec.processLocally).toBe(true)
+    await act(async () => { rec.onerror({ error: 'language-not-supported' }); await rec.onend() })
+    screen.getByText('download offline speech')
+    screen.getByText('● dictate')
+    // available() throwing: the session still ends cleanly
+    localStorage.removeItem('specdrop:speech-local')
+    available.mockImplementationOnce(() => { throw new TypeError('sync') })
+    await click(button('● dictate'))
+    await act(async () => { rec.onerror({ error: 'network' }); await rec.onend() })
+    screen.getByText('● dictate')
+    localStorage.setItem('specdrop:speech-local', '1')
+    // a stop while the on-device check runs: nothing restarts
+    localStorage.removeItem('specdrop:speech-local')
+    let answer!: (s: string) => void
+    available.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    await click(button('● dictate'))
+    const count = recs.length
+    await act(async () => { rec.onerror({ error: 'network' }); rec.onend() })
+    await click(button('■ stop'))
+    await act(async () => answer('available'))
+    expect(recs).toHaveLength(count)
+    unmount()
+    localStorage.clear()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 

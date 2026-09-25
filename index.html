@@ -9,8 +9,13 @@
   <meta name="theme-color" content="#0c0d10" media="(prefers-color-scheme: dark)" />
   <script>
     // theme and page width before first paint, no flash; web/ui.tsx applyTheme() / setWidth() keep them in sync
-    try { var t = localStorage.getItem('specdrop:theme'); document.documentElement.dataset.width = localStorage.getItem('specdrop:width') || 'normal' } catch (e) {}
-    document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    var de = document.documentElement
+    try { var t = localStorage.getItem('specdrop:theme'); de.dataset.width = localStorage.getItem('specdrop:width') || 'normal' } catch (e) {}
+    // same as THEMES in web/ui.tsx: theme → light/dark base
+    var themes = { light: 'light', dark: 'dark', 'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', 'solarized-light': 'light' }
+    var base = Object.prototype.hasOwnProperty.call(themes, t) && themes[t]
+    de.dataset.theme = base || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    if (base && base !== t) de.dataset.palette = t
   </script>
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />

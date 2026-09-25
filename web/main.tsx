@@ -43,6 +43,7 @@ const selected = () => {
 
 const root = document.getElementById('root')
 if (root) {
+  applyTheme() // index.html set the theme before paint; this also syncs the theme-color meta, which needs the CSS
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme())
   // back/forward restores a frozen page (bfcache): reload so lists show what changed meanwhile, e.g. a new draft task
   addEventListener('pageshow', (e) => { if (e.persisted) location.reload() })

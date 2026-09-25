@@ -36,6 +36,9 @@ curl -s $H/api/tasks/$ID/md
 - "Previous runs" lists earlier attempts; if present, continue from them rather than redoing.
 - `@Title` links (`$H/t/<other id>`) are other specdrop tasks the author mentioned as context: read the relevant ones with `curl -s $H/api/tasks/<other id>/md`. Only read them; post results to this task only.
 - If the spec is ambiguous in a way that blocks you, ask the user before starting.
+- Name your session after the task, so the user can find it among their agents: `specdrop: <task title>`
+  (the title is the first `# ` line). Use whatever your environment offers: a set-session-title / rename tool,
+  or `/rename` if you can run it. Skip this when there is no such thing.
 
 ## 2. Start a run
 

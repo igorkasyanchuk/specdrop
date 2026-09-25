@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
@@ -14,9 +15,18 @@ type Task = { id: string; title: string; status: string; input: unknown[]; share
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed']
 // an agent is on it or finished: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
 const LOCKED = ['in_progress', 'done']
-// input | output side by side, remembered per task
+// input | output side by side, remembered per task with the input's share of the width (drag the line between them);
+// negative while stacked, so the width survives turning columns off and on
 // ponytail: per browser (localStorage), like the theme; a tasks column if it should follow you across devices
 const COLS = (id: string) => `specdrop:cols:${id}`
+const clampSplit = (n: number) => Math.round(Math.min(80, Math.max(20, n)))
+const gridColumns = (n: number) => `minmax(0, ${n}fr) 40px minmax(0, ${100 - n}fr)`
+const readSplit = (id: string) => {
+  try {
+    const n = Number(localStorage.getItem(COLS(id)))
+    return !n ? 0 : n === 1 ? 50 : Math.sign(n) * clampSplit(Math.abs(n)) // '1': saved before the splitter
+  } catch { return 0 }
+}
 
 // template: same editor for /templates/:id — no status, sharing or output. share: read-only /s/:id view
 export function TaskPage({ id, template = false, share = false }: { id: string; template?: boolean; share?: boolean }) {
@@ -26,7 +36,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [project, setProject] = useState<{ id: string; title: string } | null>(null)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
-  const [cols, setCols] = useState(() => { try { return localStorage.getItem(COLS(id)) === '1' } catch { return false } })
+  const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
+  const cols = split > 0
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
   const [inputPics, inputLightbox] = useLightbox('[data-content-type="image"] img')
@@ -60,10 +71,11 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const lockable = owner && !template && LOCKED.includes(task.status)
   const unlocked = unlockedFor === task.status
   const editable = owner && (!lockable || unlocked)
-  const toggleCols = () => {
-    setCols(!cols)
-    try { if (cols) localStorage.removeItem(COLS(id)); else localStorage.setItem(COLS(id), '1') } catch {}
+  const saveSplit = (n: number) => {
+    setSplit(n)
+    try { localStorage.setItem(COLS(id), String(n)) } catch {}
   }
+  const sideBySide = cols && !template
   const title = task.title || (template ? 'Untitled template' : 'Untitled task')
   const crumbs = template
     ? [{ label: 'templates', href: '/templates' }, { label: title }]
@@ -71,7 +83,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   return (
     <Shell crumbs={crumbs} actions={<>
       {owner && <SaveState state={state} />}
-      {!template && <button className={`lock${cols ? ' on' : ''}`} aria-pressed={cols} onClick={toggleCols}
+      {!template && <button className={`lock${cols ? ' on' : ''}`} aria-pressed={cols} onClick={() => saveSplit(-split || 50)}
         title={cols ? 'Input above output' : 'Input and output side by side (this task)'}>columns</button>}
       {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
@@ -94,7 +106,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         {task.status === 'draft' && !template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
       </header>
 
-      <div className={cols && !template ? 'task-cols' : undefined}>
+      <div className={sideBySide ? 'task-cols' : undefined} style={sideBySide ? { gridTemplateColumns: gridColumns(split) } : undefined}>
       <section>
         <p className="eyebrow section-label">input</p>
         {/* images open in the viewer: click when read-only, double-click while editing (a click selects the block) */}
@@ -105,6 +117,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         {inputLightbox}
       </section>
 
+      {sideBySide && <Splitter value={split} onDone={saveSplit} />}
       {!template && <section onClick={outputPics}>
         <p className="eyebrow section-label">output</p>
         {runs.length === 0
@@ -114,6 +127,38 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       </section>}
       </div>
     </Shell>
+  )
+}
+
+// the line between input and output: drag it, or focus it and use ←/→; double-click evens it out
+// while dragging only the grid's style changes: re-rendering the editor and outputs per move would jank
+function Splitter({ value, onDone }: { value: number; onDone: (n: number) => void }) {
+  const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    const grid = e.currentTarget.parentElement!
+    const box = grid.getBoundingClientRect()
+    let last = value
+    const move = (m: PointerEvent) => { last = clampSplit(((m.clientX - box.left) / box.width) * 100); grid.style.gridTemplateColumns = gridColumns(last) }
+    const up = () => {
+      for (const t of ['pointerup', 'pointercancel'] as const) removeEventListener(t, up)
+      removeEventListener('pointermove', move)
+      document.body.classList.remove('resizing')
+      onDone(last)
+    }
+    e.preventDefault()
+    document.body.classList.add('resizing')
+    addEventListener('pointermove', move)
+    addEventListener('pointerup', up)
+    addEventListener('pointercancel', up)
+  }
+  return (
+    <div className="splitter" role="separator" aria-orientation="vertical" aria-label="Resize input and output" tabIndex={0}
+      aria-valuenow={value} aria-valuemin={20} aria-valuemax={80} title="Drag to resize · double-click to even out"
+      onPointerDown={drag} onDoubleClick={() => onDone(50)}
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0
+        if (step) { e.preventDefault(); onDone(clampSplit(value + step)) }
+      }} />
   )
 }
 

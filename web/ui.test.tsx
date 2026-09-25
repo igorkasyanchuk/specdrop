@@ -67,6 +67,22 @@ describe('theme', () => {
     screen.getByText('light')
     localStorage.setItem('specdrop:theme', 'neon')
     expect(getTheme()).toBe('system')
+    await act(async () => setTheme('solarized-light'))
+    expect(getTheme()).toBe('solarized-light')
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'light', palette: 'solarized-light' })
+    screen.getByText('light') // BlockNote & co follow the base scheme
+    await act(async () => setTheme('tokyo-night'))
+    screen.getByText('dark')
+    localStorage.setItem('specdrop:theme', 'toString')
+    expect(getTheme()).toBe('system')
+    delete document.documentElement.dataset.palette
+    const meta = Object.assign(document.createElement('meta'), { name: 'theme-color', content: '#fff' })
+    document.head.append(meta)
+    document.documentElement.style.setProperty('--paper', '#282a36')
+    await act(async () => applyTheme())
+    expect(meta.content).toBe('#282a36') // browser chrome follows the page
+    meta.remove()
+    document.documentElement.style.removeProperty('--paper')
   })
 
   it('works without storage', () => {
@@ -295,6 +311,10 @@ describe('page width', () => {
     setWidth('wide')
     expect(getWidth()).toBe('wide')
     expect(document.documentElement.dataset.width).toBe('wide')
+    setWidth('full')
+    expect(getWidth()).toBe('full')
+    localStorage.setItem('specdrop:width', 'huge')
+    expect(getWidth()).toBe('normal')
     localStorage.clear()
   })
 })

@@ -150,7 +150,8 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     lines.push('', '## Previous runs', '')
     for (const r of runs) lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)
   }
-  lines.push('', '## Reporting results (specdrop API)', '', '```bash',
+  lines.push('', '## Reporting results (specdrop API)', '',
+    'Can you name your session (a rename / set-title tool)? Call it `specdrop: <task title>` so the user can find it.', '', '```bash',
     `# 1. start a run (sets task to in_progress), returns {"id": "<run>"}`,
     `curl -s -X POST ${api}/runs -H 'content-type: application/json' -d '{}'`,
     `# 2. add output items while working`,

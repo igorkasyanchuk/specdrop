@@ -248,26 +248,37 @@ export const SaveState = ({ state }: { state: 'saved' | 'saving' | 'error' }) =>
   <span className={`save-state ${state}`}>{state === 'saving' ? 'saving…' : state === 'error' ? 'save failed' : 'saved'}</span>
 )
 
-// Theme: 'system' follows the OS. The resolved light/dark sits on <html data-theme> (set before paint in index.html).
+// Theme: 'system' follows the OS. The resolved light/dark sits on <html data-theme>, an editor palette on top of it
+// on <html data-palette> (both set before paint in index.html, which keeps its own copy of THEMES).
 // ponytail: stored per browser (localStorage), not on the account; move to the users table if it should follow you across devices
-export type Theme = 'system' | 'light' | 'dark'
+export const THEMES = {
+  system: '', light: 'light', dark: 'dark',
+  'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', 'solarized-light': 'light',
+} as const
+export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'
 export function getTheme(): Theme {
-  try { const t = localStorage.getItem(THEME); return t === 'light' || t === 'dark' ? t : 'system' } catch { return 'system' }
+  try { const t = localStorage.getItem(THEME) ?? ''; return Object.hasOwn(THEMES, t) ? (t as Theme) : 'system' } catch { return 'system' }
 }
 export function applyTheme(t = getTheme()) {
-  document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t
+  const root = document.documentElement
+  root.dataset.theme = THEMES[t] || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  if (THEMES[t] && THEMES[t] !== t) root.dataset.palette = t
+  else delete root.dataset.palette
+  // browser chrome / PWA status bar follows the page
+  const paper = getComputedStyle(root).getPropertyValue('--paper').trim()
+  if (paper) document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => { m.content = paper })
   dispatchEvent(new Event('themechange'))
 }
 export function setTheme(t: Theme) {
   try { localStorage.setItem(THEME, t) } catch {}
   applyTheme(t)
 }
-// Page width, also per browser: 'wide' lifts the reading-width cap on every page.
-export type Width = 'normal' | 'wide'
+// Page width, also per browser: 'wide' lifts the reading-width cap on every page, 'full' drops it.
+export type Width = 'normal' | 'wide' | 'full'
 const WIDTH = 'specdrop:width'
 export function getWidth(): Width {
-  try { return localStorage.getItem(WIDTH) === 'wide' ? 'wide' : 'normal' } catch { return 'normal' }
+  try { const w = localStorage.getItem(WIDTH); return w === 'wide' || w === 'full' ? w : 'normal' } catch { return 'normal' }
 }
 export function setWidth(w: Width) {
   try { localStorage.setItem(WIDTH, w) } catch {}

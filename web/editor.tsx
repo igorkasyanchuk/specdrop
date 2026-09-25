@@ -142,16 +142,27 @@ async function insertFiles(editor: Editor, files: File[], at: { id: string }, pl
 // Voice → text at the cursor, phrase by phrase as the browser recognizes it (a new paragraph at the end when the editor
 // isn't focused). Web Speech API (Chrome, Edge, Safari); hidden where missing (Firefox).
 // A microphone picked under ⚙ goes to recognition as a track (Chrome 135+); other browsers ignore it and use the system default.
-// ponytail: Chrome sends audio to Google for recognition; no offline or server-side fallback
+// Browsers end recognition on their own after a silence: it restarts until stop. When the cloud service is out of reach
+// ('network': Brave, Arc, offline) Chrome 139+ can recognize on the device; that choice is remembered.
+// ponytail: no server-side fallback; a browser without either service can't dictate
 const MIC = 'specdrop:mic'
+const LANG = 'specdrop:lang'
+const LOCAL = 'specdrop:speech-local'
+const LANGS = ['en-US', 'en-GB', 'uk-UA', 'pl-PL', 'de-DE', 'fr-FR', 'es-ES', 'it-IT', 'pt-BR', 'nl-NL', 'cs-CZ', 'tr-TR', 'ja-JP', 'zh-CN']
+const names = new Intl.DisplayNames(['en'], { type: 'language' })
+const langName = (l: string) => { try { return names.of(l) ?? l } catch { return l } }
 const WHY: Record<string, string> = {
   'not-allowed': 'microphone access was blocked: allow it from the address bar',
-  'service-not-allowed': 'speech recognition is turned off in this browser',
+  'service-not-allowed': 'speech recognition is turned off in this browser (Safari: turn on Siri & Dictation in System Settings)',
   'audio-capture': 'no microphone found',
-  'no-speech': 'heard nothing: pick another microphone under ⚙?',
+  'no-speech': 'heard nothing yet: wrong microphone or language? see ⚙',
   network: "this browser can't reach a speech service (Chrome, Edge and Safari can; Brave, Arc and in-app browsers often can't)",
-  'language-not-supported': `speech in ${navigator.language} isn't supported here`,
+  'language-not-supported': "speech in this language isn't supported here: pick another under ⚙",
 }
+// the session can't recover by itself: stop instead of restarting
+const FATAL = ['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported']
+const saved = (k: string) => { try { return localStorage.getItem(k) ?? '' } catch { return '' } }
+const store = (k: string, v: string) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k) } catch {} }
 const CAPTURE: Record<string, string> = {
   NotAllowedError: WHY['not-allowed'],
   NotFoundError: WHY['audio-capture'],
@@ -160,15 +171,20 @@ const CAPTURE: Record<string, string> = {
 
 function Dictate({ editor }: { editor: Editor }) {
   const [heard, setHeard] = useState<string | null>(null) // words not final yet; null = not listening
+  const [audio, setAudio] = useState(false) // the browser reports the mic is open
   const [error, setError] = useState('')
+  const [offline, setOffline] = useState<'' | 'downloadable' | 'downloading' | 'ready'>('') // on-device speech can be installed
   const [mics, setMics] = useState<MediaDeviceInfo[]>([])
-  const [mic, setMic] = useState(() => { try { return localStorage.getItem(MIC) ?? '' } catch { return '' } })
+  const [mic, setMic] = useState(() => saved(MIC))
+  const [lang, setLang] = useState(() => saved(LANG))
+  const [local, setLocal] = useState(() => !!saved(LOCAL)) // recognize on this device
   const rec = useRef<any>(null)
   const pending = useRef('')
   const touched = useRef(false) // the user has placed a cursor; a blur (e.g. opening ⚙) keeps it
   const atEnd = useRef(false) // this session starts a new paragraph at the end, made with the first words
   const stream = useRef<MediaStream | null>(null)
   const alive = useRef(true) // the permission prompt can take a while: no start after unmount
+  const lastWords = useRef(0) // restarts stop after a minute without words, so a forgotten mic closes
   const [asking, setAsking] = useState(false)
   const release = () => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null }
   // labels only show once microphone access was granted
@@ -181,7 +197,9 @@ function Dictate({ editor }: { editor: Editor }) {
   }, [])
   const Recognition = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
   if (!Recognition) return null
-  const pick = (id: string) => { setMic(id); try { localStorage.setItem(MIC, id) } catch {} }
+  const language = lang || navigator.language
+  const pick = (id: string) => { setMic(id); store(MIC, id) }
+  const goLocal = (on: boolean) => { setLocal(on); store(LOCAL, on ? '1' : '') }
   const put = (text: string) => {
     text = text.trim()
     if (!text) return
@@ -203,9 +221,64 @@ function Dictate({ editor }: { editor: Editor }) {
     rec.current = null
     release()
     setHeard(null)
+    setAudio(false)
+  }
+  const onDevice = (): Promise<string> =>
+    (async () => (await Recognition.available?.({ langs: [language], processLocally: true })) ?? 'unavailable')().catch(() => 'unavailable')
+  // one recognition session; a new one follows whenever the browser ends it by itself
+  const listen = (track?: MediaStreamTrack) => {
+    const r = new Recognition()
+    Object.assign(r, { lang: language, continuous: true, interimResults: true })
+    if (saved(LOCAL)) r.processLocally = true
+    let failed = ''
+    const since = Date.now()
+    r.onaudiostart = () => setAudio(true)
+    r.onresult = (e: any) => {
+      lastWords.current = Date.now()
+      setError('')
+      let rest = ''
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) put(e.results[i][0].transcript)
+        else rest += e.results[i][0].transcript
+      }
+      pending.current = rest
+      setHeard(rest.trim())
+    }
+    r.onerror = (e: any) => {
+      if (e.error === 'aborted') return
+      failed = e.error
+      setError(WHY[e.error] ?? `voice input failed: ${e.error}`)
+    }
+    const mine = () => alive.current && rec.current === r
+    r.onend = async () => {
+      put(pending.current)
+      pending.current = ''
+      setHeard('')
+      // cloud out of reach, or this language isn't installed on the device yet
+      const local = !!saved(LOCAL)
+      if ((failed === 'network' && !local) || (failed === 'language-not-supported' && local)) {
+        const state = await onDevice()
+        if (state === 'available' && !local && mine()) { goLocal(true); setError(''); return listen(track) }
+        if (state === 'downloadable' || state === 'downloading') setOffline('downloadable')
+      }
+      if (!mine()) return
+      const quiet = Date.now() - lastWords.current >= 60_000
+      // a failure within a second would restart forever
+      if (!FATAL.includes(failed) && Date.now() - since > 1000 && !quiet) return listen(track)
+      finish()
+      if (quiet && !FATAL.includes(failed)) setError('stopped after a minute without words')
+    }
+    rec.current = r
+    try {
+      try { r.start(track) } catch { r.start() } // browsers that reject the track argument
+    } catch (e) {
+      finish()
+      setError(`voice input failed: ${(e as Error).message}`)
+    }
   }
   const start = async () => {
     setError('')
+    setOffline('')
     let track: MediaStreamTrack | undefined
     // only a picked mic needs its own stream; the default one is opened by recognition itself
     if (mic && navigator.mediaDevices?.getUserMedia) {
@@ -225,30 +298,10 @@ function Dictate({ editor }: { editor: Editor }) {
     }
     atEnd.current = !touched.current && !editor.isFocused()
     if (!atEnd.current) editor.focus()
-    const r = new Recognition()
-    Object.assign(r, { lang: navigator.language, continuous: true, interimResults: true })
-    r.onresult = (e: any) => {
-      let rest = ''
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) put(e.results[i][0].transcript)
-        else rest += e.results[i][0].transcript
-      }
-      pending.current = rest
-      setHeard(rest.trim())
-    }
-    r.onerror = (e: any) => { if (e.error !== 'aborted') setError(WHY[e.error] ?? `voice input failed: ${e.error}`) }
-    r.onend = finish
     pending.current = ''
+    lastWords.current = Date.now()
     setHeard('')
-    rec.current = r
-    try {
-      try { r.start(track) } catch { r.start() } // browsers that reject the track argument
-    } catch (e) {
-      rec.current = null
-      release()
-      setHeard(null)
-      setError(`voice input failed: ${(e as Error).message}`)
-    }
+    listen(track)
   }
   // stop at once: words still being recognized go in as heard (waiting for the browser's own end can hang with a track)
   const stop = () => {
@@ -257,6 +310,13 @@ function Dictate({ editor }: { editor: Editor }) {
     r.abort()
     finish()
   }
+  // the download needs a click (user activation); after it, dictation runs on this device
+  const install = async () => {
+    setOffline('downloading')
+    const ok = await (async () => Recognition.install?.({ langs: [language], processLocally: true }))().catch(() => false)
+    setOffline(ok ? 'ready' : 'downloadable')
+    if (ok) { goLocal(true); setError('') }
+  }
   const listening = heard !== null
   return (
     <div className="dictate">
@@ -264,7 +324,7 @@ function Dictate({ editor }: { editor: Editor }) {
         onMouseDown={(e) => e.preventDefault()} // keep the editor's cursor
         onClick={() => (listening ? stop() : start())}>{listening ? '■ stop' : asking ? '● allow the mic…' : '● dictate'}</button>
       {!listening && (
-        <Popover label="⚙" title="Microphone settings" className="mic-menu" onToggle={(open) => { if (open) listMics() }}>
+        <Popover label="⚙" title="Dictation settings" className="mic-menu" onToggle={(open) => { if (open) listMics() }}>
           <label className="menu-row">microphone
             <select aria-label="Microphone" value={mic} onChange={(e) => pick(e.target.value)}>
               <option value="">default</option>
@@ -272,11 +332,21 @@ function Dictate({ editor }: { editor: Editor }) {
               {mics.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}
             </select>
           </label>
+          <label className="menu-row">language
+            <select aria-label="Language" value={lang} onChange={(e) => { setLang(e.target.value); store(LANG, e.target.value) }}>
+              <option value="">browser ({navigator.language})</option>
+              {LANGS.map((l) => <option key={l} value={l}>{langName(l)}</option>)}
+            </select>
+          </label>
+          {local && <p className="menu-row">speech runs on this device
+            <button onClick={() => goLocal(false)} title="Use the browser's online speech service again">use online</button></p>}
           <p className="menu-note">{mics.length ? 'Not heard? Also check the mic in the address bar (site settings) and in system sound settings.' : 'Dictate once and allow the mic to list your devices here.'}</p>
         </Popover>
       )}
-      {listening && <span className="hint">{heard || 'listening…'}</span>}
+      {listening && <span className="hint">{heard || (audio ? 'listening…' : 'starting the mic…')}</span>}
       {error && <span className="error">{error}</span>}
+      {offline === 'ready' ? <span className="hint">offline speech is ready: press dictate</span>
+        : offline && <button onClick={install} disabled={offline === 'downloading'}>{offline === 'downloading' ? 'downloading…' : 'download offline speech'}</button>}
     </div>
   )
 }
