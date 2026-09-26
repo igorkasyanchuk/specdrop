@@ -247,6 +247,43 @@ describe('archive', () => {
   })
 })
 
+describe('project stats', () => {
+  const data = { project: { id: 'p1', title: 'Alpha', description: '' }, tasks: [] }
+  const base = { done_week: 2, runs: 4, failed: 1, avg_seconds: 125, avg_tokens: 1500.4, cost: 2 }
+
+  it('no finished runs: nothing shown', async () => {
+    routes['GET /api/projects/p1?q='] = data
+    routes['GET /api/projects/p1/stats'] = { done_week: 0, runs: 0, failed: null, avg_seconds: null, avg_tokens: null, cost: null, agents: [] }
+    await mount(<ProjectPage id="p1" />)
+    expect(document.querySelector('.project-stats')).toBeNull()
+  })
+
+  it('totals and a per-agent table', async () => {
+    routes['GET /api/projects/p1?q='] = data
+    routes['GET /api/projects/p1/stats'] = { ...base, agents: [
+      { agent: 'claude-code', model: 'opus', runs: 3, failed: 0, avg_seconds: 60, avg_tokens: 2000, cost: 2 },
+      { agent: '', model: '', runs: 1, failed: 1, avg_seconds: null, avg_tokens: null, cost: null },
+    ] }
+    await mount(<ProjectPage id="p1" />)
+    screen.getByText('runs · 2 done this week · 25% failed')
+    screen.getByText('2m 5s')
+    screen.getByText('$2.00', { selector: '.stat-value' })
+    screen.getByText(`${(1500).toLocaleString()} tokens avg`)
+    const rows = document.querySelectorAll('table.agents tbody tr')
+    expect(rows[0].textContent).toBe(`claude-codeopus30%1m 0s${(2000).toLocaleString()}$2.00`)
+    expect(rows[1].textContent).toBe('unknown–1100%–––')
+  })
+
+  it('runs without agent names: a hint instead of the table', async () => {
+    routes['GET /api/projects/p1?q='] = data
+    routes['GET /api/projects/p1/stats'] = { ...base, avg_tokens: null, cost: null, agents: [{ agent: '', model: '', runs: 4, failed: 1, avg_seconds: 5, avg_tokens: null, cost: null }] }
+    await mount(<ProjectPage id="p1" />)
+    expect(document.querySelector('table.agents')).toBeNull()
+    screen.getByText(/get compared here/)
+    screen.getByText('–', { selector: '.stat-value' })
+  })
+})
+
 describe('ProjectSettings', () => {
   const project = { id: 'p1', title: 'Alpha', description: 'desc' }
 
@@ -269,11 +306,12 @@ describe('ProjectSettings', () => {
     expect(screen.getByText('Alpha', { selector: '.crumb' }).getAttribute('href')).toBe('/p/p1')
     fireEvent.change(screen.getByLabelText('name'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('description'), { target: { value: 'new desc' } })
+    fireEvent.change(screen.getByLabelText('agent context'), { target: { value: 'Repo: o/r' } })
     screen.getByText('saving…')
     screen.getByText('Untitled project', { selector: '.crumb' })
     fireEvent.submit(screen.getByLabelText('name').closest('form')!)
     await tick(700)
-    expect(called('PUT /api/projects/p1')[0].body).toEqual({ title: '', description: 'new desc' })
+    expect(called('PUT /api/projects/p1')[0].body).toEqual({ title: '', description: 'new desc', agent_context: 'Repo: o/r' })
     screen.getByText('saved')
   })
 

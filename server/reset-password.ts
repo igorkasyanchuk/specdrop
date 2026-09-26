@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { db, hashPassword } from './db.ts'
 
 // Lost password: `npm run reset-password [-- email]` on the server (e.g. in the container) gives that user,
-// by default the first admin, a new random password and prints it. The user's other sessions end.
+// by default the first admin, a new random password and prints it. Every session of the user ends.
 export function resetPassword(email?: string) {
   const user = (email
     ? db.prepare('select id, email from users where email = ?').get(email.trim())
@@ -15,6 +15,7 @@ export function resetPassword(email?: string) {
   }
   const password = randomBytes(12).toString('base64url')
   db.prepare('update users set password = ? where id = ?').run(hashPassword(password), user.id)
+  db.prepare('delete from sessions where user_id = ?').run(user.id)
   return { email: user.email, password }
 }
 

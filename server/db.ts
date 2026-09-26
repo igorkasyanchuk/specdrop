@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { STALE_MINUTES } from './markdown.ts'
 import type { Run, Task } from './markdown.ts'
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR ?? './data')
@@ -43,6 +44,19 @@ if (!userCols.includes('first_name')) db.exec(`alter table users add column firs
 if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)
 const projectCols = (db.prepare('pragma table_info(projects)').all() as { name: string }[]).map((c) => c.name)
 if (!projectCols.includes('archived')) db.exec('alter table projects add column archived integer not null default 0')
+if (!projectCols.includes('agent_context')) db.exec(`alter table projects add column agent_context text not null default ''`)
+// last_activity_at: bumped by every item and PATCH, so a run nobody reports to shows as stale
+const runCols = (db.prepare('pragma table_info(runs)').all() as { name: string }[]).map((c) => c.name)
+if (!runCols.includes('last_activity_at')) {
+  db.exec('alter table runs add column last_activity_at text')
+  db.exec(`update runs set last_activity_at = coalesce((select max(created_at) from items where run_id = runs.id), created_at)`)
+}
+for (const [col, type] of [['agent', 'text'], ['model', 'text'], ['tokens', 'integer'], ['cost', 'real']])
+  if (!runCols.includes(col)) db.exec(`alter table runs add column ${col} ${type}`)
+// one row per login: logout and "log out everywhere" delete rows, so a copied cookie stops working
+db.exec(`create table if not exists sessions (
+  id text primary key, user_id text not null references users(id) on delete cascade, created_at text not null);
+  create index if not exists sessions_user on sessions(user_id)`)
 // share_id: read-only link (/s/:id). The task id itself is a write key for agents, so it never goes into a share.
 db.exec(`create index if not exists tasks_project on tasks(project_id); create index if not exists tasks_user on tasks(user_id);
   create unique index if not exists tasks_share on tasks(share_id);
@@ -104,12 +118,23 @@ export const getTask = (id: string) => {
   return row ? ({ ...row, input: JSON.parse(row.input) } as Task & { user_id: string | null; project_id: string | null; share_id: string | null }) : null
 }
 
-export const getRuns = (taskId: string): Run[] => {
-  const runs = db.prepare('select * from runs where task_id = ? order by created_at').all(taskId) as any[]
-  const items = db.prepare(`select items.* from items join runs on runs.id = items.run_id
-    where runs.task_id = ? order by items.id`).all(taskId) as any[]
+// in_progress with no item or PATCH for STALE_MINUTES: the agent most likely died; the owner can mark it failed
+const STALE_MS = STALE_MINUTES * 60e3
+// the one definition of stale, for a runs row aliased `r`; its parameter is the cutoff (staleCutoff())
+// runs started by an older build during a deploy have no last_activity_at, so created_at counts
+export const STALE_SQL = `(r.status = 'in_progress' and coalesce(r.last_activity_at, r.created_at) < ?)`
+export const staleCutoff = () => new Date(Date.now() - STALE_MS).toISOString()
+// runId: just that run (agents poll one while waiting for an answer)
+export const getRuns = (taskId: string, runId?: string): Run[] => {
+  const one = runId ? ' and r.id = ?' : ''
+  const args = runId ? [taskId, runId] : [taskId]
+  const runs = db.prepare(`select r.*, ${STALE_SQL} as stale from runs r where r.task_id = ?${one} order by r.created_at`)
+    .all(staleCutoff(), ...args) as any[]
+  const items = db.prepare(`select items.* from items join runs r on r.id = items.run_id
+    where r.task_id = ?${one} order by items.id`).all(...args) as any[]
   return runs.map((r) => ({
     ...r,
+    stale: !!r.stale,
     items: items.filter((i) => i.run_id === r.id).map(({ run_id, ...i }) => ({ ...i, data: JSON.parse(i.data) })),
   }))
 }

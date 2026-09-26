@@ -4,12 +4,15 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView } from './diagram.tsx'
-import { api, aiPrompt, fmtDate, shareLink } from './api.ts'
+import { api, aiPrompt, duration, fmtDate, shareLink } from './api.ts'
 import { CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, useAutosave, useLightbox } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
-type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
+type Run = {
+  id: string; status: string; summary: string; created_at: string; finished_at: string | null; stale?: boolean
+  agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null; items: Item[]
+}
 type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string }
 
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
@@ -37,6 +40,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
+  const [refresh, setRefresh] = useState(0) // bumped after an answer or "mark failed" to reload at once
   const cols = split > 0
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
@@ -57,7 +61,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
     load()
     const t = template ? undefined : setInterval(() => !document.hidden && load(), 5000)
     return () => { alive = false; clearInterval(t) }
-  }, [id, template, share])
+  }, [id, template, share, refresh])
 
   useEffect(() => { if (owner && !template && !share) visitTask(id) }, [owner, id, template, share])
 
@@ -106,6 +110,9 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
             </select>
           : <Status value={task.status} />)}
         {task.status === 'draft' && !template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
+        {/* the agent reads "Previous runs" in the spec and picks up from there */}
+        {owner && !template && ['done', 'failed'].includes(task.status) && <CopyButton label="run again" text={aiPrompt(id)}
+          title="Copy the prompt for your agent again and set the task to ready" onCopy={() => patch({ status: 'ready' }, 0)} />}
       </header>
 
       <div className={sideBySide ? 'task-cols' : undefined} style={sideBySide ? { gridTemplateColumns: gridColumns(split) } : undefined}>
@@ -124,7 +131,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         <p className="eyebrow section-label">output</p>
         {runs.length === 0
           ? <div className="empty">no runs yet{!share && task.status === 'draft' && ' — copy the prompt for ai above and give it to your agent'}</div>
-          : [...runs].reverse().map((r) => <RunView key={r.id} run={r} />)}
+          : [...runs].reverse().map((r) => <RunView key={r.id} run={r} taskId={id} owner={owner && !share} onChange={() => setRefresh((n) => n + 1)} />)}
         {outputLightbox}
       </section>}
       </div>
@@ -185,15 +192,27 @@ const LockIcon = ({ open }: { open: boolean }) => (
   </svg>
 )
 
-function RunView({ run }: { run: Run }) {
+function RunView({ run, taskId, owner, onChange }: { run: Run; taskId: string; owner: boolean; onChange: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const fail = () => {
+    setBusy(true)
+    api(`/api/tasks/${taskId}/runs/${run.id}`, { method: 'PATCH', body: { status: 'failed', summary: run.summary || 'No activity from the agent: marked failed' } })
+      .then(onChange, () => {}).finally(() => setBusy(false)) // failed: the button comes back, try again
+  }
+  const metrics = [
+    str(run.agent), str(run.model), run.finished_at && duration(Date.parse(run.finished_at) - Date.parse(run.created_at)),
+    typeof run.tokens === 'number' && `${run.tokens.toLocaleString()} tokens`, typeof run.cost === 'number' && `$${run.cost.toFixed(2)}`,
+  ].filter(Boolean).join(' · ')
   return (
     <article className="run">
       <header>
         <span className="run-id">run {run.id.slice(0, 7)}</span>
-        <Status value={run.status} />
+        <Status value={run.stale ? 'stale' : run.status} />
+        {run.stale && owner && <button disabled={busy} onClick={fail} title="No output from the agent for a while: it probably stopped">mark failed</button>}
         <span className="grow" />
         <span className="mono muted">{fmtDate(run.created_at)}{run.finished_at && ` → ${fmtDate(run.finished_at)}`}</span>
       </header>
+      {metrics && <p className="run-metrics">{metrics}</p>}
       <div className="run-body">
         {run.summary && <p className="run-summary">{run.summary}</p>}
         {/* one malformed item (written by anyone with the link) must not take down the whole task page */}
@@ -201,7 +220,7 @@ function RunView({ run }: { run: Run }) {
         {groupImages([...run.items.filter((it) => it.kind === 'link'), ...run.items.filter((it) => it.kind !== 'link')]).map((g) => {
           const items = g.map((it) => (
             <ErrorBoundary key={it.id} fallback={<div className="log muted">Couldn't render this {str(it.kind)} item.</div>}>
-              <OutputItem item={it} />
+              {it.kind === 'question' ? <Question item={it} url={`/api/tasks/${taskId}/runs/${run.id}/items/${it.id}/answer`} owner={owner && !run.finished_at} onChange={onChange} /> : <OutputItem item={it} />}
             </ErrorBoundary>
           ))
           return g[0].kind === 'image' ? <div key={g[0].id} className="out-grid">{items}</div> : items
@@ -220,6 +239,34 @@ function groupImages(items: Item[]) {
     else groups.push([it])
   }
   return groups
+}
+
+// the agent asks, the task owner answers here while the run is open; the agent polls the run for data.answer
+function Question({ item: { data }, url, owner, onChange }: { item: Item; url: string; owner: boolean; onChange: () => void }) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const answered = data.answer != null
+  return (
+    <div className={`question${!answered && owner ? ' open' : ''}`}>
+      <p className="question-q"><span className="eyebrow">agent asks</span>{str(data.text)}</p>
+      {answered
+        ? <p className="question-a"><span className="eyebrow">answer</span>{str(data.answer)}</p>
+        : owner && (
+          <form onSubmit={(e) => {
+            e.preventDefault()
+            if (!text.trim() || busy) return
+            setBusy(true)
+            api(url, { method: 'POST', body: { text } }).then(() => { setText(''); onChange() }, (err) => setError(err.message)).finally(() => setBusy(false))
+          }}>
+            <textarea className="field" rows={3} aria-label="Your answer" placeholder="your answer — the agent picks it up within a minute"
+              value={text} onChange={(e) => setText(e.target.value)} />
+            <button className="primary" disabled={!text.trim() || busy}>answer</button>
+            {error && <span className="error">{error}</span>}
+          </form>
+        )}
+    </div>
+  )
 }
 
 // untrusted JSON: an object where text belongs would crash the whole page

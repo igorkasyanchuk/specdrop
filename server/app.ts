@@ -1,15 +1,16 @@
-import { randomUUID, createHash } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Hono } from 'hono'
 import type { Context, Next } from 'hono'
 import { serveStatic } from '@hono/node-server/serve-static'
+import { getConnInfo } from '@hono/node-server/conninfo'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
 import { markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
 import {
-  DATA_DIR, UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, verifyPassword,
+  DATA_DIR, STALE_SQL, UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, staleCutoff, verifyPassword,
 } from './db.ts'
 import type { User } from './db.ts'
 
@@ -32,8 +33,9 @@ bootstrap(process.env.ADMIN_EMAIL ?? 'admin', PASSWORD)
 
 // archived: out of the project's list unless asked for; nothing is deleted
 const TASK_STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
+// waiting: the run posted a question nobody has answered yet (set by the server, not by PATCH)
 const RUN_STATUSES = ['in_progress', 'done', 'failed']
-const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'video', 'diagram', 'html']
+const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'video', 'diagram', 'html', 'question']
 // Compared against when the email is unknown, so a miss costs the same scrypt as a hit.
 const DUMMY_HASH = hashPassword(randomUUID())
 
@@ -85,18 +87,25 @@ const baseUrl = (c: Context) => {
   return `${proto}://${c.req.header('x-forwarded-host') ?? c.req.header('host')}`
 }
 
-// Session = signed `userId:stamp`; the stamp comes from the password hash, so a password change ends other sessions.
-const stamp = (hash: string) => createHash('sha256').update(hash).digest('hex').slice(0, 16)
-const startSession = (c: Context, id: string, hash: string) => setSignedCookie(c, 'sid', `${id}:${stamp(hash)}`, SECRET, {
-  httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30, secure: baseUrl(c).startsWith('https'),
-})
+// Session = signed cookie holding a `sessions` row id. Logout deletes the row; a password change deletes the user's
+// other rows. Rows older than SESSION_MS (30 days) don't count and are pruned on login.
+const SESSION_MS = 30 * 864e5
+const sessionCutoff = () => new Date(Date.now() - SESSION_MS).toISOString()
+const startSession = async (c: Context, userId: string) => {
+  const id = randomBytes(24).toString('base64url')
+  db.prepare('delete from sessions where created_at < ?').run(sessionCutoff())
+  db.prepare('insert into sessions (id, user_id, created_at) values (?, ?, ?)').run(id, userId, now())
+  await setSignedCookie(c, 'sid', id, SECRET, {
+    httpOnly: true, sameSite: 'Lax', path: '/', maxAge: SESSION_MS / 1000, secure: baseUrl(c).startsWith('https'),
+  })
+  return id
+}
+const sessionId = async (c: Context) => String(await getSignedCookie(c, SECRET, 'sid') || '')
 async function currentUser(c: Context): Promise<User | null> {
-  const [id, sig] = String(await getSignedCookie(c, SECRET, 'sid') || '').split(':')
-  const row = id && db.prepare('select id, email, first_name, last_name, admin, created_at, password from users where id = ?').get(id) as
-    (User & { password: string }) | undefined
-  if (!row || sig !== stamp(row.password)) return null
-  const { password, ...user } = row
-  return user
+  const row = db.prepare(`select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at from sessions s
+    join users u on u.id = s.user_id where s.id = ? and s.created_at >= ?`)
+    .get(await sessionId(c), sessionCutoff()) as User | undefined
+  return row ?? null
 }
 const me = (c: Context) => c.get('user' as never) as User
 
@@ -149,31 +158,65 @@ app.use('/api/*', (c, next) =>
   (UPLOAD_ROUTE.test(c.req.path) && c.req.header('content-type')?.startsWith('multipart/') ? fileBody : jsonBody)(c, next))
 
 // ---------- auth ----------
-// ponytail: global throttle, one failed guess per second; per-IP limits if attacks lock users out
-let nextLoginAt = 0
+// Login throttle, failures counted per 10-minute window: the same IP + email waits a second after each one, so one
+// attacker can't slow everyone's login; an email takes at most 20 from all IPs together (IP rotation, forged
+// X-Forwarded-For) and an IP at most 100 across all emails (password spraying).
+// ponytail: in-memory, per process; proxy headers are trusted when present (a client talking to the app directly can
+// forge them to dodge the per-IP cap; the per-email cap still holds)
+const WINDOW = 600e3, EMAIL_FAILS = 20, IP_FAILS = 100
+const fails = new Map<string, { n: number; since: number; last: number }>()
+const socketIp = (c: Context) => { try { return getConnInfo(c).remote.address } catch { return undefined } }
+const clientIp = (c: Context) =>
+  (c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || socketIp(c) || 'direct').slice(0, 64)
 app.post('/api/login', async (c) => {
   const { email, password } = await json<{ email?: string; password?: string }>(c)
+  const key = String(email ?? '').trim().toLowerCase(), ip = clientIp(c), t = Date.now()
+  // capped: the map lives for 10 minutes and must not hold megabyte-long "emails"
+  const keys = [`${ip}|${key.slice(0, 254)}`, `email:${key.slice(0, 254)}`, `ip:${ip}`]
+  const [pair, byEmail, byIp] = keys.map((k) => { const f = fails.get(k); return f && t - f.since < WINDOW ? f : undefined })
   // checked after the await, so the check and the (sync) password verify can't interleave across parallel requests
-  if (Date.now() < nextLoginAt) return c.json({ error: 'Too many attempts, try again in a second' }, 429)
-  const row = db.prepare('select id, password from users where email = ?').get(String(email ?? '').trim()) as
-    { id: string; password: string } | undefined
+  if ((pair && t - pair.last < 1000) || (byEmail?.n ?? 0) >= EMAIL_FAILS || (byIp?.n ?? 0) >= IP_FAILS)
+    return c.json({ error: 'Too many attempts, try again later' }, 429)
+  const row = db.prepare('select id, password from users where email = ?').get(key) as { id: string; password: string } | undefined
   const ok = verifyPassword(String(password ?? ''), row?.password ?? DUMMY_HASH) && row
   if (!ok) {
-    nextLoginAt = Date.now() + 1000
+    if (fails.size > 10_000) for (const [k, f] of fails) if (t - f.since >= WINDOW) fails.delete(k)
+    ;[pair, byEmail, byIp].forEach((f, i) => fails.set(keys[i], f ? { ...f, n: f.n + 1, last: t } : { n: 1, since: t, last: t }))
     return c.json({ error: 'Wrong email or password' }, 401)
   }
-  await startSession(c, row.id, row.password)
+  // the per-email count stays: a real login must not hand an attacker a fresh 20 guesses
+  fails.delete(keys[0])
+  await startSession(c, row.id)
   return c.json({ ok: true })
 })
-app.post('/api/logout', (c) => { deleteCookie(c, 'sid', { path: '/' }); return c.json({ ok: true }) })
+app.post('/api/logout', async (c) => {
+  db.prepare('delete from sessions where id = ?').run(await sessionId(c))
+  deleteCookie(c, 'sid', { path: '/' })
+  return c.json({ ok: true })
+})
 app.get('/api/me', async (c) => c.json({ user: await currentUser(c) }))
 
+// Health check for the container / uptime monitor: DB answers and /data has room.
+// unset, blank (Coolify keeps empty rows) or a typo: the default, not 0 or NaN
+const MIN_FREE = (process.env.MIN_FREE_MB?.trim() && Number(process.env.MIN_FREE_MB) >= 0 ? Number(process.env.MIN_FREE_MB) : 100) * MB
+app.get('/healthz', (c) => {
+  db.prepare('select 1').get()
+  const { bavail, bsize } = fs.statfsSync(DATA_DIR)
+  const free = bavail * bsize
+  c.header('cache-control', 'no-store')
+  return c.json({ ok: free >= MIN_FREE, free }, free >= MIN_FREE ? 200 : 503)
+})
 const auth = async (c: Context, next: Next) => {
   const user = await currentUser(c)
   if (!user) return c.json({ error: 'Unauthorized' }, 401)
   c.set('user' as never, user as never)
   await next()
 }
+app.post('/api/logout-all', auth, (c) => {
+  db.prepare('delete from sessions where user_id = ?').run(me(c).id)
+  deleteCookie(c, 'sid', { path: '/' })
+  return c.json({ ok: true })
+})
 const adminOnly = async (c: Context, next: Next) => {
   if (!me(c).admin) return c.json({ error: 'Admins only' }, 403)
   await next()
@@ -254,9 +297,9 @@ app.patch('/api/users/:id', auth, async (c) => {
     .run(email == null ? null : String(email).trim().toLowerCase(), first_name == null ? null : String(first_name).trim(),
       last_name == null ? null : String(last_name).trim(), id)
   if (password !== undefined) {
-    const hash = hashPassword(String(password))
-    db.prepare('update users set password = ? where id = ?').run(hash, id)
-    if (self) await startSession(c, id, hash)
+    db.prepare('update users set password = ? where id = ?').run(hashPassword(String(password)), id)
+    // every other session of this user ends; changing your own keeps you signed in here
+    db.prepare('delete from sessions where user_id = ? and id != ?').run(id, self ? await sessionId(c) : '')
   }
   if (admin !== undefined) db.prepare('update users set admin = ? where id = ?').run(admin ? 1 : 0, id)
   return c.json({ ok: true })
@@ -291,10 +334,27 @@ app.get('/api/projects/:id', auth, (c) => {
 
 app.put('/api/projects/:id', auth, async (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  const { title, description, archived } = await json<{ title?: string; description?: string; archived?: boolean }>(c)
+  const { title, description, archived, agent_context } =
+    await json<{ title?: string; description?: string; archived?: boolean; agent_context?: string }>(c)
   db.prepare(`update projects set title = coalesce(?, title), description = coalesce(?, description), archived = coalesce(?, archived),
-    updated_at = ? where id = ?`).run(title ?? null, description ?? null, archived == null ? null : Number(archived === true), now(), p.id)
+    agent_context = coalesce(?, agent_context), updated_at = ? where id = ?`).run(title ?? null, description ?? null,
+    archived == null ? null : Number(archived === true), agent_context == null ? null : String(agent_context), now(), p.id)
   return c.json({ ok: true })
+})
+
+// Project dashboard: done this week, run times, failure share, and the same per agent/model the runs reported.
+app.get('/api/projects/:id/stats', auth, (c) => {
+  const p = owned<any>(c, 'projects', c.req.param('id')!)
+  const week = new Date(Date.now() - 7 * 864e5).toISOString()
+  const finished = `from runs r join tasks t on t.id = r.task_id where t.project_id = ? and r.status in ('done', 'failed')`
+  const cols = `count(*) as runs, sum(r.status = 'failed') as failed,
+    avg((julianday(r.finished_at) - julianday(r.created_at)) * 86400) as avg_seconds, avg(r.tokens) as avg_tokens, sum(r.cost) as cost`
+  return c.json({
+    done_week: (db.prepare(`select count(distinct t.id) as n ${finished} and r.status = 'done' and r.finished_at >= ?`).get(p.id, week) as { n: number }).n,
+    ...db.prepare(`select ${cols} ${finished}`).get(p.id) as object,
+    agents: db.prepare(`select coalesce(r.agent, '') as agent, coalesce(r.model, '') as model, ${cols} ${finished}
+      group by 1, 2 order by runs desc limit 20`).all(p.id),
+  })
 })
 
 app.delete('/api/projects/:id', auth, (c) => {
@@ -358,9 +418,14 @@ app.get('/api/search', auth, (c) => {
   return c.json([...recent, ...projects, ...tasks.filter((t) => !recent.some((r) => r.id === t.id))])
 })
 
-// header quick access: every task an agent is working on right now
-app.get('/api/active', auth, (c) => c.json(db.prepare(`select id, title from tasks
-  where user_id = ? and template = 0 and status = 'in_progress' order by updated_at desc limit 20`).all(me(c).id)))
+// header quick access: every task an agent is working on right now; waiting = a run asks you something.
+// Tasks whose runs all went stale drop out (the task page offers to mark them failed).
+app.get('/api/active', auth, (c) => c.json(db.prepare(`select t.id, t.title,
+    exists(select 1 from runs r where r.task_id = t.id and r.status = 'waiting') as waiting from tasks t
+  where t.user_id = ? and t.template = 0 and t.status = 'in_progress' and (
+    not exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting'))
+    or exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting') and not ${STALE_SQL}))
+  order by t.updated_at desc limit 20`).all(me(c).id, staleCutoff())))
 
 // ---------- task edits (owner) ----------
 app.put('/api/tasks/:id', auth, async (c) => {
@@ -414,17 +479,21 @@ app.get('/api/share/:sid', (c) => {
     if (v.props?.id) mentioned.push(String(v.props.id))
     return { type: 'text', text: `@${v.props?.title ?? ''}`, styles: {} }
   })
-  let body = JSON.stringify({ task: pub, runs: getRuns(t.id), owner: false, project: null })
+  // what each run cost and which agent/model ran it is the owner's business
+  const runs = getRuns(t.id).map(({ agent, model, tokens, cost, ...r }) => r)
+  let body = JSON.stringify({ task: pub, runs, owner: false, project: null })
     .replaceAll(`/t/${t.id}`, `/s/${share_id}`).replaceAll(t.id, share_id!).replace(TASK_LINK, '$1hidden')
   for (const m of mentioned) body = body.replaceAll(m, 'hidden')
   return c.json(JSON.parse(body))
 })
 
-app.get('/api/tasks/:id/md', async (c) => {
-  const t = await task(c)
+const agentContext = (projectId: string | null) =>
+  (db.prepare('select agent_context from projects where id = ?').get(projectId) as { agent_context: string } | undefined)?.agent_context ?? ''
+const markdown = (c: Context, t: NonNullable<ReturnType<typeof getTask>>) => {
   c.header('content-type', 'text/markdown; charset=utf-8')
-  return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
-})
+  return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c), agentContext(t.project_id)))
+}
+app.get('/api/tasks/:id/md', async (c) => markdown(c, await task(c)))
 
 app.post('/api/tasks/:id/files', async (c) => {
   const t = await task(c)
@@ -433,13 +502,35 @@ app.post('/api/tasks/:id/files', async (c) => {
   return c.json(await saveFile(t.id, file))
 })
 
+// a run with a question nobody answered yet stays `waiting`; for a runs row
+const OPEN_QUESTION = `exists(select 1 from items where run_id = runs.id and kind = 'question' and json_extract(data, '$.answer') is null)`
+
+// Optional run metrics from the agent: who ran it and what it cost. Duration comes from created_at → finished_at.
+type RunBody = { status?: string; summary?: string; agent?: unknown; model?: unknown; tokens?: unknown; cost?: unknown }
+function runMetrics(b: RunBody) {
+  const name = (v: unknown) => {
+    if (v == null) return null
+    if (typeof v !== 'string' || v.length > 100) throw new HttpError(400, 'agent and model are strings up to 100 characters')
+    return v.trim() || null // blank: keep what the run already has
+  }
+  const count = (v: unknown, int: boolean) => {
+    if (v == null) return null
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (int && !Number.isSafeInteger(v))) throw new HttpError(400, 'tokens and cost are non-negative numbers')
+    return v
+  }
+  return { agent: name(b.agent), model: name(b.model), tokens: count(b.tokens, true), cost: count(b.cost, false) }
+}
+
 app.post('/api/tasks/:id/runs', async (c) => {
   const t = await task(c)
-  const body = await c.req.json<{ summary?: string }>().catch(() => ({} as { summary?: string }))
+  // a body that isn't a JSON object (none, invalid, `null`) starts a run without summary or metrics
+  const body = await c.req.json<RunBody>().then((b) => (b && typeof b === 'object' ? b : {}), () => ({} as RunBody))
+  const m = runMetrics(body)
   const { n } = db.prepare('select count(*) n from runs where task_id = ?').get(t.id) as { n: number }
   if (n >= MAX_RUNS) return c.json({ error: `Run limit reached (${MAX_RUNS} per task)` }, 409)
   const id = randomUUID()
-  db.prepare('insert into runs (id, task_id, summary, created_at) values (?, ?, ?, ?)').run(id, t.id, String(body.summary ?? ''), now())
+  db.prepare('insert into runs (id, task_id, summary, created_at, last_activity_at, agent, model, tokens, cost) values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, t.id, String(body.summary ?? ''), now(), now(), m.agent, m.model, m.tokens, m.cost)
   setTaskStatus(t.id, 'in_progress')
   return c.json({ id })
 })
@@ -473,12 +564,41 @@ const run = (c: Context, taskId: string) => {
 app.patch('/api/tasks/:id/runs/:runId', async (c) => {
   const t = await task(c)
   const r = run(c, t.id)
-  const body = await json<{ status?: string; summary?: string }>(c)
+  const body = await json<RunBody>(c)
   if (body.status && !RUN_STATUSES.includes(body.status)) return c.json({ error: `status must be one of ${RUN_STATUSES}` }, 400)
-  const finished = body.status && body.status !== 'in_progress' ? now() : null
-  db.prepare('update runs set status = coalesce(?, status), summary = coalesce(?, summary), finished_at = coalesce(?, finished_at) where id = ?')
-    .run(body.status ?? null, body.summary ?? null, finished, r.id)
+  const m = runMetrics(body)
+  // any PATCH (even `{}`) is a heartbeat. finished_at: the first done/failed wins (a later summary PATCH doesn't stretch
+  // the run's duration); going back to in_progress clears it
+  // an open question keeps the run waiting through an in_progress PATCH (the quick bar keeps asking the owner)
+  const status = body.status ?? null
+  db.prepare(`update runs set status = case when status = 'waiting' and ? = 'in_progress' and ${OPEN_QUESTION} then status else coalesce(?, status) end,
+    summary = coalesce(?, summary),
+    finished_at = case when ? is null then finished_at when ? = 'in_progress' then null else coalesce(finished_at, ?) end,
+    agent = coalesce(?, agent), model = coalesce(?, model), tokens = coalesce(?, tokens), cost = coalesce(?, cost), last_activity_at = ? where id = ?`)
+    .run(status, status, body.summary == null ? null : String(body.summary), status, status, now(), m.agent, m.model, m.tokens, m.cost, now(), r.id)
   if (body.status) setTaskStatus(t.id, body.status)
+  return c.json({ ok: true })
+})
+
+// Agents poll this while waiting for an answer: question items carry `answer` once the owner replies.
+app.get('/api/tasks/:id/runs/:runId', async (c) => {
+  const t = await task(c)
+  return c.json(getRuns(t.id, run(c, t.id).id)[0])
+})
+
+// The task owner answers a question item; the run goes back to in_progress once nothing is left unanswered.
+app.post('/api/tasks/:id/runs/:runId/items/:itemId/answer', auth, async (c) => {
+  const t = owned<any>(c, 'tasks', c.req.param('id')!)
+  const r = run(c, t.id)
+  const { text } = await json<{ text?: unknown }>(c)
+  if (typeof text !== 'string' || !text.trim()) return c.json({ error: 'text required' }, 400)
+  const info = db.prepare(`update items set data = json_set(data, '$.answer', ?, '$.answered_at', ?)
+    where id = ? and run_id = ? and kind = 'question'`).run(text.trim(), now(), Number(c.req.param('itemId')), r.id)
+  if (!info.changes) return c.json({ error: 'Question not found' }, 404)
+  // an answer is activity too: the agent was waiting on us, not dead
+  db.prepare(`update runs set last_activity_at = ?, status = case when status = 'waiting' and not ${OPEN_QUESTION}
+    then 'in_progress' else status end where id = ?`).run(now(), r.id)
+  db.prepare('update tasks set updated_at = ? where id = ?').run(now(), t.id)
   return c.json({ ok: true })
 })
 
@@ -504,6 +624,11 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
       if (!d) return c.json({ error: 'diagram.nodes required' }, 400)
       data.diagram = d
     }
+    // only the owner's answer may carry these
+    if (kind === 'question') {
+      if (typeof data.text !== 'string' || !data.text.trim()) return c.json({ error: 'question text required' }, 400)
+      data = { text: data.text }
+    }
   }
   // count + insert in one statement: parallel posts can't all pass the cap
   const info = db.prepare(`insert into items (run_id, kind, data, created_at) select ?, ?, ?, ?
@@ -513,6 +638,8 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
     if (uploaded) fs.rmSync(path.dirname(path.join(UPLOADS, String(data.url).slice('/files/'.length))), { recursive: true, force: true })
     return c.json({ error: `Output limit reached (${MAX_ITEMS} items per task)` }, 409)
   }
+  db.prepare(`update runs set last_activity_at = ?, status = case when ? and status = 'in_progress' then 'waiting' else status end where id = ?`)
+    .run(now(), Number(kind === 'question'), r.id)
   db.prepare('update tasks set updated_at = ? where id = ?').run(now(), t.id)
   return c.json({ ...data, id: Number(info.lastInsertRowid), kind })
 })
@@ -571,8 +698,7 @@ app.get('/t/:id', async (c, next) => {
   if (accept.includes('text/html') && !accept.includes('text/markdown')) return next()
   const t = getTask(c.req.param('id'))
   if (!t || t.template) return c.text('Task not found. Check the link — tasks can be deleted.', 404)
-  c.header('content-type', 'text/markdown; charset=utf-8')
-  return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c)))
+  return markdown(c, t)
 })
 
 // ---------- frontend ----------

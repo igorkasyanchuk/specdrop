@@ -52,3 +52,8 @@ export function toast(copied: string, ok = true) {
 }
 
 export const fmtDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+// "12m 5s", "1h 3m"
+export const duration = (ms: number) => {
+  const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60)
+  return h ? `${h}h ${m % 60}m` : m ? `${m}m ${s % 60}s` : `${s}s`
+}

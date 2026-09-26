@@ -69,6 +69,8 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
               <button onClick={() => setDialog('profile')}>profile</button>
               <button onClick={() => setDialog('password')}>change password</button>
               <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
+              <button title="End every session of your account, on all devices and browsers"
+                onClick={() => api('/api/logout-all', { method: 'POST' }).catch(() => {}).then(() => { location.href = '/login' })}>log out everywhere</button>
             </Popover>
           </>
         )}
@@ -83,7 +85,7 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
 
 // center of the header: one click to any task an agent is working on (account menu → quick access bar)
 function QuickAccess() {
-  const [tasks, setTasks] = useState<{ id: string; title: string }[]>([])
+  const [tasks, setTasks] = useState<{ id: string; title: string; waiting?: number }[]>([])
   useEffect(() => {
     const load = () => api<typeof tasks>('/api/active').then(setTasks).catch(() => {})
     load()
@@ -93,8 +95,10 @@ function QuickAccess() {
   return (
     <div className="quick" aria-label="In-progress tasks">
       {tasks.length ? tasks.map((t) => (
-        <a key={t.id} href={`/t/${t.id}`} title={t.title || 'Untitled task'} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}>
-          <span className="status status-in_progress" aria-hidden /><span>{t.title || 'Untitled task'}</span>
+        <a key={t.id} href={`/t/${t.id}`} className={t.waiting ? 'waiting' : undefined} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}
+          title={t.waiting ? `${t.title || 'Untitled task'} — the agent asks you something` : t.title || 'Untitled task'}>
+          <span className={`status status-${t.waiting ? 'waiting' : 'in_progress'}`} aria-hidden /><span>{t.title || 'Untitled task'}</span>
+          {!!t.waiting && <span className="quick-ask">asks you</span>}
         </a>
       )) : <span className="muted">nothing in progress</span>}
     </div>

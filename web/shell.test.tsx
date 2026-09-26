@@ -76,6 +76,18 @@ describe('Shell', () => {
     await act(async () => { fireEvent.click(screen.getByText('log out')) })
     expect(fetch).toHaveBeenCalledWith('/api/logout', expect.objectContaining({ method: 'POST' }))
     expect(loc.href).toBe('/login')
+    loc.href = ''
+    expect(screen.queryByText('log out everywhere')).toBeNull() // a menu item click closes the menu
+    fireEvent.click(screen.getByTitle('ann@x.io'))
+    await act(async () => { fireEvent.click(screen.getByText('log out everywhere')) })
+    expect(fetch).toHaveBeenCalledWith('/api/logout-all', expect.objectContaining({ method: 'POST' }))
+    expect(loc.href).toBe('/login')
+    // already signed out elsewhere (401): still lands on /login
+    loc.href = ''
+    fetch.mockImplementation(async () => res({ error: 'Unauthorized' }, 401))
+    fireEvent.click(screen.getByTitle('ann@x.io'))
+    await act(async () => { fireEvent.click(screen.getByText('log out everywhere')) })
+    expect(loc.href).toBe('/login')
   })
 
   it('account menu switches the theme and keeps the menu open', () => {
@@ -118,14 +130,18 @@ describe('Shell', () => {
   })
 
   it('quick access bar: in-progress tasks in the header, toggled in the account menu', async () => {
-    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [{ id: 'a1', title: 'Deploy' }, { id: 'a2', title: '' }] : {}))
+    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [{ id: 'a1', title: 'Deploy' }, { id: 'a2', title: '', waiting: 1 }] : {}))
     loc.pathname = '/t/a1'
     shell()
     await act(async () => {})
     const bar = screen.getByLabelText('In-progress tasks')
     expect(screen.getByText('Deploy').closest('a')!.getAttribute('href')).toBe('/t/a1')
     expect(screen.getByText('Deploy').closest('a')!.getAttribute('aria-current')).toBe('page')
-    screen.getByText('Untitled task')
+    const asks = screen.getByText('Untitled task').closest('a')!
+    expect(asks.className).toBe('waiting') // the agent asks something
+    expect(asks.title).toMatch(/asks you something/)
+    expect(asks.querySelector('.status-waiting')).not.toBeNull()
+    expect(asks.textContent).toContain('asks you') // not by color alone
     expect(bar.querySelectorAll('a')).toHaveLength(2)
     fireEvent.click(screen.getByTitle('ann@x.io'))
     const toggle = screen.getByLabelText('quick access bar') as HTMLInputElement

@@ -1,4 +1,4 @@
-import { test, expect, vi } from 'vitest'
+import { afterEach, test, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -16,6 +16,9 @@ fs.writeFileSync(path.join(DATA_DIR, 'assets', 'stale.css'), 'body{}')
 fs.utimesSync(path.join(DATA_DIR, 'assets', 'stale.css'), new Date(0), new Date(0))
 const { app } = await import('./app.ts')
 const { db } = await import('./db.ts')
+
+// a failed assertion mid-test must not leave Date frozen for the rest of the story
+afterEach(() => { vi.useRealTimers() })
 
 type Opts = { cookie?: string; body?: unknown; headers?: Record<string, string> }
 async function call(method: string, url: string, { cookie, body, headers = {} }: Opts = {}) {
@@ -65,6 +68,9 @@ test('login throttle, bad credentials, logout, me', async () => {
   const out = await call('POST', '/api/logout', { cookie: root })
   expect(out.headers.get('set-cookie')).toMatch(/sid=;/)
   expect((await j('GET', '/api/projects')).status).toBe(401)
+  // logout deletes the session row: a copied cookie stops working too
+  expect((await j('GET', '/api/me', { cookie: root })).body.user).toBeNull()
+  root = await login('root@x.dev', 'rootpass1')
 })
 
 test('secure cookie behind https PUBLIC_URL', async () => {
@@ -103,9 +109,9 @@ test('users: create, validate, roles', async () => {
   const other = await login('bob@x.dev', 'bobpass12')
   const changed = await call('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { password: 'bobpass34' } })
   expect(await changed.json()).toEqual({ ok: true })
+  // your other sessions end, this one stays
   expect((await j('GET', '/api/me', { cookie: other })).body.user).toBeNull()
-  expect((await j('GET', '/api/me', { cookie: bob })).body.user).toBeNull()
-  bob = changed.headers.get('set-cookie')!.split(';')[0]
+  expect(changed.headers.get('set-cookie')).toBeNull()
   expect((await j('GET', '/api/me', { cookie: bob })).body.user).toEqual({ id: bobId, email: 'bob@x.dev', first_name: '', last_name: '', admin: 0, created_at: expect.any(String) })
   // profile: names and email, own or by an admin; the session survives an email change
   expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { email: 'EVE@x.dev' } })).status).toBe(409)
@@ -257,7 +263,7 @@ test('active: in-progress tasks of the signed-in user', async () => {
   expect((await j('GET', '/api/active')).status).toBe(401)
   expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([])
   await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'in_progress' } })
-  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([{ id: taskId, title: 'Fix login' }])
+  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([{ id: taskId, title: 'Fix login', waiting: 0 }])
   expect((await j('GET', '/api/active', { cookie: bob })).body).toEqual([])
   await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'ready' } })
 })
@@ -633,4 +639,154 @@ test('500s go to BUGSINK_DSN with the route pattern only', async () => {
   expect(event.exception.values[0].stacktrace.frames.length).toBeGreaterThan(0)
   expect(String(init.body)).not.toContain('secret-uuid')
   vi.restoreAllMocks()
+})
+
+let kim = ''
+test('log out everywhere ends every session of the user', async () => {
+  await j('POST', '/api/users', { cookie: root, body: { email: 'kim@x.dev', password: 'kimpass12' } })
+  kim = await login('kim@x.dev', 'kimpass12')
+  const a = await login('kim@x.dev', 'kimpass12'), b = await login('kim@x.dev', 'kimpass12')
+  expect((await j('POST', '/api/logout-all')).status).toBe(401)
+  expect((await call('POST', '/api/logout-all', { cookie: a })).headers.get('set-cookie')).toMatch(/sid=;/)
+  for (const c of [a, b, kim]) expect((await j('GET', '/api/me', { cookie: c })).body.user).toBeNull()
+  kim = await login('kim@x.dev', 'kimpass12')
+  // sessions expire after 30 days even with a valid cookie
+  db.prepare(`update sessions set created_at = '2000-01-01T00:00:00.000Z' where id in (select id from sessions order by created_at desc limit 1)`).run()
+  expect((await j('GET', '/api/me', { cookie: kim })).body.user).toBeNull()
+  kim = await login('kim@x.dev', 'kimpass12')
+})
+
+test('login throttle is per IP + email, with a cap per email', async () => {
+  await j('POST', '/api/users', { cookie: root, body: { email: 'max@x.dev', password: 'maxpass12' } })
+  const as = (ip: string, password: string, email = 'max@x.dev') => j('POST', '/api/login', { body: { email, password }, headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` } })
+  const t0 = Date.now()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(t0)
+  expect((await as('1.1.1.1', 'wrong')).status).toBe(401)
+  expect((await as('1.1.1.1', 'maxpass12')).status).toBe(429)
+  expect((await as('2.2.2.2', 'maxpass12')).status).toBe(200) // another IP isn't slowed down
+  expect((await as('1.1.1.1', 'rootpass1', 'root@x.dev')).status).toBe(200) // nor another account
+  for (let i = 0; i < 19; i++) expect((await as(`3.3.3.${i}`, 'wrong')).status).toBe(401) // 20 with 1.1.1.1's
+  expect((await as('4.4.4.4', 'maxpass12')).status).toBe(429) // rotating IPs hits the per-email cap
+  vi.setSystemTime(t0 + 601e3)
+  expect((await j('POST', '/api/login', { body: { email: 'max@x.dev', password: 'maxpass12' }, headers: { 'cf-connecting-ip': '4.4.4.4' } })).status).toBe(200)
+  // throttle keys keep only the first 254 characters of an email: two long emails that share them share a bucket
+  const long = 'x'.repeat(254)
+  expect((await as('10.1.1.1', 'wrong', `${long}a`)).status).toBe(401)
+  expect((await as('10.1.1.1', 'wrong', `${long}b`)).status).toBe(429)
+  // an empty first X-Forwarded-For entry falls back to the socket address ('direct' here), not a shared ''
+  const blank = (xff?: string) => j('POST', '/api/login', { body: { email: 'xff@x.dev', password: 'wrong' }, headers: xff ? { 'x-forwarded-for': xff } : {} })
+  expect((await blank(', 10.2.2.2')).status).toBe(401)
+  expect((await blank()).status).toBe(429)
+  // one IP spraying a password over many accounts stops at 100 failures
+  for (let i = 0; i < 100; i++) expect((await as('5.5.5.5', 'wrong', `u${i}@x.dev`)).status).toBe(401)
+  expect((await as('5.5.5.5', 'maxpass12')).status).toBe(429)
+  expect((await as('6.6.6.6', 'maxpass12')).status).toBe(200)
+  // a real login doesn't reset the per-email count
+  vi.setSystemTime(t0 + 1202e3)
+  for (let i = 0; i < 19; i++) await as(`7.7.7.${i}`, 'wrong')
+  expect((await as('8.8.8.8', 'maxpass12')).status).toBe(200)
+  expect((await as('9.9.9.9', 'wrong')).status).toBe(401)
+  expect((await as('8.8.8.8', 'maxpass12')).status).toBe(429)
+  vi.useRealTimers()
+})
+
+test('healthz: DB and free disk', async () => {
+  const ok = await call('GET', '/healthz')
+  expect(ok.status).toBe(200)
+  expect(ok.headers.get('cache-control')).toBe('no-store')
+  expect(await ok.json()).toMatchObject({ ok: true, free: expect.any(Number) })
+  const full = vi.spyOn(fs, 'statfsSync').mockReturnValue({ bavail: 1, bsize: 4096 } as any)
+  expect(await j('GET', '/healthz')).toEqual({ status: 503, body: { ok: false, free: 4096 } })
+  full.mockRestore()
+})
+
+test('run metrics, heartbeat, stale runs, questions and answers, project stats, agent context', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'metrics' } })).body.id
+  const t = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim })).body.id
+  await j('PUT', `/api/tasks/${t}`, { cookie: kim, body: { title: 'Measured' } })
+  for (const body of [{ agent: 5 }, { model: 'x'.repeat(101) }, { tokens: -1 }, { tokens: 1.5 }, { cost: 'a' }, { cost: -0.1 }])
+    expect((await j('POST', `/api/tasks/${t}/runs`, { body })).status).toBe(400)
+  const r = (await j('POST', `/api/tasks/${t}/runs`, { body: { agent: ' claude-code ', model: 'opus' } })).body.id
+  const blank = await j('POST', `/api/tasks/${t}/runs`, { body: 'null' }) // a `null` body is no body, not a 500
+  expect(blank.status).toBe(200)
+  db.prepare('delete from runs where id = ?').run(blank.body.id)
+  expect((await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { tokens: -5 } })).status).toBe(400)
+  await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { agent: '  ', model: '' } }) // blank keeps what the run has
+  expect((await j('GET', `/api/tasks/${t}/runs/${r}`)).body).toMatchObject({ agent: 'claude-code', model: 'opus' })
+  const other = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim })).body.id
+  const done = (await j('POST', `/api/tasks/${other}/runs`, { body: {} })).body.id
+  await j('PATCH', `/api/tasks/${other}/runs/${done}`, { body: { status: 'done' } })
+  const idle = (await j('POST', `/api/tasks/${other}/runs`, { body: {} })).body.id
+  // started by an older build during a deploy: no last_activity_at, so created_at counts
+  db.prepare(`update runs set last_activity_at = null, created_at = '2000-01-01T00:00:00.000Z' where id = ?`).run(idle)
+  expect((await j('GET', `/api/tasks/${other}`)).body.runs.find((x: any) => x.id === idle).stale).toBe(true)
+  // a finished run's recent activity doesn't keep a task whose open run went stale in the bar
+  expect((await j('GET', '/api/active', { cookie: kim })).body.map((x: any) => x.id)).not.toContain(other)
+
+  // stale: an in_progress run with no item or PATCH for STALE_MINUTES; it leaves the quick access bar
+  expect((await j('GET', '/api/active', { cookie: kim })).body.map((x: any) => x.id)).toContain(t)
+  db.prepare(`update runs set last_activity_at = '2000-01-01T00:00:00.000Z' where id = ?`).run(r)
+  expect((await j('GET', `/api/tasks/${t}`)).body.runs[0]).toMatchObject({ stale: true, agent: 'claude-code', model: 'opus' })
+  expect((await j('GET', '/api/active', { cookie: kim })).body.map((x: any) => x.id)).not.toContain(t)
+  expect((await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: {} })).body).toEqual({ ok: true }) // heartbeat
+  expect((await j('GET', `/api/tasks/${t}`)).body.runs[0].stale).toBe(false)
+
+  // the agent asks, the run waits, the owner answers
+  expect((await j('POST', `/api/tasks/${t}/runs/${r}/items`, { body: { kind: 'question', text: ' ' } })).status).toBe(400)
+  const q = (await j('POST', `/api/tasks/${t}/runs/${r}/items`, { body: { kind: 'question', text: 'Which DB?', answer: 'forged' } })).body
+  expect(q).toMatchObject({ kind: 'question', text: 'Which DB?' })
+  expect(q.answer).toBeUndefined()
+  expect((await j('GET', `/api/tasks/${t}/runs/${r}`)).body).toMatchObject({ status: 'waiting', items: [{ kind: 'question', data: { text: 'Which DB?' } }] })
+  expect((await j('GET', `/api/tasks/${t}/runs/nope`)).status).toBe(404)
+  expect((await j('GET', '/api/active', { cookie: kim })).body.find((x: any) => x.id === t)).toMatchObject({ waiting: 1 })
+  await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { status: 'in_progress' } }) // an open question keeps it waiting
+  expect((await j('GET', `/api/tasks/${t}/runs/${r}`)).body.status).toBe('waiting')
+  const answer = `/api/tasks/${t}/runs/${r}/items/${q.id}/answer`
+  expect((await j('POST', answer, { body: { text: 'Postgres' } })).status).toBe(401)
+  expect((await j('POST', answer, { cookie: root, body: { text: 'Postgres' } })).status).toBe(404) // not the owner
+  expect((await j('POST', answer, { cookie: kim, body: { text: ' ' } })).status).toBe(400)
+  const log = (await j('POST', `/api/tasks/${t}/runs/${r}/items`, { body: { kind: 'log', text: 'hm' } })).body
+  expect((await j('POST', `/api/tasks/${t}/runs/${r}/items/${log.id}/answer`, { cookie: kim, body: { text: 'x' } })).status).toBe(404)
+  db.prepare(`update runs set last_activity_at = '2000-01-01T00:00:00.000Z' where id = ?`).run(r) // asked long ago
+  expect((await j('POST', answer, { cookie: kim, body: { text: ' Postgres ' } })).body).toEqual({ ok: true })
+  expect((await j('GET', `/api/tasks/${t}/runs/${r}`)).body.stale).toBe(false) // answering is activity
+  const polled = (await j('GET', `/api/tasks/${t}/runs/${r}`)).body
+  expect(polled.status).toBe('in_progress')
+  expect(polled.items[0].data).toMatchObject({ text: 'Which DB?', answer: 'Postgres', answered_at: expect.any(String) })
+
+  expect((await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { status: 'done', tokens: 1000, cost: 0.5 } })).body).toEqual({ ok: true })
+  // the first finish counts: a later summary PATCH doesn't stretch the duration; in_progress clears it
+  const finish = () => (db.prepare('select finished_at from runs where id = ?').get(r) as { finished_at: string | null }).finished_at
+  db.prepare(`update runs set finished_at = '2001-01-01T00:00:00.000Z' where id = ?`).run(r)
+  await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { status: 'done', summary: 'PR #12' } })
+  expect(finish()).toBe('2001-01-01T00:00:00.000Z')
+  await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { status: 'in_progress' } })
+  expect(finish()).toBeNull()
+  await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { status: 'done' } })
+  expect(finish()).not.toBeNull()
+  const r2 = (await j('POST', `/api/tasks/${t}/runs`, { body: {} })).body.id
+  await j('PATCH', `/api/tasks/${t}/runs/${r2}`, { body: { status: 'failed', agent: 'codex' } })
+  expect((await j('GET', `/api/projects/${p}/stats`, { cookie: root })).status).toBe(404)
+  const s = (await j('GET', `/api/projects/${p}/stats`, { cookie: kim })).body
+  expect(s).toMatchObject({ done_week: 2, runs: 3, failed: 1, cost: 0.5, avg_tokens: 1000 })
+  expect(s.avg_seconds).toBeGreaterThanOrEqual(0)
+  // share viewers don't see what runs cost or which agent ran them
+  const sid = (db.prepare('select share_id from tasks where id = ?').get(t) as { share_id: string }).share_id
+  const shared = (await j('GET', `/api/share/${sid}`)).body.runs
+  expect(shared[0]).not.toHaveProperty('cost')
+  expect(shared[0]).not.toHaveProperty('agent')
+  expect(s.agents).toEqual(expect.arrayContaining([
+    expect.objectContaining({ agent: 'claude-code', model: 'opus', runs: 1, failed: 0 }),
+    expect.objectContaining({ agent: 'codex', model: '', runs: 1, failed: 1 }),
+  ]))
+
+  // agent context: set in project settings, first section of every task's Markdown
+  const md = () => call('GET', `/t/${t}`).then((res) => res.text())
+  expect(await md()).not.toContain('## Project context')
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { agent_context: 'Repo: github.com/o/r\nTests: npm test' } })).body).toEqual({ ok: true })
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project.agent_context).toContain('npm test')
+  const text = await md()
+  expect(text).toContain('## Project context\n\nRepo: github.com/o/r\nTests: npm test\n\n## Input')
+  expect(await (await call('GET', `/api/tasks/${t}/md`)).text()).toContain('## Project context')
 })

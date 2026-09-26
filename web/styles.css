@@ -160,6 +160,10 @@ input, textarea { font: inherit; color: inherit; }
 .status-failed { color: var(--bad); }
 .status-archived { color: var(--soft); opacity: 0.7; }
 .status-archived::before { background: none; border: 1px solid currentColor; }
+.status-waiting { color: var(--link); }
+.status-waiting::before { animation: blink 1.1s steps(1) infinite; }
+.status-stale { color: var(--soft); }
+.status-stale::before { background: none; border: 1px dashed currentColor; }
 
 .search { width: 100%; margin: 28px 0 4px; padding: 10px 12px 10px 30px; font: 13px var(--mono); background: var(--surface); border: 1px solid transparent; border-radius: 6px; outline: none; }
 .search-wrap { position: relative; }
@@ -202,9 +206,11 @@ a.crumb:hover { color: var(--accent); }
 /* quick access bar: in-progress tasks, centered between the crumbs and the page actions */
 .quick { display: flex; gap: 6px; min-width: 0; max-width: 50%; overflow-x: auto; scrollbar-width: none; font: 12px var(--mono); }
 .quick a { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 22ch; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--soft); text-decoration: none; white-space: nowrap; }
-.quick a span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.quick a span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
 .quick a:hover, .quick a[aria-current] { color: var(--ink); border-color: var(--accent); }
 .quick .status { flex: none; }
+.quick a.waiting { color: var(--link); border-color: var(--link); }
+.quick a .quick-ask { flex: none; font-size: 10px; opacity: 0.8; }
 @media (max-width: 640px) { .search-btn kbd, .quick, .crumbs li:not(:last-child) { display: none; } }
 .account > button { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-weight: 600; background: var(--surface); }
 .menu-pop > p.menu-head:first-child::before { content: ''; }
@@ -249,6 +255,15 @@ p.description { white-space: pre-wrap; }
 .docs pre::before { content: '$ '; color: var(--accent); }
 a.btn:hover:not(.primary) { border-color: var(--accent); color: var(--accent); }
 .danger-zone button:hover { border-color: var(--bad); color: var(--bad); }
+
+/* project stats (the stat tiles below are shared with admin) */
+.project-stats { margin: 18px 0 0; }
+.project-stats summary { cursor: pointer; }
+.project-stats .stats { margin-top: 12px; }
+table.agents { width: 100%; margin-top: 12px; border-collapse: collapse; font: 12px var(--mono); display: block; overflow-x: auto; }
+table.agents th { text-align: left; font-weight: 500; color: var(--soft); }
+table.agents th, table.agents td { padding: 6px 10px 6px 0; border-bottom: 1px dashed var(--line); white-space: nowrap; }
+.settings textarea.mono-field { font: 13px/1.6 var(--mono); }
 
 /* admin */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 24px; }
@@ -351,6 +366,13 @@ a.btn.primary:hover { background: var(--ink); border-color: var(--ink); color: v
 .run > header .run-id { font: 12px var(--mono); color: var(--soft); }
 .run-body { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .run-summary { margin: 0; font-weight: 600; }
+.run > header button { padding: 2px 8px; font-size: 11px; }
+.run-metrics { margin: 0; padding: 6px 14px; font: 11px var(--mono); color: var(--soft); border-bottom: 1px dashed var(--line); }
+.question { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--soft); border-radius: 4px; }
+.question.open { border-left-color: var(--link); }
+.question p { margin: 0; display: flex; flex-direction: column; gap: 2px; white-space: pre-wrap; }
+.question form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.question textarea { width: 100%; font: 14px/1.5 var(--sans); resize: vertical; }
 .log { font: 12px/1.6 var(--mono); color: var(--muted); display: flex; gap: 10px; }
 .log::before { content: '$'; color: var(--accent); }
 .log time { color: var(--soft); flex-shrink: 0; }

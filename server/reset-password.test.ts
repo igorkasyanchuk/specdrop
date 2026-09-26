@@ -18,7 +18,10 @@ test('resets the first admin by default, or a named user; unknown email lists us
   expect(a.email).toBe('boss@x.dev')
   expect(verifyPassword(a.password, hash('boss@x.dev'))).toBe(true)
   expect(verifyPassword('old-pass-1', hash('boss@x.dev'))).toBe(false)
+  const bobId = (db.prepare('select id from users where email = ?').get('bob@x.dev') as { id: string }).id
+  db.prepare(`insert into sessions (id, user_id, created_at) values ('s1', ?, ?)`).run(bobId, new Date().toISOString())
   const b = resetPassword(' BOB@x.dev ')
+  expect(db.prepare('select 1 from sessions where user_id = ?').get(bobId)).toBeUndefined() // a stolen cookie ends too
   expect(b.email).toBe('bob@x.dev')
   expect(verifyPassword(b.password, hash('bob@x.dev'))).toBe(true)
   expect(() => resetPassword('ghost')).toThrow('No such user. Users: boss@x.dev, bob@x.dev')

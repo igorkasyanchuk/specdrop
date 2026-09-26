@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { api, createTask, fmtDate, installCommand, taskLink } from './api.ts'
+import { api, createTask, duration, fmtDate, installCommand, taskLink } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, ProfileDialog, SaveState, Status, fullName, useAutosave } from './ui.tsx'
 
@@ -114,7 +114,9 @@ function InstallSkill() {
 }
 
 // ---------- /p/:id : project ----------
-type ProjectData = { project: { id: string; title: string; description: string; archived: number }; tasks: Row[] }
+type ProjectData = { project: { id: string; title: string; description: string; archived: number; agent_context: string }; tasks: Row[] }
+type RunStats = { runs: number; failed: number | null; avg_seconds: number | null; avg_tokens: number | null; cost: number | null }
+type ProjectStats = RunStats & { done_week: number; agents: (RunStats & { agent: string; model: string })[] }
 
 // archived tasks stay out of the list until "archived (n)" is on
 export function ProjectPage({ id }: { id: string }) {
@@ -144,6 +146,7 @@ export function ProjectPage({ id }: { id: string }) {
         <a className="btn" href={`/p/${id}/settings`}>settings</a>
       </header>
       {project.description && <p className="description">{project.description}</p>}
+      <ProjectStatsView id={id} />
       <div className="list-tools">
         <Search q={q} setQ={setQ} noun="tasks" />
         {(!!archivedCount || showArchived) && <button className={`lock${showArchived ? ' on' : ''}`} aria-pressed={showArchived}
@@ -161,6 +164,39 @@ export function ProjectPage({ id }: { id: string }) {
       {dialog}
       {newTask && <NewTaskDialog projectId={id} onClose={() => setNewTask(false)} />}
     </Shell>
+  )
+}
+
+// finished runs of this project: how fast, how often failed, and per agent/model ("Claude vs Codex on my tasks")
+const pct = (s: RunStats) => `${Math.round(((s.failed ?? 0) / s.runs) * 100)}%`
+const secs = (n: number | null) => (n == null ? '–' : duration(n * 1000))
+const money = (n: number | null) => (n == null ? '–' : `$${n.toFixed(2)}`)
+function ProjectStatsView({ id }: { id: string }) {
+  const [s, setS] = useState<ProjectStats | null>(null)
+  useEffect(() => { api<ProjectStats>(`/api/projects/${id}/stats`).then(setS).catch(() => {}) }, [id])
+  if (!s?.runs) return null
+  return (
+    <details className="project-stats">
+      <summary className="eyebrow">runs · {s.done_week} done this week · {pct(s)} failed</summary>
+      <div className="stats">
+        {([['done this week', s.done_week, 'tasks'], ['finished runs', s.runs, `${s.failed ?? 0} failed`],
+          ['avg run time', secs(s.avg_seconds), ''], ['cost', money(s.cost), s.avg_tokens == null ? '' : `${Math.round(s.avg_tokens).toLocaleString()} tokens avg`]] as const)
+          .map(([label, value, sub]) => (
+            <div key={label} className="stat"><span className="stat-label">{label}</span><span className="stat-value">{value}</span><span className="stat-sub">{sub}</span></div>
+          ))}
+      </div>
+      {s.agents.length > 1 || s.agents[0]?.agent || s.agents[0]?.model ? (
+        <table className="agents">
+          <thead><tr><th>agent</th><th>model</th><th>runs</th><th>failed</th><th>avg time</th><th>avg tokens</th><th>cost</th></tr></thead>
+          <tbody>{s.agents.map((a) => (
+            <tr key={`${a.agent}|${a.model}`}>
+              <td>{a.agent || <span className="muted">unknown</span>}</td><td>{a.model || <span className="muted">–</span>}</td><td>{a.runs}</td><td>{pct(a)}</td>
+              <td>{secs(a.avg_seconds)}</td><td>{a.avg_tokens == null ? '–' : Math.round(a.avg_tokens).toLocaleString()}</td><td>{money(a.cost)}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      ) : <p className="hint">agents that send <b>agent</b> and <b>model</b> when they finish a run get compared here</p>}
+    </details>
   )
 }
 
@@ -184,8 +220,12 @@ export function ProjectSettings({ id }: { id: string }) {
         <label className="eyebrow section-label" htmlFor="p-title">name</label>
         <input id="p-title" className="field" placeholder="Untitled project" maxLength={200} value={project.title} onChange={(e) => edit({ title: e.target.value })} />
         <label className="eyebrow section-label" htmlFor="p-desc">description</label>
-        <textarea id="p-desc" className="field" rows={6} placeholder="What is this project: the app, repo or client, links, conventions. Shown under the project name; agents don’t see it."
+        <textarea id="p-desc" className="field" rows={6} placeholder="What is this project: the app, repo or client, links. Shown under the project name; agents don’t see it (that’s agent context below)."
           value={project.description} onChange={(e) => edit({ description: e.target.value })} />
+        <label className="eyebrow section-label" htmlFor="p-context">agent context</label>
+        <textarea id="p-context" className="field mono-field" rows={8}
+          placeholder={'Repo, branch, stack, test commands, rules. Added as “## Project context” at the top of every task’s Markdown for agents, e.g.\n\nRepo: github.com/me/app (branch main)\nTests: npm test\nRules: small PRs, no new dependencies'}
+          value={project.agent_context ?? ''} onChange={(e) => edit({ agent_context: e.target.value })} />
       </form>
       <p className="eyebrow section-label">archive</p>
       <p className="hint">{project.archived
@@ -249,13 +289,17 @@ export function Docs() {
           <pre>{install}</pre>
           <SkillDirs install={install} />
           <p className="hint">Tasks on another server: <code>export SPECDROP_HOST=https://your-host</code> or put that line in the project’s <code>.env</code>. Task links always pick their own server.</p></li>
-        <li><b>make a project</b> for each app, repo or client (its <b>settings</b> hold the name, description, archive and delete), then <b>+ new task</b> in it.</li>
+        <li><b>make a project</b> for each app, repo or client (its <b>settings</b> hold the name, description, <b>agent context</b> that every task’s spec starts with, archive and delete), then <b>+ new task</b> in it.</li>
         <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
           <kbd>@</kbd> links another task, paste or drop screenshots and files (big images show small: click one to see it full size),{' '}
           <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
-        <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.</li>
+        <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar;
+          answer under the question on the task page (works from your phone too).</li>
+        <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.
+          A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more.</li>
+        <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
         <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out.</li>
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you turn on <b>archived</b>;
           an archived project moves to <b>projects → archived</b>. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>

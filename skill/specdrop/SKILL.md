@@ -46,7 +46,9 @@ curl -s $H/api/tasks/$ID/md
 RUN=$(curl -s -X POST $H/api/tasks/$ID/runs -H 'content-type: application/json' -d '{}' | sed -E 's/.*"id":"([^"]+)".*/\1/')
 ```
 
-This marks the task `in_progress`. Use one run per attempt.
+This marks the task `in_progress`. Use one run per attempt. You may send `agent` and `model` here already (see Finish).
+
+The task Markdown may start with a `## Project context` section (repo, stack, commands, rules for the whole project): follow it.
 
 ## 3. Log progress while working
 
@@ -56,6 +58,26 @@ Post short log lines at meaningful milestones (not every command):
 curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -H 'content-type: application/json' \
   -d '{"kind":"log","text":"Implemented parser, running tests"}'
 ```
+
+A run with no item or PATCH for an hour (server `STALE_MINUTES`) shows as **stale** and its owner may mark it failed.
+During a long silent step, post a `log` item or send a heartbeat: `curl -s -X PATCH $H/api/tasks/$ID/runs/$RUN -H 'content-type: application/json' -d '{}'`.
+
+## 3b. Ask the author (instead of stalling)
+
+Blocked on something only the author can decide? Ask on the task instead of in your terminal. The run turns `waiting`,
+the task lights up in the author's quick access bar, and they answer on the task page (often from a phone):
+
+```bash
+# jq -e: no id (409 item cap, 413, network) stops here instead of polling forever
+Q=$(jq -n --arg t "Postgres or SQLite for the cache?" '{kind:"question",text:$t}' |
+  curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -H 'content-type: application/json' -d @- | jq -er .id) &&
+until A=$(curl -s $H/api/tasks/$ID/runs/$RUN | jq -er --argjson q "$Q" '.items[] | select(.id == $q) | .data.answer'); do sleep 30; done
+echo "$A"
+```
+
+Keep working on anything the question doesn't block while you wait. Don't wait forever: after a few hours without an
+answer (or at once, if your environment can't wait), finish the run as `failed` with the question in the summary. The
+author then answers in a new spec or reruns the task.
 
 ## 4. Post results
 
@@ -68,6 +90,7 @@ Item kinds (JSON body, `content-type: application/json`):
 | `link` | `url`, `title` | PR, deployed URL, commit |
 | `diagram` | `diagram` (see below) | architecture / flow of what you built |
 | `html` | `html`, `title` | self-contained HTML page (report, mockup), rendered in a sandboxed iframe |
+| `question` | `text` | ask the author and wait for `data.answer` (see 3b) |
 
 Files (screenshots, screen recordings, builds, reports) — multipart upload, becomes an `image`, `video` (plays inline) or `file` item:
 
@@ -89,8 +112,11 @@ jq -n --rawfile t result.md '{kind:"markdown",text:$t}' | curl -s -X POST $H/api
 
 ```bash
 curl -s -X PATCH $H/api/tasks/$ID/runs/$RUN -H 'content-type: application/json' \
-  -d '{"status":"done","summary":"Added CSV export, PR #42"}'
+  -d '{"status":"done","summary":"Added CSV export, PR #42","agent":"claude-code","model":"<model id>","tokens":184000,"cost":2.1}'
 ```
+
+`agent` (your tool, e.g. `claude-code`, `codex`, `cursor`), `model`, `tokens` (integer) and `cost` (USD) are optional;
+send what you know. The project page compares agents and models by them; duration is measured by the server.
 
 Use `"status":"failed"` with a summary of what blocked you if you could not complete it. Never leave a run `in_progress`.
 

@@ -23,6 +23,7 @@ const task = { id: 't1', title: 'Fix bug', status: 'ready', input: [{ type: 'hea
 let payload: any
 let url = '/api/tasks/t1'
 let fetch: ReturnType<typeof vi.fn>
+let writeFails = false
 const writeText = vi.fn(async () => {})
 
 beforeEach(() => {
@@ -31,6 +32,8 @@ beforeEach(() => {
   url = '/api/tasks/t1'
   fetch = vi.fn(async (u: string, init?: RequestInit) => {
     if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => ({}) }
+    if (init?.method === 'PATCH' || init?.method === 'POST')
+      return writeFails ? { ok: false, status: 400, statusText: 'x', json: async () => ({ error: 'text required' }) } : { ok: true, status: 200, json: async () => ({ ok: true }) }
     if (u === '/api/active') return { ok: true, status: 200, json: async () => [] }
     if (payload instanceof Error) return { ok: false, status: (payload as any).status, statusText: payload.message, json: async () => ({}) }
     expect(u).toBe(url)
@@ -39,7 +42,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetch)
   vi.stubGlobal('navigator', { clipboard: { writeText } })
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); writeText.mockClear() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); writeText.mockClear(); writeFails = false })
 
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const open = async (template = false) => {
@@ -436,5 +439,87 @@ describe('output', () => {
     expect(container.querySelectorAll('.run-body > *')).toHaveLength(7)
     screen.getByText("Couldn't render this diagram item.")
     expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('42')
+  })
+})
+
+describe('runs: stale, metrics, questions, run again', () => {
+  const run = (over: object) => ({ id: 'run0001', status: 'in_progress', summary: '', created_at: when, finished_at: null, items: [], ...over })
+  const writes = () => fetch.mock.calls.filter(([, i]) => i?.method === 'PATCH' || i?.method === 'POST').map(([u, i]) => [u, JSON.parse(i.body)])
+
+  it('a stale run shows as stale; the owner marks it failed', async () => {
+    payload.runs = [run({ stale: true, summary: 'half done' })]
+    await open()
+    screen.getByText('stale')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'mark failed' })) })
+    expect(writes()).toEqual([['/api/tasks/t1/runs/run0001', { status: 'failed', summary: 'half done' }]])
+    payload.runs = [run({ stale: true })]
+    await tick(5000)
+    writeFails = true // a failed PATCH brings the button back, no unhandled rejection
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'mark failed' })) })
+    expect(writes()[1][1].summary).toMatch(/No activity/)
+    expect((screen.getByRole('button', { name: 'mark failed' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('viewers see stale but no button', async () => {
+    payload = { ...payload, owner: false, runs: [run({ stale: true })] }
+    await open()
+    screen.getByText('stale')
+    expect(screen.queryByRole('button', { name: 'mark failed' })).toBeNull()
+  })
+
+  it('shows agent, model, duration, tokens and cost', async () => {
+    payload.runs = [run({ status: 'done', finished_at: '2026-01-02T04:07:05Z', agent: 'claude-code', model: 'opus', tokens: 12000, cost: 1.5 })]
+    await open()
+    expect(document.querySelector('.run-metrics')!.textContent).toBe(`claude-code · opus · 1h 3m · ${(12000).toLocaleString()} tokens · $1.50`)
+    payload.runs = [run({})]
+    await tick(5000)
+    expect(document.querySelector('.run-metrics')).toBeNull()
+  })
+
+  it('the owner answers a question; answered ones show the answer', async () => {
+    const q = { id: 7, kind: 'question', data: { text: 'Which DB?' }, created_at: when }
+    payload.runs = [run({ status: 'waiting', items: [q] })]
+    await open()
+    screen.getByText('waiting')
+    screen.getByText('Which DB?')
+    const answer = screen.getByRole('button', { name: 'answer' }) as HTMLButtonElement
+    expect(answer.disabled).toBe(true)
+    fireEvent.submit(answer.closest('form')!) // empty: nothing sent
+    expect(writes()).toEqual([])
+    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'Postgres' } })
+    writeFails = true
+    await act(async () => { fireEvent.click(answer) })
+    screen.getByText('text required')
+    writeFails = false
+    payload.runs = [run({ items: [{ ...q, data: { text: 'Which DB?', answer: 'Postgres' } }] })]
+    await act(async () => { fireEvent.click(answer) })
+    expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/items/7/answer', { text: 'Postgres' }])
+    await tick()
+    screen.getByText('Postgres')
+    expect(screen.queryByLabelText('Your answer')).toBeNull()
+  })
+
+  it('a finished run shows its unanswered question without the form', async () => {
+    payload.runs = [run({ status: 'failed', finished_at: when, items: [{ id: 1, kind: 'question', data: { text: 'Q?' }, created_at: when }] })]
+    await open()
+    screen.getByText('Q?')
+    expect(screen.queryByLabelText('Your answer')).toBeNull()
+    expect(document.querySelector('.question.open')).toBeNull() // not styled as waiting for an answer
+  })
+
+  it('viewers see an open question without the form', async () => {
+    payload = { ...payload, owner: false, runs: [run({ items: [{ id: 1, kind: 'question', data: { text: 'Q?' }, created_at: when }] })] }
+    await open()
+    screen.getByText('Q?')
+    expect(screen.queryByLabelText('Your answer')).toBeNull()
+  })
+
+  it('run again: done or failed tasks copy the prompt and go back to ready', async () => {
+    payload.task = { ...task, status: 'failed' }
+    await open()
+    await act(async () => { fireEvent.click(screen.getByText('run again')) })
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/t/t1'))
+    await tick(700)
+    expect(puts()).toContainEqual({ status: 'ready' })
   })
 })

@@ -22,6 +22,10 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
+- A run with no activity for `STALE_MINUTES` shows as **stale** (and leaves the quick access bar); the owner can mark it failed
+- Agents can ask a question (`question` item): the run turns `waiting`, the task lights up in the quick access bar and you answer on the task page
+- Runs can report `agent`, `model`, `tokens` and `cost`; the project page shows tasks done this week, average run time, failure share and a per-agent/model comparison. **Run again** re-copies the prompt for a done or failed task
+- Project settings hold an **agent context** (repo, stack, commands, rules), sent as `## Project context` at the top of every task's Markdown
 - Templates: reusable specs (blocks + files); start a task from one in the + new task dialog
 - Installable as an app (PWA)
 - Invite-only accounts (email + password, first/last name), projects with tasks and a settings page (name, description, archive, delete), breadcrumbs, ⌘K search with each task's status and your last 3 visited tasks on top, an optional quick access bar in the header with every in-progress task (account menu)
@@ -53,11 +57,13 @@ docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specd
 | `BACKUP_KEEP` | `3` | archives kept in `DATA_DIR/backups` |
 | `BACKUP_S3_URL` | off | also push each archive here, path-style: `https://<account>.r2.cloudflarestorage.com/<bucket>/<prefix>` or `https://s3.<region>.amazonaws.com/<bucket>/<prefix>` |
 | `BACKUP_S3_KEY_ID` / `BACKUP_S3_SECRET` / `BACKUP_S3_REGION` | – / – / `auto` | S3 credentials; use a key that can only write to that bucket. Region `auto` fits R2, use the real one for AWS |
+| `STALE_MINUTES` | `60` | an `in_progress` run with no item or PATCH for this long shows as stale |
+| `MIN_FREE_MB` | `100` | `GET /healthz` answers `503` when `DATA_DIR` has less free space |
 | `BUGSINK_DSN` | off | optional error tracking: server 500s go to this Sentry-compatible DSN (Bugsink, GlitchTip, Sentry). Only the route pattern and stack are sent |
 
 ### Lost password
 
-On the server (e.g. a terminal in the container): `npm run reset-password` gives the first admin a new random password and prints it; `npm run reset-password -- someone@x.dev` does it for that user.
+On the server (e.g. a terminal in the container): `npm run reset-password` gives the first admin a new random password, prints it and ends every session of that user; `npm run reset-password -- someone@x.dev` does it for that user.
 
 ### Backups
 
@@ -91,15 +97,20 @@ Public (anyone with the task id):
 | `GET /api/tasks/:id/md` | task as Markdown, with API instructions |
 | `GET /api/tasks/:id` | task + runs as JSON |
 | `POST /api/tasks/:id/runs` | start run → `{id}` |
-| `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary}` |
-| `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html, ...}` or multipart `file=@x` (becomes `image`, `video` (plays inline) or `file`); `link` items show at the top of their run |
+| `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary, agent, model, tokens, cost}` (all optional; any PATCH, even `{}`, is a heartbeat). `POST …/runs` takes the same metrics |
+| `GET /api/tasks/:id/runs/:run` | one run with its items; agents poll it for the answer to a `question` |
+| `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html \| question, ...}` or multipart `file=@x` (becomes `image`, `video` (plays inline) or `file`); `link` items show at the top of their run; a `question` sets the run to `waiting` |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
 | `POST /api/tasks/:id/tasks` | `{title, text}` (Markdown) → new draft task in the same project, same owner → `{id, url}` |
-| `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text) |
+| `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text, no run agent/model/tokens/cost) |
 
-Signed in (cookie, own data only): `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id` (`PUT {archived: true}` archives), `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id` (`status`: `draft | ready | in_progress | done | failed | archived`), `GET /api/search?q=`.
+`GET /healthz`: `{ok, free}` (DB answers, free bytes on `DATA_DIR`), `503` when low on disk. The Docker `HEALTHCHECK` uses it; point Coolify's health check or an uptime monitor at it too.
+
+Signed in (cookie, own data only): `POST /api/logout`, `POST /api/logout-all` (ends every session of your account), `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id` (`PUT {archived: true}` archives, `{agent_context}` sets the project context), `GET /api/projects/:id/stats`, `POST /api/tasks/:id/runs/:run/items/:item/answer` (`{text}`, answers a question), `POST /api/projects/:id/tasks` (`{template: id}` to copy one), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id` (`status`: `draft | ready | in_progress | done | failed | archived`), `GET /api/search?q=`.
 
 Admin: `GET/POST /api/users` (`{email, password, admin, first_name, last_name}`), `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`. Everyone can `PATCH /api/users/<own id>` with `{password, email, first_name, last_name}`.
+
+Login is throttled per IP + email (1 s after a failure), with at most 20 failures per email and 100 per IP in 10 minutes (`429`). Behind a proxy the IP comes from `cf-connecting-ip` / `x-forwarded-for`. Sessions are rows in the DB: logout, **log out everywhere** and a password change end them for real.
 
 Limits (see env above) answer `413` for a too-large body or file and `409` once a task hits its run or item cap. Uploaded files are served with `Content-Security-Policy: sandbox`, and HTML output is rendered in a sandboxed iframe without same-origin access, so anything an agent posts can't run as the site.
 

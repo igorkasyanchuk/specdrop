@@ -33,7 +33,10 @@ export function normalizeDiagram(d: any): Diagram | null {
 }
 
 export type Item = { id: number; kind: string; data: any; created_at: string }
-export type Run = { id: string; status: string; summary: string; created_at: string; finished_at: string | null; items: Item[] }
+export type Run = {
+  id: string; status: string; summary: string; created_at: string; finished_at: string | null; last_activity_at?: string; stale?: boolean
+  agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null; items: Item[]
+}
 export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; created_at: string; updated_at: string }
 
 function inline(content: Inline[] | undefined, base: string): string {
@@ -160,7 +163,12 @@ export function markdownToBlocks(md: string): Block[] {
   return blocks
 }
 
-export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
+// an in_progress run with no item or PATCH for this long shows as stale (db.ts getRuns)
+// not a positive number (typo, '1h'): the default, since a NaN cutoff would break every task page
+export const STALE_MINUTES = Number(process.env.STALE_MINUTES) > 0 ? Number(process.env.STALE_MINUTES) : 60
+
+// context: the project's "agent context" (repo, stack, commands, rules), put in front of every spec of the project
+export function taskToMarkdown(task: Task, runs: Run[], base: string, context = ''): string {
   const api = `${base}/api/tasks/${task.id}`
   const lines = [
     `# ${task.title || 'Untitled task'}`,
@@ -168,6 +176,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     `Task ID: ${task.id}  `,
     `Status: ${task.status}  `,
     `Page: ${base}/t/${task.id}`,
+    ...(context.trim() ? ['', '## Project context', '', context.trim()] : []),
     '',
     '## Input',
     '',
@@ -189,9 +198,14 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string): string {
     `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"link","url":"https://github.com/o/r/pull/1","title":"PR"}'`,
     `curl -s -X POST ${api}/runs/<run>/items -F file=@screenshot.png`,
     `curl -s -X POST ${api}/runs/<run>/items -F file=@demo.mp4 -F caption="Screen recording"   # video/* plays inline`,
-    `# 3. finish: status done | failed`,
-    `curl -s -X PATCH ${api}/runs/<run> -H 'content-type: application/json' -d '{"status":"done","summary":"One line summary"}'`,
+    `# 3. finish: status done | failed; agent, model, tokens, cost are optional (also accepted when starting the run)`,
+    `curl -s -X PATCH ${api}/runs/<run> -H 'content-type: application/json' -d '{"status":"done","summary":"One line summary","agent":"claude-code","model":"<model id>","tokens":120000,"cost":1.25}'`,
     '```',
+    '',
+    `A run with no item or PATCH for ${STALE_MINUTES} minutes shows as stale; during a long silent step, post a \`log\` item or \`PATCH\` the run with \`{}\`.`,
+    '',
+    'Blocked on a question only the author can answer? Post `{"kind":"question","text":"..."}`: the run shows as `waiting` and the author answers on the task page. ' +
+    `Poll \`curl -s ${api}/runs/<run>\` (every 30 s or so) until that item's \`data.answer\` is set, then continue.`,
     '',
     'Other item kinds: `{"kind":"html","title":"...","html":"<!doctype html>..."}` (rendered in a sandboxed iframe), ',
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`.',

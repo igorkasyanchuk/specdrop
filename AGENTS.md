@@ -14,7 +14,7 @@ Task specs for AI agents. A user writes a Notion-like spec (text, checklists, li
 
 ```
 server/index.ts        starts the server, backup schedule, graceful SIGTERM shutdown
-server/reset-password.ts  `npm run reset-password [-- email]`: new random password for a user (first admin by default), printed
+server/reset-password.ts  `npm run reset-password [-- email]`: new random password for a user (first admin by default), printed; ends all their sessions
 server/backup.ts       daily DB snapshot + uploads archive, optional S3 push (hand-rolled SigV4)
 server/app.ts          all routes, auth, uploads, static serving (exports `app` for tests)
 server/db.ts           schema + migrations, password hashing, first-boot bootstrap, task/run helpers
@@ -55,11 +55,13 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 ## Domain model
 
 - `users(id, email unique nocase, first_name, last_name, password scrypt salt:hash, admin 0|1)`. Invite-only: admins create users at `/admin`; there is no signup. Everyone edits their own name/email (account menu → profile), admins anyone's.
-- `projects(id, user_id, title, description, archived 0|1)`. Archived projects leave `/` for `/archived`; nothing else changes. User → Projects → Tasks, User → Templates.
+- `projects(id, user_id, title, description, archived 0|1, agent_context)`. Archived projects leave `/` for `/archived`; nothing else changes. `agent_context` goes into every task's Markdown as `## Project context` (`taskToMarkdown(…, context)`); `description` does not. User → Projects → Tasks, User → Templates.
 - `tasks(id uuid, user_id, project_id, title, status, input JSON, template 0|1, …)`. Tasks always have a project; templates never do. `status` is one of `draft | ready | in_progress | done | failed | archived`; archived tasks are hidden in their project's list behind a toggle and lock the spec like `in_progress`/`done`. Archiving never deletes. `input` is the BlockNote document.
 - **Templates** are rows with `template = 1`: same editor (`/templates/:id`, `TaskPage template`), owner-only (public routes 404 them), listed at `/api/templates`. `POST /api/projects/:id/tasks {template}` copies title, blocks and the template's upload dir, rewriting `/files/<tpl>/` URLs to the new task.
-- `runs(id, task_id, status, summary, created_at, finished_at)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status.
-- `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | video | diagram | html`; multipart uploads become `image`/`video`/`file` by MIME type (octet-stream `.mp4/.m4v/.mov/.webm` count as video).
+- `runs(id, task_id, status, summary, created_at, finished_at, last_activity_at, agent, model, tokens, cost)`. Each agent attempt is one run. Starting a run sets the task to `in_progress`; finishing it sets the task to the run's status. Metrics are optional on `POST`/`PATCH` (blank strings keep the stored value); duration is `finished_at - created_at`, where the first done/failed sets `finished_at` and going back to `in_progress` clears it; `GET /api/projects/:id/stats` aggregates finished runs.
+  - Every item and every `PATCH` bumps `last_activity_at`. `getRuns` flags `in_progress` runs idle longer than `STALE_MINUTES` (60) as `stale`; `/api/active` drops tasks whose runs are all stale; the owner's "mark failed" is a plain `PATCH {status: failed}`. Nothing fails runs automatically.
+  - Run status `waiting` is server-set: a `question` item moves an `in_progress` run to it, and the owner's answer (`POST …/items/:item/answer`, `json_set` into the item's data) moves it back once no question is open; an answer also bumps `last_activity_at`. `PATCH` can't set `waiting`, so a task never gets that status.
+- `items(id, run_id, kind, data JSON)`. `kind` is one of `log | markdown | link | file | image | video | diagram | html | question`; multipart uploads become `image`/`video`/`file` by MIME type (octet-stream `.mp4/.m4v/.mov/.webm` count as video). A posted `question` keeps only `text`: `answer` comes from the owner.
 - Uploads go to `DATA_DIR/uploads/<taskId>/<uuid>/<name>` and are served at `/files/...`. Deleting a task/project/user removes its dirs; `db.ts` also removes dirs of missing tasks on boot. `/api/admin/stats` and `/api/users` report upload bytes (`storage`/`files`) and spec + output JSON bytes (`content`). Limits come from `MAX_FILE_MB` (default 10), `MAX_VIDEO_MB` (default 50, for `video/*`) and `MAX_TASK_MB` (default 100).
 - Everything writable through a task link is capped (constants at the top of `server/app.ts`, env overrides): JSON bodies `MAX_BODY_KB` (1024) via one `/api/*` `bodyLimit` that only lets multipart through at file size on the two upload routes; `MAX_RUNS` (100) and `MAX_ITEMS` (1000) per task; `MAX_PROJECT_TASKS` (1000) per project and `MAX_TASK_BLOCKS` (2000, block JSON is ~20x the Markdown) per task for `POST /api/tasks/:id/tasks`.
 - The item cap is enforced inside the insert (`insert … select … where count < MAX_ITEMS`) so parallel posts can't pass it; a rejected multipart upload deletes its file.
@@ -73,12 +75,12 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 
 ## Access model (deliberate)
 
-- **Users:** email + password. Session is an HMAC-signed `sid` cookie `userId:stamp`, where the stamp is derived from the password hash, so changing a password ends the other sessions. The key is `SESSION_SECRET` or a random one in `DATA_DIR/session.secret`. Each user sees and edits only their own projects, tasks and templates; `owned()` in `server/app.ts` 404s anything else.
+- **Users:** email + password. Session is an HMAC-signed `sid` cookie holding a `sessions(id, user_id, created_at)` row id, valid 30 days. Logout deletes the row, "log out everywhere" (`/api/logout-all`) all of the user's rows, a password change all rows but the current one, `npm run reset-password` all of them. The key is `SESSION_SECRET` or a random one in `DATA_DIR/session.secret`. Each user sees and edits only their own projects, tasks and templates; `owned()` in `server/app.ts` 404s anything else.
 - **Admins:** additionally manage users (`/api/users`) and see `/api/admin/stats`. An admin can't change their own role or delete themselves.
 - Upgrading a pre-users DB: bootstrap gives all existing tasks to the first admin and moves loose tasks into an "Inbox" project.
 - **Anyone with the task UUID:** can read the task, write output (runs, items, uploads) and add draft tasks to its project (`POST /api/tasks/:id/tasks`, `{title, text}` Markdown → blocks via `markdownToBlocks`, owned by the project owner), with no tokens. This is the product decision; don't add write tokens unless asked.
 - **Agent-facing Markdown:** available at `GET /api/tasks/:id/md` or `GET /t/:id` with a non-HTML `Accept`. `@mentions` (inline `mention` content `{id, title}`) become `[@title](<base>/t/<id>)` links, so they hand out that task's link too.
-- **Read-only share:** `tasks.share_id` (set on insert, backfilled on boot, not for templates), page `/s/:shareId`, `GET /api/share/:shareId`. The response replaces the task id with the share id (`/t/<id>` links become `/s/<shareId>`), turns mentions into plain text, and blanks mentioned ids and every `/t/`, `/api/tasks/`, `/files/` UUID link (other tasks' write keys); `/files/<shareId>/…` maps to the task's uploads. The task id must never reach a share viewer.
+- **Read-only share:** runs come without `agent`/`model`/`tokens`/`cost`. `tasks.share_id` (set on insert, backfilled on boot, not for templates), page `/s/:shareId`, `GET /api/share/:shareId`. The response replaces the task id with the share id (`/t/<id>` links become `/s/<shareId>`), turns mentions into plain text, and blanks mentioned ids and every `/t/`, `/api/tasks/`, `/files/` UUID link (other tasks' write keys); `/files/<shareId>/…` maps to the task's uploads. The task id must never reach a share viewer.
 
 ## Security invariants — keep them
 
@@ -89,7 +91,7 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
   - normalize diagrams;
   - Markdown stays through `react-markdown` without raw HTML;
   - client code must tolerate malformed rows.
-- Login is throttled globally (one failed attempt per second); the throttle check runs after the body is read so parallel requests can't slip past it.
+- Login is throttled per IP + email (one failed attempt per second), plus at most 20 failures per email (all IPs) and 100 per IP (all emails) per 10 minutes; a successful login doesn't reset the per-email count. The throttle check runs after the body is read so parallel requests can't slip past it. The IP is `cf-connecting-ip`, else the first `x-forwarded-for` entry, else the socket address.
 - `secureHeaders` on every response (`X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` so task UUIDs never leak via Referer, HSTS). HTML is `no-cache`, hashed `/assets/*` are immutable.
 - Output diagrams go through `normalizeDiagram` (server) and every output item renders inside its own `ErrorBoundary` (client).
 - `Cross-Origin-Resource-Policy` is deliberately off: HTML output runs in a sandboxed iframe with an opaque origin and must still load `/files` images.
@@ -104,9 +106,10 @@ Local dev data lives in `./data` (gitignored). On first boot (no users) the serv
 
 - Container runs as root; `node:24-alpine` tag is not pinned (prod is Node 24, the README says ≥ 22.18).
 - Uploads are buffered in memory (capped by the larger of `MAX_FILE_MB` / `MAX_VIDEO_MB`, since the type is known only after reading the body); parallel uploads can overshoot `MAX_TASK_MB`.
-- Logout only clears the cookie; a copied `sid` stays valid until the password changes.
 - JSON is parsed regardless of `content-type`; `SameSite=Lax` is what blocks cross-site posts.
-- The login throttle is global, so an attacker can slow logins for everyone.
+- Proxy headers are trusted when present: a client reaching the app directly can forge them to dodge the per-IP cap, leaving only the per-email cap (and 20 bad guesses lock that email for 10 minutes). The throttle is in memory, per process.
+- `/healthz` answers 503 below `MIN_FREE_MB`, which also marks the container unhealthy; a proxy that routes only healthy containers then stops serving it. Point the Docker `HEALTHCHECK` at `/api/me` if low disk should alert rather than take the site down.
+- A stale run marked failed gets `finished_at` = when it was marked, so its idle time counts in the project's average run time.
 - Browser errors and crashes outside HTTP requests (except backup failures) are not reported.
 
 ## Testing notes
@@ -126,6 +129,7 @@ The agent API is documented in three places. Update all of them when routes or i
 
 - One container from `Dockerfile` (port `3000`) with a persistent volume at `/data`; env vars are listed in the README. Behind a TLS proxy set `PUBLIC_URL` to the `https://` origin (links for agents and the `Secure` cookie flag depend on it). With Cloudflare in front, SSL mode must be Full or Full (strict).
 - Off-site backups: either `BACKUP_S3_*`, or a host-level backup of the whole `/data` volume. Restore from the app's `backups/*.tar.gz` inside it; a raw copy of the live `specdrop.db` may be mid-write.
+- Health: `GET /healthz` (DB `select 1` + free space on `DATA_DIR` ≥ `MIN_FREE_MB`); the Dockerfile `HEALTHCHECK` calls it.
 - After a deploy the runtime log starts with `specdrop on …, error reporting on|off`; backups log `backup written: …` or `backup failed` (failures also go to the error tracker).
 - Quick live checks: `curl -sI <host>/` shows the security and cache headers; an oversized JSON body to `/api/login` must get `413`.
 - Never commit or echo secret values (DSN, S3 keys, passwords). Environment-specific deploy notes (prod host, hosting setup) belong in the gitignored `CLAUDE.local.md`, not here.
