@@ -121,6 +121,15 @@ describe('InputEditor', () => {
     await click(button('Cancel'))
     expect(doc().some((b) => b.type === 'diagram' && b.props.kind === 'state')).toBe(true)
 
+    // screen flow: listed with the others, and found by its aliases too
+    await slash()
+    for (const ch of 'wirefr') await typeChar(container, ch)
+    await click(screen.getByText('Screen flow diagram'))
+    expect(document.querySelector('.sd-modal .eyebrow')!.textContent).toBe('Screen flow')
+    expect([...document.querySelectorAll('.sd-toolbar button')].map((b) => b.textContent)).toEqual(expect.arrayContaining(['+ screen', '+ phone', '+ action']))
+    await click(button('Cancel'))
+    expect(doc().some((b) => b.type === 'diagram' && b.props.kind === 'screenflow')).toBe(true)
+
     await slash()
     await click(screen.getByText('Sketch'))
     expect(document.querySelector('.sd-modal .eyebrow')!.textContent).toBe('Sketch')

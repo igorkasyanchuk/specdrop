@@ -134,6 +134,34 @@
   --line: rgba(59, 34, 48, 0.13); --grid: rgba(214, 51, 108, 0.14);
   --node-fill: #fce8ee; --node-stroke: #d9a5b8; --edge: #957282; --accent-fill: #fcd6e3;
 }
+/* creative: green phosphor terminal, all monospace, scanlines and a glow */
+:root[data-palette='matrix'] {
+  --paper: #050b06; --surface: #0b170d; --ink: #b8f7c4; --muted: #8fdc9f; --soft: #4f9160;
+  --accent: #3bff6f; --on-accent: #031006; --link: #7df9ff; --ok: #3bff6f; --bad: #ff5f56;
+  --line: rgba(59, 255, 111, 0.18); --grid: rgba(59, 255, 111, 0.07);
+  --node-fill: #0b170d; --node-stroke: #2d7a40; --edge: #4f9160; --accent-fill: #0f3a1a;
+  --sans: var(--mono);
+}
+:root[data-palette='matrix'] body {
+  background: repeating-linear-gradient(transparent 0 2px, rgba(0, 0, 0, 0.22) 2px 3px) fixed,
+    radial-gradient(var(--grid) 1px, transparent 1px) 0 0 / 22px 22px, radial-gradient(ellipse at top, #0c2112, #050b06 70%) fixed;
+}
+:root[data-palette='matrix'] :is(h1, .title-input, .logo) { text-shadow: 0 0 10px rgba(59, 255, 111, 0.45); }
+:root[data-palette='matrix'] .logo .cursor { box-shadow: 0 0 10px var(--accent); }
+/* creative: an architect's blueprint, white pencil on blue with a fine and a coarse grid; accents in yellow crayon */
+:root[data-palette='blueprint'] {
+  --paper: #0f3d6e; --surface: #134a82; --ink: #f0f7ff; --muted: #cde2f7; --soft: #93b8dd;
+  --accent: #ffd35c; --on-accent: #10233a; --link: #a8dcff; --ok: #8ef0a0; --bad: #ff9aa9;
+  --line: rgba(240, 247, 255, 0.24); --grid: rgba(240, 247, 255, 0.09);
+  --node-fill: #134a82; --node-stroke: #dcebfa; --edge: #cde2f7; --accent-fill: #4d5a47;
+  --zone-fill: rgba(240, 247, 255, 0.04); --zone-stroke: rgba(240, 247, 255, 0.4);
+}
+:root[data-palette='blueprint'] body {
+  background: linear-gradient(rgba(240, 247, 255, 0.14) 1px, transparent 1px) 0 0 / 110px 110px,
+    linear-gradient(90deg, rgba(240, 247, 255, 0.14) 1px, transparent 1px) 0 0 / 110px 110px,
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 22px 22px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 22px 22px, var(--paper);
+}
+:root[data-palette='blueprint'] :is(.sd-node, .task-list li) { border-style: dashed; }
 
 *, *::before, *::after { box-sizing: border-box; }
 body {
@@ -224,9 +252,12 @@ input, textarea { font: inherit; color: inherit; }
 .search-wrap { position: relative; }
 .list-tools { display: flex; align-items: flex-end; gap: 8px; }
 .list-tools .search-wrap { flex: 1; }
-.list-tools > button { margin-bottom: 4px; padding: 9px 10px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
-.chips button { padding: 4px 10px; font-size: 12px; }
+.list-tools > .menu { margin-bottom: 4px; }
+.menu.filter > button { display: inline-flex; align-items: center; gap: 6px; height: 39px; padding: 0 12px; font-size: 12px; letter-spacing: 0; color: var(--soft); }
+.menu.filter.active > button { border-color: var(--accent); color: var(--accent); background: var(--accent-fill); }
+.filter .menu-pop { min-width: 180px; }
+.menu-pop button.picked { color: var(--accent); }
+.menu-pop button.picked::before { content: '● '; }
 .task-nav { display: inline-flex; gap: 6px; }
 .search-wrap::before { content: '>'; position: absolute; left: 12px; top: 38px; font: 600 13px var(--mono); color: var(--accent); }
 .search:focus { border-color: var(--accent); }
@@ -239,7 +270,9 @@ input, textarea { font: inherit; color: inherit; }
 .task-list li:hover { background: var(--surface); }
 .task-title { flex: 1; min-width: 200px; color: var(--ink); text-decoration: none; font-weight: 500; }
 .task-title:hover { color: var(--accent); }
-.task-title:hover::after { content: ' →'; }
+/* the arrow always takes its room, so hovering a row never rewraps it */
+.task-title .name::after { content: ' →'; visibility: hidden; }
+.task-title:hover .name::after { visibility: visible; }
 .when { font-size: 12px; }
 .actions { display: flex; gap: 6px; opacity: 0.55; transition: opacity 0.12s; }
 .task-list li:hover .actions { opacity: 1; }
@@ -320,6 +353,7 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 /* forms */
 .field { padding: 8px 10px; font: 13px var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; outline: none; color: var(--ink); }
 .field:focus { border-color: var(--accent); }
+.field[aria-invalid='true'] { border-color: var(--bad); }
 .check { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); color: var(--soft); }
 .check input { accent-color: var(--accent); }
 .description { display: block; width: 100%; margin-top: 10px; padding: 0; font: 14px/1.6 var(--sans); color: var(--muted); background: none; border: none; outline: none; resize: vertical; }
@@ -335,6 +369,11 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 .settings .confirm-actions { justify-content: flex-start; margin-top: 0; }
 .settings pre { margin: 0; }
 .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tokens { list-style: none; margin: 0 0 10px; padding: 0; }
+.tokens li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px dashed var(--line); font: 13px var(--mono); }
+.tokens li .muted { font-size: 12px; }
+.settings .token-new { flex-direction: row; align-items: center; }
+.token-new .field { flex: 1; min-width: 160px; max-width: 320px; }
 .settings p.hint { margin: 0; }
 .pref .row-actions { flex-wrap: nowrap; }
 .pref { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); font: 13px var(--mono); color: var(--muted); }
@@ -347,6 +386,8 @@ dialog.confirm.prompt-debug { width: min(900px, calc(100vw - 32px)); }
 dialog.prompt-debug pre { margin: 8px 0 14px; word-break: normal; overflow-wrap: anywhere; }
 dialog.prompt-debug .prompt-md { max-height: 55vh; overflow-y: auto; }
 p.description { white-space: pre-wrap; }
+.project-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; }
+.project-links .btn { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .docs { padding-left: 20px; display: flex; flex-direction: column; gap: 14px; }
 .docs b { font-family: var(--mono); font-weight: 600; }
 .docs pre { margin: 8px 0; white-space: pre-wrap; word-break: break-all; }
@@ -625,6 +666,17 @@ html:has(dialog.sd-modal[open]) { overflow: hidden; }
 .sd-zone .sd-label, .sd-lane .sd-label { font: 500 10px var(--mono); letter-spacing: 0.04em; text-transform: lowercase; color: var(--soft); }
 .sd-zone .sd-label { padding: 6px 10px; }
 .sd-zone .sd-label::before, .sd-lane .sd-label::before { content: '// '; color: var(--accent); }
+/* screen flow: a browser window (title bar with dots) or a phone (notch), contents as lines; actions are pills */
+.sd-screen, .sd-phone { justify-content: flex-start; align-items: stretch; padding: 0; gap: 0; overflow: hidden; }
+.sd-screen .sd-label { padding: 5px 10px 5px 36px; text-align: left; border-bottom: 1px solid var(--node-stroke); background: var(--surface); }
+.sd-screen::before { content: ''; position: absolute; top: 10px; left: 10px; width: 18px; height: 6px; background: radial-gradient(circle, var(--node-stroke) 2.2px, transparent 2.6px) 0 0 / 6px 6px repeat-x; }
+.sd-phone { border-radius: 16px; padding-top: 16px; }
+.sd-phone::before { content: ''; position: absolute; top: 6px; left: 50%; width: 34px; height: 5px; border-radius: 3px; background: var(--node-stroke); transform: translateX(-50%); }
+.sd-phone .sd-label { padding: 2px 8px 4px; border-bottom: 1px dashed var(--node-stroke); }
+.sd-screen .sd-sub, .sd-phone .sd-sub { flex: 1; padding: 6px 10px; text-align: left; line-height: 1.8; }
+.sd-screen .sd-tag, .sd-phone .sd-tag { left: auto; right: 6px; }
+.sd-action { border-radius: 999px; background: var(--paper); }
+.sd-action .sd-label::before { content: '▸ '; color: var(--accent); }
 .sd-lane { border-radius: 0; flex-direction: row; padding: 0; }
 .sd-lane .sd-label { writing-mode: vertical-rl; transform: rotate(180deg); text-align: center; height: 100%; padding: 8px 6px; border-left: 1px solid var(--zone-stroke); }
 

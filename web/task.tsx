@@ -133,7 +133,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         {editable
           ? <input className="title-input" placeholder={`Untitled ${noun}`} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
           : <h1>{title}</h1>}
-        {nav && <span className="task-nav">
+        {/* the server sends none for a done or archived task; this hides them as soon as the owner picks that status */}
+        {nav && !['done', 'archived'].includes(task.status) && <span className="task-nav">
           {(['prev', 'next'] as const).map((k) => (
             <a key={k} className="btn" href={`/t/${nav[k].id}`} aria-label={`${k === 'prev' ? 'previous' : 'next'}: ${nav[k].title || 'Untitled'}`}
               title={`${k === 'prev' ? 'previous' : 'next'} draft or in-progress: ${nav[k].title || 'Untitled'}`}>{k === 'prev' ? '←' : '→'}</a>

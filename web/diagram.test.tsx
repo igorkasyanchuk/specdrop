@@ -59,6 +59,15 @@ describe('layout', () => {
     expect(d.nodes.map((n) => n.x)).toEqual([0, 240])
     expect(layout({ kind: 'er' } as Diagram)).toEqual({ kind: 'er', nodes: [], edges: [] })
   })
+
+  test('big nodes (screens) push the next column and row further out', () => {
+    const d = layout({ kind: 'screenflow', nodes: [
+      { id: 's1', shape: 'screen', label: '' }, { id: 's2', shape: 'screen', label: '' }, { id: 'p', shape: 'phone', label: '' },
+      { id: 'a', shape: 'action', label: '' },
+    ], edges: [{ from: 's1', to: 'a' }, { from: 's2', to: 'p' }] })
+    // screens are 220 × 150, phones 130 × 220
+    expect(d.nodes.map((n) => [n.id, n.x, n.y])).toEqual([['s1', 0, 0], ['s2', 0, 190], ['p', 300, 0], ['a', 300, 260]])
+  })
 })
 
 describe('toFlow', () => {

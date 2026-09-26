@@ -26,13 +26,16 @@ test('boot removes upload dirs of deleted tasks', () => {
   expect(fs.readdirSync(path.join(DATA_DIR, 'uploads'))).toEqual(['old-1'])
 })
 
-test('reopening a migrated DB is a no-op; tasks without a share id get one, templates never', async () => {
+test('reopening a migrated DB is a no-op; tasks without a share id get one, templates never; the old single token moves to tokens', async () => {
   db.exec(`insert into tasks (id, template, created_at, updated_at) values ('noshare', 0, '', ''), ('tplshare', 1, '', '')`)
+  db.exec(`insert into users (id, email, password, created_at, api_token) values ('u-old', 'old@x.dev', 'x', '', 'oldhash')`)
   vi.resetModules()
   const again = await import('./db.ts')
   expect(again.getTask('noshare')!.share_id).toMatch(/^[0-9a-f]{32}$/)
   expect(again.getTask('tplshare')!.share_id).toBeNull()
-  again.db.exec(`delete from tasks where id in ('noshare', 'tplshare')`)
+  expect(again.db.prepare('select user_id, name, hash from tokens').all()).toEqual([{ user_id: 'u-old', name: 'agent token', hash: 'oldhash' }])
+  expect(again.db.prepare(`select api_token from users where id = 'u-old'`).get()).toEqual({ api_token: null })
+  again.db.exec(`delete from tasks where id in ('noshare', 'tplshare'); delete from users where id = 'u-old'`)
   expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(14)
   again.db.close()
   vi.resetModules()

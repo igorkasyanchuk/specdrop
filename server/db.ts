@@ -50,11 +50,22 @@ if (!cols.includes('parent_id')) db.exec('alter table tasks add column parent_id
 const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)
 if (!userCols.includes('first_name')) db.exec(`alter table users add column first_name text not null default ''`)
 if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)
-// api_token: sha256 of the agent token (/profile), null = none
+// api_token: the single agent token of earlier builds (sha256); moved into `tokens` below, always null now
 if (!userCols.includes('api_token')) db.exec('alter table users add column api_token text')
+// agent tokens (/profile), several per user, one per computer: only the sha256 is stored
+db.exec(`create table if not exists tokens (
+  id text primary key, user_id text not null references users(id) on delete cascade, name text not null,
+  hash text not null unique, created_at text not null, last_used_at text);
+  create index if not exists tokens_user on tokens(user_id);
+  insert or ignore into tokens (id, user_id, name, hash, created_at)
+    select lower(hex(randomblob(16))), id, 'agent token', api_token, strftime('%Y-%m-%dT%H:%M:%fZ') from users where api_token is not null;
+  update users set api_token = null where api_token is not null`)
 const projectCols = (db.prepare('pragma table_info(projects)').all() as { name: string }[]).map((c) => c.name)
 if (!projectCols.includes('archived')) db.exec('alter table projects add column archived integer not null default 0')
 if (!projectCols.includes('agent_context')) db.exec(`alter table projects add column agent_context text not null default ''`)
+// links shown on the project page: http(s) URLs or ''
+for (const col of ['website', 'github', 'link'])
+  if (!projectCols.includes(col)) db.exec(`alter table projects add column ${col} text not null default ''`)
 // last_activity_at: bumped by every item and PATCH, so a run nobody reports to shows as stale
 const runCols = (db.prepare('pragma table_info(runs)').all() as { name: string }[]).map((c) => c.name)
 if (!runCols.includes('last_activity_at')) {
@@ -82,7 +93,7 @@ export function sessionSecret() {
   return fs.readFileSync(file, 'utf8').trim()
 }
 
-export type User = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string; token?: number }
+export type User = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string }
 
 export function hashPassword(password: string) {
   const salt = randomBytes(16)

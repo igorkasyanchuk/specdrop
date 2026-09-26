@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Lightbox, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, TokenPanel, applyTheme, chime, getSound, primeAudio, setSound, useVoice, fullName, getTheme, getWidth, setTheme, setWidth, useAutosave, useColorScheme } from './ui.tsx'
 
@@ -361,40 +361,68 @@ describe('useAutosave', () => {
 })
 
 describe('TokenPanel', () => {
-  const setup = async (has: boolean, fetch: (url: string, init?: RequestInit) => Promise<unknown>) => {
+  const laptop = { id: 'k1', name: 'laptop', created_at: '2026-09-01T10:00:00.000Z', last_used_at: '2026-09-02T10:00:00.000Z' }
+  const setup = async (fetch: (url: string, init?: RequestInit) => Promise<unknown>) => {
     vi.stubGlobal('fetch', vi.fn(fetch))
-    return render(<TokenPanel has={has} />)
+    const r = render(<TokenPanel />)
+    await act(async () => {})
+    return r
   }
 
-  it('creates a token and shows it once, ready to paste', async () => {
-    await setup(false, async (_, init) => res(init?.method === 'POST' ? { token: 'sd_abc' } : {}))
-    screen.getByText('No token yet.')
-    expect(screen.queryByText('revoke')).toBeNull()
-    await act(async () => { fireEvent.click(screen.getByText('create token')) })
-    expect(fetch).toHaveBeenCalledWith('/api/token', expect.objectContaining({ method: 'POST' }))
+  it('lists none, then makes a named token and shows it once, ready to paste', async () => {
+    await setup(async (url, init) => res(init?.method === 'POST'
+      ? { id: 'k2', name: JSON.parse(String(init.body)).name || 'computer 1', created_at: laptop.created_at, last_used_at: null, token: 'sd_abc' } : []))
+    screen.getByText('No tokens yet.')
+    expect(screen.getByLabelText('token name').getAttribute('placeholder')).toBe('computer 1')
+    fireEvent.change(screen.getByLabelText('token name'), { target: { value: 'work mac' } })
+    await act(async () => { fireEvent.click(screen.getByText('+ new token')) })
+    expect(fetch).toHaveBeenCalledWith('/api/tokens', expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'work mac' }) }))
     screen.getByText('export SPECDROP_TOKEN=sd_abc')
+    screen.getByText(/“work mac”, shown once/)
     screen.getByText('copy')
-    expect(screen.queryByText('new token')).toBeNull()
+    screen.getByText('never used', { exact: false })
+    expect((screen.getByLabelText('token name') as HTMLInputElement).value).toBe('')
+    expect(screen.getByLabelText('token name').getAttribute('placeholder')).toBe('computer 2')
   })
 
-  it('replaces or revokes an existing token; errors show', async () => {
-    await setup(true, async (_, init) => init?.method === 'DELETE' ? res({ ok: true }) : res({ error: 'nope' }, 500))
-    screen.getByText('You have a token. A new one replaces it.')
-    await act(async () => { fireEvent.click(screen.getByText('new token')) })
+  it('revokes one token; errors show; the default name skips one in use', async () => {
+    await setup(async (url, init) => init?.method === 'DELETE' ? res({ ok: true }) : init?.method === 'POST' ? res({ error: 'nope' }, 500)
+      : res([laptop, { ...laptop, id: 'k2', name: 'computer 3', last_used_at: null }, { ...laptop, id: 'k3', name: 'ci', last_used_at: null }]))
+    expect(screen.getByLabelText('token name').getAttribute('placeholder')).toBe('computer 4')
+    screen.getByText('laptop')
+    screen.getByText(/used/, { selector: '.tokens li:first-child .muted' })
+    await act(async () => { fireEvent.click(screen.getByText('+ new token')) })
     screen.getByText('nope')
-    await act(async () => { fireEvent.click(screen.getByText('revoke')) })
-    expect(fetch).toHaveBeenCalledWith('/api/token', expect.objectContaining({ method: 'DELETE' }))
-    screen.getByText('No token yet.')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'revoke laptop' })) })
+    expect(fetch).toHaveBeenCalledWith('/api/tokens/k1', expect.objectContaining({ method: 'DELETE' }))
+    expect(screen.queryByText('laptop')).toBeNull()
+    screen.getByText('ci')
     expect(screen.queryByText('nope')).toBeNull()
   })
 
-  it('one request at a time', async () => {
+  it('the token just shown stays when another one with its name is revoked', async () => {
+    await setup(async (url, init) => init?.method === 'DELETE' ? res({ ok: true })
+      : init?.method === 'POST' ? res({ ...laptop, id: 'k9', last_used_at: null, token: 'sd_new' }) : res([laptop]))
+    await act(async () => { fireEvent.click(screen.getByText('+ new token')) })
+    screen.getByText('export SPECDROP_TOKEN=sd_new')
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'revoke laptop' })[0]) })
+    expect(fetch).toHaveBeenCalledWith('/api/tokens/k1', expect.objectContaining({ method: 'DELETE' }))
+    screen.getByText('export SPECDROP_TOKEN=sd_new')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'revoke laptop' })) })
+    expect(screen.queryByText('export SPECDROP_TOKEN=sd_new')).toBeNull()
+  })
+
+  it('one request at a time; a failed list shows its error', async () => {
     let done = (_: unknown) => {}
-    await setup(false, () => new Promise((r) => { done = r }))
-    fireEvent.click(screen.getByText('create token'))
-    expect((screen.getByText('create token') as HTMLButtonElement).disabled).toBe(true)
-    await act(async () => { done(res({ token: 'sd_x' })) })
+    await setup((_, init) => (init?.method === 'POST' ? new Promise((r) => { done = r }) : Promise.resolve(res([]))))
+    fireEvent.click(screen.getByText('+ new token'))
+    expect((screen.getByText('+ new token') as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { done(res({ ...laptop, token: 'sd_x' })) })
     screen.getByText('export SPECDROP_TOKEN=sd_x')
+    cleanup()
+    await setup(async () => res({ error: 'down' }, 500))
+    screen.getByText('down')
+    expect((screen.getByText('+ new token') as HTMLButtonElement).disabled).toBe(true)
   })
 })
 

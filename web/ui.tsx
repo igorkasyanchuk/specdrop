@@ -1,6 +1,6 @@
 import { Component, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { MouseEvent, ReactNode } from 'react'
-import { api, copy } from './api.ts'
+import type { FormEvent, MouseEvent, ReactNode } from 'react'
+import { api, copy, fmtDate } from './api.ts'
 
 export function Logo({ href }: { href?: string }) {
   const inner = <><span className="tilde">~/</span>specdrop<span className="cursor" /></>
@@ -117,7 +117,7 @@ export function useLightbox(selector: string) {
   return [onClick, open && <Lightbox {...open} onClose={() => setOpen(null)} />] as const
 }
 
-export const TASK_ARCHIVE = 'It leaves the project’s list (its “archived” chip shows it) and its spec locks. Runs, files and links are kept.'
+export const TASK_ARCHIVE = 'It leaves the project’s list (the “archived” status filter shows it) and its spec locks. Runs, files and links are kept.'
 
 // In-page confirm: window.confirm() is silently suppressed in some embedded browsers (returns false, no dialog).
 // plain: nothing is lost (archive, run again), so no red
@@ -246,32 +246,64 @@ export function ProfileForm({ user, title, onSaved, onCancel }: { user: Profile;
 export const ProfileDialog = ({ user, title, onSaved, onClose }: { user: Profile; title: string; onSaved: () => void; onClose: () => void }) =>
   <Modal onClose={onClose}><ProfileForm user={user} title={title} onSaved={() => { onSaved(); onClose() }} onCancel={onClose} /></Modal>
 
-// Agent token (on /profile): lets an agent list your projects and add tasks to them without a task link. Shown once.
-export function TokenPanel({ has: hadToken }: { has: boolean }) {
-  const [has, setHas] = useState(hadToken)
-  const [token, setToken] = useState('')
+// Agent tokens (on /profile): each lets an agent list your projects and add tasks to them without a task link.
+// One per computer, named (blank: the server's "computer N"); a token is shown once, when it is made.
+type Token = { id: string; name: string; created_at: string; last_used_at: string | null }
+// what the server names a token left blank (defaultTokenName in server/app.ts)
+const defaultName = (ts: Token[]) => {
+  let n = ts.length + 1
+  while (ts.some((t) => t.name === `computer ${n}`)) n++
+  return `computer ${n}`
+}
+export function TokenPanel() {
+  const [tokens, setTokens] = useState<Token[] | null>(null)
+  const [made, setMade] = useState<{ id: string; name: string; line: string } | null>(null)
+  const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  // one request at a time: two quick POSTs could leave the replaced token on screen
-  const act = (method: 'POST' | 'DELETE') => {
+  useEffect(() => { api<Token[]>('/api/tokens').then((ts) => setTokens(Array.isArray(ts) ? ts : []), (e) => setError((e as Error).message)) }, [])
+  // one request at a time: a second click can't make or revoke twice
+  const act = (p: () => Promise<void>) => {
     setBusy(true)
-    api<{ token?: string }>('/api/token', { method })
-      .then((r) => { setToken(r.token ?? ''); setHas(method === 'POST'); setError('') }, (e) => setError((e as Error).message))
-      .finally(() => setBusy(false))
+    p().then(() => setError(''), (e) => setError((e as Error).message)).finally(() => setBusy(false))
   }
-  const line = `export SPECDROP_TOKEN=${token}`
+  const create = (e: FormEvent) => {
+    e.preventDefault()
+    act(() => api<Token & { token: string }>('/api/tokens', { method: 'POST', body: { name } }).then(({ token, ...t }) => {
+      setTokens((ts) => [...(ts ?? []), t])
+      setMade({ id: t.id, name: t.name, line: `export SPECDROP_TOKEN=${token}` })
+      setName('')
+    }))
+  }
+  const revoke = (t: Token) => act(() => api(`/api/tokens/${t.id}`, { method: 'DELETE' }).then(() => {
+    setTokens((ts) => ts!.filter((x) => x.id !== t.id))
+    if (made?.id === t.id) setMade(null)
+  }))
   return <>
     <p className="hint">Lets your agent list your projects and add tasks to them (“add a specdrop task: …”) without a task link.
-      It can’t read or change anything else. Log out everywhere or a password change also revokes it.</p>
-    {token ? <>
-      <p className="hint">Shown once. Put it in your shell profile (<code>~/.zshrc</code>) or a gitignored <code>.env</code> of the project:</p>
-      <pre>{line}</pre>
-    </> : <p className="hint">{has ? 'You have a token. A new one replaces it.' : 'No token yet.'}</p>}
+      It can’t read or change anything else. Make one per computer and revoke it alone; log out everywhere or a password change revokes them all.</p>
+    {tokens?.length ? (
+      <ul className="tokens">
+        {tokens.map((t) => (
+          <li key={t.id}>
+            <span className="grow">{t.name}</span>
+            <span className="mono muted">{fmtDate(t.created_at)} · {t.last_used_at ? `used ${fmtDate(t.last_used_at)}` : 'never used'}</span>
+            <button disabled={busy} aria-label={`revoke ${t.name}`} onClick={() => revoke(t)}>revoke</button>
+          </li>
+        ))}
+      </ul>
+    ) : tokens && <p className="hint">No tokens yet.</p>}
+    {made && <>
+      <p className="hint">“{made.name}”, shown once. Put it in that computer’s shell profile (<code>~/.zshrc</code>) or a gitignored <code>.env</code> of the project:</p>
+      <pre>{made.line}</pre>
+      <div className="row-actions"><CopyButton label="copy" text={made.line} primary /></div>
+    </>}
     {error && <p className="error">{error}</p>}
-    <div className="row-actions">
-      {token ? <CopyButton label="copy" text={line} primary /> : <button className="primary" disabled={busy} onClick={() => act('POST')}>{has ? 'new token' : 'create token'}</button>}
-      {has && !token && <button disabled={busy} onClick={() => act('DELETE')}>revoke</button>}
-    </div>
+    <form className="row-actions token-new" onSubmit={create}>
+      <input className="field" aria-label="token name" maxLength={100} placeholder={defaultName(tokens ?? [])}
+        value={name} onChange={(e) => setName(e.target.value)} />
+      <button className={made ? '' : 'primary'} disabled={busy || !tokens}>+ new token</button>
+    </form>
   </>
 }
 
@@ -312,7 +344,7 @@ export const THEMES = {
   system: '', light: 'light', dark: 'dark',
   'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark', 'catppuccin-mocha': 'dark', monokai: 'dark',
   'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light', 'one-light': 'light',
-  'synthwave-84': 'dark', sakura: 'light',
+  'synthwave-84': 'dark', sakura: 'light', matrix: 'dark', blueprint: 'dark',
 } as const
 export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'

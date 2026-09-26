@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { api } from './api.ts'
 import { Logo, Popover, chime, fullName, getQuick, notify } from './ui.tsx'
 
-export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number; token?: number } | null
+export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
 export const MeContext = createContext<Me>(null)
 export type Crumb = { label: string; href?: string }
 

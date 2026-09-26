@@ -106,17 +106,19 @@ const startSession = async (c: Context, userId: string) => {
 }
 const sessionId = async (c: Context) => String(await getSignedCookie(c, SECRET, 'sid') || '')
 async function currentUser(c: Context): Promise<User | null> {
-  const row = db.prepare(`select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at, u.api_token is not null as token
+  const row = db.prepare(`select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at
     from sessions s join users u on u.id = s.user_id where s.id = ? and s.created_at >= ?`)
     .get(await sessionId(c), sessionCutoff()) as User | undefined
   return row ?? null
 }
 // Agent token: `authorization: Bearer <token>`, only on the routes that use `agentAuth` (list projects, add a task).
-// Only its sha256 is stored: 32 random bytes need no salt or slow hash.
+// A user has any number of them (one per computer, named). Only the sha256 is stored: 32 random bytes need no salt or slow hash.
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 const tokenUser = (c: Context) => {
   const token = c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
-  return token ? db.prepare('select id, email, first_name, last_name, admin, created_at from users where api_token = ?').get(tokenHash(token)) as User | undefined : undefined
+  if (!token) return undefined
+  const row = db.prepare(`update tokens set last_used_at = ? where hash = ? returning user_id`).get(now(), tokenHash(token)) as { user_id: string } | undefined
+  return row && db.prepare('select id, email, first_name, last_name, admin, created_at from users where id = ?').get(row.user_id) as User | undefined
 }
 const me = (c: Context) => c.get('user' as never) as User
 
@@ -225,23 +227,36 @@ const authWith = (bearer: boolean) => async (c: Context, next: Next) => {
 }
 const auth = authWith(false)
 const agentAuth = authWith(true)
-// ends the agent token too: this is the "my account leaked" button
+// ends the agent tokens too: this is the "my account leaked" button
 app.post('/api/logout-all', auth, (c) => {
   db.prepare('delete from sessions where user_id = ?').run(me(c).id)
-  db.prepare('update users set api_token = null where id = ?').run(me(c).id)
+  db.prepare('delete from tokens where user_id = ?').run(me(c).id)
   deleteCookie(c, 'sid', { path: '/' })
   return c.json({ ok: true })
 })
-// shown once; a new one replaces the old
-// ponytail: one token per user, so a second machine's token ends the first; named tokens per agent if that bites
-app.post('/api/token', auth, (c) => {
+// your agent tokens, oldest first; the token itself is shown once, when it is made
+app.get('/api/tokens', auth, (c) => c.json(db.prepare(`select id, name, created_at, last_used_at from tokens
+  where user_id = ? order by created_at, rowid`).all(me(c).id)))
+// name: which computer or agent it is for; blank: "computer N", the first N after the token count that no token has
+const defaultTokenName = (userId: string) => {
+  const rows = db.prepare('select name from tokens where user_id = ?').all(userId) as { name: string }[]
+  const names = new Set(rows.map((t) => t.name))
+  let n = rows.length + 1
+  while (names.has(`computer ${n}`)) n++
+  return `computer ${n}`
+}
+app.post('/api/tokens', auth, async (c) => {
+  const { name } = await c.req.json<{ name?: unknown }>().then((b) => (b && typeof b === 'object' ? b : {}), () => ({} as { name?: unknown }))
+  if (name != null && typeof name !== 'string') return c.json({ error: 'name must be a string' }, 400)
+  if (badName(name)) return c.json({ error: `Names are up to ${MAX_NAME} characters` }, 400)
+  const row = { id: randomUUID(), name: name?.trim() || defaultTokenName(me(c).id), created_at: now(), last_used_at: null }
   const token = `sd_${randomBytes(32).toString('base64url')}`
-  db.prepare('update users set api_token = ? where id = ?').run(tokenHash(token), me(c).id)
-  return c.json({ token })
+  db.prepare('insert into tokens (id, user_id, name, hash, created_at) values (?, ?, ?, ?, ?)').run(row.id, me(c).id, row.name, tokenHash(token), row.created_at)
+  return c.json({ ...row, token })
 })
-app.delete('/api/token', auth, (c) => {
-  db.prepare('update users set api_token = null where id = ?').run(me(c).id)
-  return c.json({ ok: true })
+app.delete('/api/tokens/:id', auth, (c) => {
+  const info = db.prepare('delete from tokens where id = ? and user_id = ?').run(c.req.param('id')!, me(c).id)
+  return info.changes ? c.json({ ok: true }) : c.json({ error: 'Not found' }, 404)
 })
 const adminOnly = async (c: Context, next: Next) => {
   if (!me(c).admin) return c.json({ error: 'Admins only' }, 403)
@@ -323,8 +338,9 @@ app.patch('/api/users/:id', auth, async (c) => {
     .run(email == null ? null : String(email).trim().toLowerCase(), first_name == null ? null : String(first_name).trim(),
       last_name == null ? null : String(last_name).trim(), id)
   if (password !== undefined) {
-    db.prepare('update users set password = ?, api_token = null where id = ?').run(hashPassword(String(password)), id)
-    // every other session and the agent token of this user end; changing your own keeps you signed in here
+    db.prepare('update users set password = ? where id = ?').run(hashPassword(String(password)), id)
+    db.prepare('delete from tokens where user_id = ?').run(id)
+    // every other session and the agent tokens of this user end; changing your own keeps you signed in here
     db.prepare('delete from sessions where user_id = ? and id != ?').run(id, self ? await sessionId(c) : '')
   }
   if (admin !== undefined) db.prepare('update users set admin = ? where id = ?').run(admin ? 1 : 0, id)
@@ -376,13 +392,18 @@ app.get('/api/projects/:id', auth, (c) => {
   return c.json({ project: p, tasks })
 })
 
+// website, github, link: '' clears; anything else must be an http(s) URL (rendered as a link on the project page)
+const LINKS = ['website', 'github', 'link'] as const
 app.put('/api/projects/:id', auth, async (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  const { title, description, archived, agent_context } =
-    await json<{ title?: string; description?: string; archived?: boolean; agent_context?: string }>(c)
+  const body = await json<{ title?: string; description?: string; archived?: boolean; agent_context?: string } & Partial<Record<(typeof LINKS)[number], unknown>>>(c)
+  const { title, description, archived, agent_context } = body
+  const links = LINKS.map((k) => (body[k] == null ? null : String(body[k]).trim()))
+  if (links.some((l) => l && (l.length > 500 || !/^https?:\/\/\S+$/i.test(l)))) return c.json({ error: 'Links must be http(s) URLs' }, 400)
   db.prepare(`update projects set title = coalesce(?, title), description = coalesce(?, description), archived = coalesce(?, archived),
-    agent_context = coalesce(?, agent_context), updated_at = ? where id = ?`).run(title ?? null, description ?? null,
-    archived == null ? null : Number(archived === true), agent_context == null ? null : String(agent_context), now(), p.id)
+    agent_context = coalesce(?, agent_context), website = coalesce(?, website), github = coalesce(?, github), link = coalesce(?, link),
+    updated_at = ? where id = ?`).run(title ?? null, description ?? null,
+    archived == null ? null : Number(archived === true), agent_context == null ? null : String(agent_context), ...links, now(), p.id)
   return c.json({ ok: true })
 })
 
@@ -549,8 +570,9 @@ const childTasks = (id: string) =>
   db.prepare('select id, title, status from tasks where parent_id = ? order by created_at').all(id) as { id: string; title: string; status: string }[]
 
 // ← / → in the owner's task header: the project's drafts and in-progress tasks and brainstorms, in the project page's
-// order, wrapping around; this task counts for its place whatever its status
-function neighbours(id: string, projectId: string) {
+// order, wrapping around; this task counts for its place whatever its status, except done or archived: those get none
+function neighbours(id: string, projectId: string, status: string) {
+  if (['done', 'archived'].includes(status)) return null
   const ts = db.prepare(`select id, title from tasks where project_id = ? and (status in ('draft', 'in_progress') or id = ?)
     order by created_at desc, rowid desc`).all(projectId, id) as { id: string; title: string }[]
   const i = ts.findIndex((t) => t.id === id), n = ts.length
@@ -564,7 +586,7 @@ app.get('/api/tasks/:id', async (c) => {
   // other tasks' ids are write keys: the created tasks and the neighbours go to the owner only
   const { user_id, project_id, parent_id, ...pub } = t
   return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [],
-    nav: owner && t.project_id ? neighbours(t.id, t.project_id) : null })
+    nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status) : null })
 })
 
 // Read-only share. A task id grants writes, so none may reach a share viewer: this task's id becomes the share id

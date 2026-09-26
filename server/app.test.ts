@@ -112,7 +112,7 @@ test('users: create, validate, roles', async () => {
   // your other sessions end, this one stays
   expect((await j('GET', '/api/me', { cookie: other })).body.user).toBeNull()
   expect(changed.headers.get('set-cookie')).toBeNull()
-  expect((await j('GET', '/api/me', { cookie: bob })).body.user).toEqual({ id: bobId, email: 'bob@x.dev', first_name: '', last_name: '', admin: 0, created_at: expect.any(String), token: 0 })
+  expect((await j('GET', '/api/me', { cookie: bob })).body.user).toEqual({ id: bobId, email: 'bob@x.dev', first_name: '', last_name: '', admin: 0, created_at: expect.any(String) })
   // profile: names and email, own or by an admin; the session survives an email change
   expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { email: 'EVE@x.dev' } })).status).toBe(409)
   expect((await j('PATCH', `/api/users/${bobId}`, { cookie: bob, body: { email: ' ' } })).status).toBe(400)
@@ -432,22 +432,35 @@ test('a task whose outcome is tasks: the owner’s switch, a section for the age
   await j('DELETE', `/api/tasks/${tpl}`, { cookie: bob }) // admin stats count templates
 })
 
-test('agent token: lists projects and adds tasks, nothing else', async () => {
+test('agent tokens: several per user, named; list projects and add tasks, nothing else', async () => {
   const tok = (await j('POST', '/api/users', { cookie: root, body: { email: 'tok@x.dev', password: 'tokpass12' } })).body
   let cookie = await login('tok@x.dev', 'tokpass12')
-  expect((await j('POST', '/api/token')).status).toBe(401)
-  expect((await j('GET', '/api/me', { cookie })).body.user.token).toBe(0)
-  const { token } = (await j('POST', '/api/token', { cookie })).body
-  expect(token).toMatch(/^sd_[\w-]{43}$/)
-  expect((await j('GET', '/api/me', { cookie })).body.user.token).toBe(1)
-  expect(JSON.stringify(db.prepare('select * from users where id = ?').get(tok.id))).not.toContain(token) // only its hash is kept
+  expect((await j('POST', '/api/tokens')).status).toBe(401)
+  expect((await j('GET', '/api/tokens')).status).toBe(401)
+  expect((await j('GET', '/api/tokens', { cookie })).body).toEqual([])
+  const made = (await j('POST', '/api/tokens', { cookie, body: { name: ' laptop ' } })).body
+  const { token } = made
+  expect(made).toEqual({ id: expect.any(String), name: 'laptop', token: expect.stringMatching(/^sd_[\w-]{43}$/), created_at: expect.any(String), last_used_at: null })
+  expect(JSON.stringify(db.prepare('select * from tokens where user_id = ?').all(tok.id))).not.toContain(token) // only its hash is kept
+  // no name (or no body): "computer N"
+  const second = (await j('POST', '/api/tokens', { cookie, body: 'null' })).body
+  expect(second.name).toBe('computer 2')
+  expect((await j('POST', '/api/tokens', { cookie, body: { name: 'x'.repeat(101) } })).status).toBe(400)
+  expect((await j('POST', '/api/tokens', { cookie, body: { name: 5 } })).status).toBe(400)
   const bearer = (t: string, headers = {}) => ({ headers: { authorization: `Bearer ${t}`, ...headers } })
 
   const p = (await j('POST', '/api/projects', { cookie, body: { title: 'Site', description: 'marketing' } })).body.id
   expect((await j('GET', '/api/projects', bearer(token))).body).toEqual([expect.objectContaining({ id: p, title: 'Site', description: 'marketing', archived: 0, tasks: 0 })])
-  const made = await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token, { host: 'a.dev' }), body: { title: ' Via token ', text: '- [ ] one' } })
-  expect(made.body.url).toBe(`http://a.dev/t/${made.body.id}`)
-  const t = db.prepare('select * from tasks where id = ?').get(made.body.id) as any
+  expect((await j('GET', '/api/projects', bearer(second.token))).status).toBe(200) // both work
+  const listed = (await j('GET', '/api/tokens', { cookie })).body
+  expect(listed).toEqual([
+    { id: made.id, name: 'laptop', created_at: expect.any(String), last_used_at: expect.any(String) },
+    { id: second.id, name: 'computer 2', created_at: expect.any(String), last_used_at: expect.any(String) },
+  ])
+  expect(JSON.stringify(listed)).not.toMatch(/sd_|hash/)
+  const task = await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token, { host: 'a.dev' }), body: { title: ' Via token ', text: '- [ ] one' } })
+  expect(task.body.url).toBe(`http://a.dev/t/${task.body.id}`)
+  const t = db.prepare('select * from tasks where id = ?').get(task.body.id) as any
   expect(t).toMatchObject({ project_id: p, user_id: tok.id, title: 'Via token', status: 'draft' })
   expect(JSON.parse(t.input).map((b: any) => b.type)).toEqual(['checkListItem'])
   expect((await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token), body: { text: 1 } })).status).toBe(400)
@@ -455,25 +468,32 @@ test('agent token: lists projects and adds tasks, nothing else', async () => {
   expect((await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token), body: 'null' })).status).toBe(200) // no body: a blank task, as from the web
   // the token opens those two routes only, and only for its own user
   expect((await j('POST', `/api/projects/${project}/tasks`, { ...bearer(token), body: {} })).status).toBe(404)
-  for (const [m, url] of [['GET', `/api/projects/${p}`], ['DELETE', `/api/projects/${p}`], ['GET', '/api/templates'], ['POST', '/api/token']] as const)
+  for (const [m, url] of [['GET', `/api/projects/${p}`], ['DELETE', `/api/projects/${p}`], ['GET', '/api/templates'], ['POST', '/api/tokens'],
+    ['GET', '/api/tokens'], ['DELETE', `/api/tokens/${made.id}`]] as const)
     expect((await j(m, url, bearer(token))).status).toBe(401)
   expect((await j('GET', '/api/me', bearer(token))).body.user).toBeNull()
   expect((await j('GET', '/api/projects', bearer('sd_nope'))).status).toBe(401)
   expect((await j('GET', '/api/projects', { headers: { authorization: token } })).status).toBe(401)
 
-  // one token per user: a new one replaces the old; revoke, log out everywhere and a password change end it
-  const next = (await j('POST', '/api/token', { cookie })).body.token
+  // revoke one, the other keeps working; someone else can't revoke yours
+  expect((await j('DELETE', `/api/tokens/${made.id}`, { cookie: root })).status).toBe(404)
+  expect((await j('DELETE', `/api/tokens/${made.id}`, { cookie })).body).toEqual({ ok: true })
+  expect((await j('DELETE', `/api/tokens/${made.id}`, { cookie })).status).toBe(404)
   expect((await j('GET', '/api/projects', bearer(token))).status).toBe(401)
-  expect((await j('GET', '/api/projects', bearer(next))).status).toBe(200)
-  expect((await j('DELETE', '/api/token', { cookie })).body).toEqual({ ok: true })
-  expect((await j('GET', '/api/projects', bearer(next))).status).toBe(401)
-  expect((await j('GET', '/api/me', { cookie })).body.user.token).toBe(0)
-  let again = (await j('POST', '/api/token', { cookie })).body.token
+  expect((await j('GET', '/api/projects', bearer(second.token))).status).toBe(200)
+  expect((await j('GET', '/api/tokens', { cookie })).body.map((k: any) => k.id)).toEqual([second.id])
+  // a password change and log out everywhere end all of them; a blank name skips the "computer N" still in use
+  const third = (await j('POST', '/api/tokens', { cookie })).body
+  expect(third.name).toBe('computer 3')
+  let again = third.token
   await j('PATCH', `/api/users/${tok.id}`, { cookie, body: { password: 'tokpass34' } })
-  expect((await j('GET', '/api/projects', bearer(again))).status).toBe(401)
-  again = (await j('POST', '/api/token', { cookie })).body.token
+  for (const k of [again, second.token]) expect((await j('GET', '/api/projects', bearer(k))).status).toBe(401)
+  expect((await j('GET', '/api/tokens', { cookie })).body).toEqual([])
+  again = (await j('POST', '/api/tokens', { cookie })).body.token
   await j('POST', '/api/logout-all', { cookie })
   expect((await j('GET', '/api/projects', bearer(again))).status).toBe(401)
+  cookie = await login('tok@x.dev', 'tokpass34')
+  expect((await j('GET', '/api/tokens', { cookie })).body).toEqual([])
 })
 
 test('run items: every kind, validation, multipart', async () => {
@@ -954,6 +974,16 @@ test('run metrics, heartbeat, stale runs, questions and answers, project stats, 
   const text = await md()
   expect(text).toContain('## Project context\n\nRepo: github.com/o/r\nTests: npm test\n\n## Input')
   expect(await (await call('GET', `/api/tasks/${t}/md`)).text()).toContain('## Project context')
+
+  // links on the project page: http(s) or '' (clears); anything else leaves all of them as they were
+  const links = { website: ' https://app.dev ', github: 'https://github.com/o/r', link: 'http://figma.com/x' }
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: links })).status).toBe(200)
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project).toMatchObject({ ...links, website: 'https://app.dev' })
+  for (const bad of ['javascript:alert(1)', 'github.com/o/r', 'https://a b', `https://${'x'.repeat(500)}`])
+    expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { title: 'kept', link: bad } })).status).toBe(400)
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { website: '' } })).status).toBe(200)
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project).toMatchObject({ website: '', github: links.github, link: links.link })
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project.title).not.toBe('kept')
 })
 
 test('agents attach files and URLs to draft specs', async () => {
@@ -1149,11 +1179,15 @@ test('project rows: last run and checklist progress; ←/→ in the task header'
   expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.tasks[0]).toMatchObject({ id: d, checks: null })
   db.prepare(`update tasks set input = '[]' where id = ?`).run(d)
 
-  // drafts and in-progress ones, newest first, wrapping; a done task keeps its place; owner only
+  // drafts and in-progress ones, newest first, wrapping; a failed task keeps its place, a done or archived one gets none; owner only
   const nav = async (id: string, cookie = kim) => (await j('GET', `/api/tasks/${id}`, { cookie })).body.nav
   expect(await nav(c)).toEqual({ prev: { id: d, title: '' }, next: { id: a, title: '' } })
   expect(await nav(d)).toMatchObject({ prev: { id: a }, next: { id: c } })
+  expect(await nav(b)).toBeNull()
+  await j('PUT', `/api/tasks/${b}`, { cookie: kim, body: { status: 'failed' } })
   expect(await nav(b)).toMatchObject({ prev: { id: c }, next: { id: a } })
+  await j('PUT', `/api/tasks/${b}`, { cookie: kim, body: { status: 'archived' } })
+  expect(await nav(b)).toBeNull()
   expect(await nav(a, root)).toBeNull()
   expect(await nav(a, '')).toBeNull()
   for (const id of [c, d]) await j('PUT', `/api/tasks/${id}`, { cookie: kim, body: { status: 'done' } })

@@ -58,7 +58,7 @@ and turns the rest into tasks. A rerun lists the mind maps as the author left th
 
 `Outcome: tasks` under the title (and a `## Outcome: tasks` section) means the author wants tasks, not the work: split the
 input into one or more tasks and add each as a draft (see "Create follow-up tasks"), each spec complete enough for an agent
-to do alone (goal, context, `- [ ]` checklist, how to verify, what must be done first). Don't change code unless the input
+to do alone (goal, context, `- [ ]` checklist, how to verify, what must be done first) and laid out in blocks, as shown there. Don't change code unless the input
 asks for it. Unsure how to split it? Ask (3b) first. Finish with a `markdown` item listing the tasks (title + url).
 `## Tasks created from this one` lists the tasks earlier runs added: don't add them again.
 
@@ -147,6 +147,30 @@ When the user asks you to create a specdrop task (or the work turns up something
 the same project as the task you were given. `text` is Markdown: `#` headings, `- [ ]` checklists, `-` / `1.` lists,
 `>` quotes and fenced code become editor blocks; other lines become paragraphs (no inline formatting or links).
 
+Lay the spec out in several blocks, organized the way a person would write it, never as one long paragraph: a `##` heading
+per section, one idea per paragraph or list item, one `- [ ]` item per step that can be checked off, commands and snippets
+in fenced code. A good default:
+
+```markdown
+## Goal
+Users can export a project's tasks as CSV.
+
+## Context
+- Why: the owner reports weekly from a spreadsheet.
+- The project page lists the tasks; the export uses the same columns.
+
+## Steps
+- [ ] Add GET /api/projects/:id/export.csv (owner only)
+- [ ] Add an "export CSV" button next to the project's search
+
+## How to verify
+- npm test passes
+- A project with 3 tasks downloads a CSV with a header and 3 rows
+
+## Depends on
+- Nothing (or the task that must be done first)
+```
+
 ```bash
 jq -n --arg title "Add CSV import" --rawfile text spec.md '{title:$title,text:$text}' |
   curl -s -X POST $H/api/tasks/$ID/tasks -H 'content-type: application/json' -d @-
@@ -185,7 +209,7 @@ curl -s $H/api/projects -H "authorization: Bearer $SPECDROP_TOKEN"
 # → [{"id","title","description","archived","tasks","updated_at"}], last updated first
 ```
 
-- No token, or `401`: tell the user to make one on `$H` (account menu → **profile & settings** → agent token, or `$H/profile`) and put the
+- No token, or `401`: tell the user to make one on `$H` (account menu → **profile & settings** → agent tokens, one per computer, or `$H/profile`) and put the
   `export SPECDROP_TOKEN=…` line it shows in their shell profile or the project's gitignored `.env`. Stop there.
 - Pick the project the user named (match titles loosely). If they named none, or the name matches no project or
   several, **ask the user which one**: list the titles of the projects that are not archived, numbered, and wait
@@ -235,13 +259,14 @@ The task is a `draft` the user edits on the web. Screenshots or files the user g
 }
 ```
 
-- `kind`: `flowchart` | `architecture` | `state` | `er` | `swimlane`
+- `kind`: `flowchart` | `architecture` | `state` | `er` | `swimlane` | `screenflow`
 - `shape` by kind:
   - flowchart: `terminal`, `process`, `decision`, `io`, `note`
   - architecture: `service`, `database`, `queue`, `external`, `zone`
   - state: `initial`, `state`, `final`
   - er: `entity` (put fields in `sub`, one per line: `id uuid PK`)
   - swimlane: `lane`, `process`, `decision`, `terminal`
+  - screenflow (UI screens and the user actions between them): `screen` (desktop window), `phone`, `action` (a click / tap, as a pill), `note`; put what is on a screen in `sub`, one line per element
 - Node fields: `label`, optional `sub` (second line, monospace), `tag` (small chip, e.g. `DB`), `accent` (highlight — use on 1–2 nodes max), `x`, `y`, `w`, `h`.
 - Edge fields: `from`, `to`, optional `label`, `dashed` (async / return path), `accent`.
 - Omit `x`/`y` to get automatic left-to-right layout. `zone` and `lane` are containers: give them `x`,`y`,`w`,`h` and place child nodes inside.

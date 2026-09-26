@@ -1,10 +1,10 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { Fragment, useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { DATE_FORMATS, api, createTask, duration, fmtDate, getDateFormat, installCommand, setDateFormat, taskLink } from './api.ts'
 import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import {
-  ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
+  ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, Popover, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
   TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getNotify, getQuick, getSound, getTheme, getWidth, notifyWorks, setDebug, setNotify, setQuick, setSound, setTheme,
   setWidth, useAutosave,
 } from './ui.tsx'
@@ -43,7 +43,7 @@ function Rows({ rows, noun, href, sub, meta, actions }: {
       {rows.map((r) => (
         <li key={r.id}>
           <a href={href(r)} className="task-title">
-            {r.title || <span className="muted">Untitled {noun}</span>}
+            <span className="name">{r.title || <span className="muted">Untitled {noun}</span>}</span>
             {r.description && <span className="row-sub">{r.description}</span>}
             {sub?.(r)}
           </a>
@@ -130,7 +130,36 @@ function InstallSkill() {
 }
 
 // ---------- /p/:id : project ----------
-type ProjectData = { project: { id: string; title: string; description: string; archived: number; agent_context: string }; tasks: Row[] }
+type ProjectData = {
+  project: { id: string; title: string; description: string; archived: number; agent_context: string; website?: string; github?: string; link?: string }
+  tasks: Row[]
+}
+// the project's links, labelled by what they point at: the host, or owner/repo for GitHub
+// [field, settings label, button label, placeholder]
+const LINK_FIELDS = [
+  ['website', 'website', 'site', 'https://myapp.com — shown on the project page'],
+  ['github', 'GitHub repo', 'github', 'https://github.com/me/app'],
+  ['link', 'other link', 'link', 'https://… (docs, Figma, staging)'],
+] as const
+function linkLabel(key: string, url: string) {
+  try {
+    const u = new URL(url)
+    return (key === 'github' && u.pathname.replace(/^\/+|\/+$/g, '')) || u.host.replace(/^www\./, '')
+  } catch { return url }
+}
+function ProjectLinks({ project }: { project: ProjectData['project'] }) {
+  const links = LINK_FIELDS.filter(([k]) => project[k])
+  if (!links.length) return null
+  return (
+    <p className="project-links">
+      {links.map(([k, label, short]) => (
+        <a key={k} className="btn" href={project[k]} target="_blank" rel="noopener noreferrer" title={`${label}: ${project[k]}`}>
+          <span className="muted">{short}</span> {linkLabel(k, project[k]!)} ↗
+        </a>
+      ))}
+    </p>
+  )
+}
 type RunStats = { runs: number; failed: number | null; avg_seconds: number | null; avg_tokens: number | null; cost: number | null }
 type ProjectStats = RunStats & { done_week: number; agents: (RunStats & { agent: string; model: string })[] }
 
@@ -145,10 +174,15 @@ function RunLine({ r }: { r: Row }) {
   return line ? <span className="row-sub" title={r.summary || undefined}>{line}</span> : null
 }
 
-// status chips above the list, remembered per project; "all" leaves archived ones out, which have a chip of their own.
-// Tabs: tasks | brainstorms (#brainstorms, so back and a brainstorm's breadcrumb land on it)
+// status filter behind the funnel next to search, remembered per project; "all" leaves archived ones out, which have an
+// entry of their own. Tabs: tasks | brainstorms (#brainstorms, so back and a brainstorm's breadcrumb land on it)
 const FILTER = (id: string) => `specdrop:filter:${id}`
 const CHIPS = ['all', ...STATUSES]
+const FilterIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden>
+    <path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z" />
+  </svg>
+)
 export function ProjectPage({ id }: { id: string }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState(() => { try { return localStorage.getItem(FILTER(id)) ?? 'all' } catch { return 'all' } })
@@ -192,6 +226,7 @@ export function ProjectPage({ id }: { id: string }) {
         <a className="btn" href={`/p/${id}/settings`}>settings</a>
       </header>
       {project.description && <p className="description">{project.description}</p>}
+      <ProjectLinks project={project} />
       <ProjectStatsView id={id} />
       <div className="tabs" role="tablist" aria-label="Tasks or brainstorms">
         {[false, true].map((on) => (
@@ -202,14 +237,16 @@ export function ProjectPage({ id }: { id: string }) {
       </div>
       <div className="list-tools">
         <Search q={q} setQ={setQ} noun={`${noun}s`} />
+        {!!mine.length && <Popover className={`filter${filter === 'all' ? '' : ' active'}`} title={`Filter by status: ${filter.replace('_', ' ')}`}
+          label={<><FilterIcon />{filter !== 'all' && filter.replace('_', ' ')}</>}>
+          <p className="menu-head">status</p>
+          {CHIPS.filter((f) => f === 'all' || f === filter || count(f)).map((f) => (
+            <button key={f} className={filter === f ? 'picked' : ''} aria-pressed={filter === f} onClick={() => pick(f)}>
+              {f.replace('_', ' ')} <span className="muted">{count(f)}</span>
+            </button>
+          ))}
+        </Popover>}
       </div>
-      {!!mine.length && <div className="chips" role="group" aria-label="Filter by status">
-        {CHIPS.filter((f) => f === 'all' || f === filter || count(f)).map((f) => (
-          <button key={f} className={`lock${filter === f ? ' on' : ''}`} aria-pressed={filter === f} onClick={() => pick(f)}>
-            {f.replace('_', ' ')} <span className="muted">{count(f)}</span>
-          </button>
-        ))}
-      </div>}
       {!tasks.length ? <p className="empty">{q || (mine.length && filter !== 'all') ? 'nothing matches.' : count('archived') ? `every ${noun} here is archived.` : ideas
         ? 'no brainstorms yet — start one to explore an idea with your agent (options, mockups, mind maps), then turn what you like into tasks.'
         : 'no tasks yet — hit “new task” to start blank or from a template.'}</p> : (
@@ -262,6 +299,10 @@ function ProjectStatsView({ id }: { id: string }) {
 }
 
 // ---------- /p/:id/settings ----------
+// the server takes http(s) URLs (up to 500 characters) or '': a pasted "github.com/me/app" gets https://
+const withScheme = (v: string) => (v.trim() && !/^https?:\/\//i.test(v.trim()) ? `https://${v.trim()}` : v.trim())
+// unsaved while it can't be a URL: autosave would keep re-sending it (and its 400) with every later edit
+const badLink = (v: string) => { const u = withScheme(v); return !!u && (u.length > 500 || !/^https?:\/\/\S+$/i.test(u)) }
 export function ProjectSettings({ id }: { id: string }) {
   const [project, setProject] = useState<ProjectData['project'] | null>(null)
   const { save, state } = useAutosave(`/api/projects/${id}`)
@@ -285,6 +326,14 @@ export function ProjectSettings({ id }: { id: string }) {
         <label className="eyebrow section-label" htmlFor="p-desc">description</label>
         <textarea id="p-desc" className="field" rows={6} placeholder="What is this project: the app, repo or client, links. Shown under the project name; agents don’t see it (that’s agent context below)."
           value={project.description} onChange={(e) => edit({ description: e.target.value })} />
+        {LINK_FIELDS.map(([k, label, , hint]) => <Fragment key={k}>
+          <label className="eyebrow section-label" htmlFor={`p-${k}`}>{label}</label>
+          <input id={`p-${k}`} className="field" type="url" inputMode="url" maxLength={500} placeholder={hint} value={project[k] ?? ''}
+            aria-invalid={badLink(project[k] ?? '')} onChange={(e) => {
+              setProject({ ...project, [k]: e.target.value })
+              if (!badLink(e.target.value)) save({ [k]: withScheme(e.target.value) })
+            }} />
+        </Fragment>)}
         <label className="eyebrow section-label" htmlFor="p-context">agent context</label>
         <textarea id="p-context" className="field mono-field" rows={8}
           placeholder={'Repo, branch, stack, test commands, rules. Added as “## Project context” at the top of every task’s Markdown for agents, e.g.\n\nRepo: github.com/me/app (branch main)\nTests: npm test\nRules: small PRs, no new dependencies'}
@@ -364,7 +413,7 @@ export function Docs() {
           the tab title counts the questions and a chime plays in any open specdrop tab (a desktop notification too, if you turn it on in your profile); answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too).</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.
           A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).
-          <b>←</b> / <b>→</b> next to the title step through the project's drafts and in-progress tasks and brainstorms.</li>
+          <b>←</b> / <b>→</b> next to the title step through the project's drafts and in-progress tasks and brainstorms (done and archived ones have no arrows).</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
         <li><b>brainstorm</b> before you build: the <b>brainstorms</b> tab of a project holds specs for ideas. Your agent posts options, mockups and a
           <b> mind map</b>; click a node to read its notes, then rename, add or delete nodes and items. Tick <b>pick</b> on what you like
@@ -373,13 +422,13 @@ export function Docs() {
           and link back to the task they came from, which lists them under <b>output</b> with their status.</li>
         <li><b>plan, then build</b>: tick <b>creates tasks</b> on a task (or a template) and its agent splits the spec into one or more draft tasks in the project instead of doing the work.
           Review them, then hand each to an agent. Run it again and it sees what it already made.</li>
-        <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent token</b>, put the <code>export SPECDROP_TOKEN=…</code> line in your shell profile (or the project’s gitignored <code>.env</code>),
-          then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. The token can only list projects and add tasks.</li>
-        <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick its <b>archived</b> chip;
-          an archived project moves to <b>projects → archived</b>. The chips above a project's list filter it by status. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
+        <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent tokens</b> (one per computer, named), put the <code>export SPECDROP_TOKEN=…</code> line in that computer’s shell profile (or the project’s gitignored <code>.env</code>),
+          then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. A token can only list projects and add tasks; revoke one without touching the others.</li>
+        <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick <b>archived</b> in its status filter;
+          an archived project moves to <b>projects → archived</b>. The funnel next to a project's search filters its list by status. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
       </ol>
       <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent token and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (a <b>prompt</b> button on tasks shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
+        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (a <b>prompt</b> button on tasks shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
     </Shell>
   )
@@ -407,9 +456,9 @@ export function ProfilePage() {
         <ProfileForm user={me} onSaved={() => location.reload()} />
         <p className="eyebrow section-label">password</p>
         <div onSubmit={() => setPasswordSaved(false)}><PasswordForm userId={me.id} onDone={() => setPasswordSaved(true)} /></div>
-        {passwordSaved && <p className="hint">password changed: your other sessions and the agent token ended</p>}
-        <p className="eyebrow section-label">agent token</p>
-        <TokenPanel has={!!me.token} />
+        {passwordSaved && <p className="hint">password changed: your other sessions and the agent tokens ended</p>}
+        <p className="eyebrow section-label">agent tokens</p>
+        <TokenPanel />
         <p className="eyebrow section-label">preferences · this browser</p>
         <label className="pref">theme
           <select value={theme} onChange={(e) => { const t = e.target.value as Theme; setTheme(t); pickTheme(t) }}>
@@ -450,12 +499,12 @@ export function ProfilePage() {
           <input type="checkbox" checked={debug} onChange={(e) => { setDebug(e.target.checked); pickDebug(e.target.checked) }} />
         </label>
         <p className="eyebrow section-label">sessions</p>
-        <p className="hint">Ends every session of your account on all devices and browsers, this one too, and revokes the agent token.
-          Use it when a device or the token may have leaked.</p>
+        <p className="hint">Ends every session of your account on all devices and browsers, this one too, and revokes every agent token.
+          Use it when a device or a token may have leaked.</p>
         <div className="row-actions"><button onClick={() => setLeaving(true)}>log out everywhere</button></div>
       </div>
       {leaving && <ConfirmDialog title="log out everywhere?" action="log out everywhere"
-        body="Every session of your account ends, this one too, and the agent token stops working."
+        body="Every session of your account ends, this one too, and every agent token stops working."
         onConfirm={() => api('/api/logout-all', { method: 'POST' }).catch(() => {}).then(() => { location.href = '/login' })}
         onClose={() => setLeaving(false)} />}
     </Shell>
@@ -593,7 +642,7 @@ export function Admin() {
 // ---------- / (logged out): landing ----------
 const FEATURES = [
   ['blocks, not prompts', 'A Notion-like editor: headings, checklists, code, tables, links. Type / for anything.'],
-  ['diagrams + sketches', 'Flowcharts, architecture, state machines, ER, swimlanes — or just draw it. Agents get text and a PNG.'],
+  ['diagrams + sketches', 'Flowcharts, architecture, state machines, ER, swimlanes, screen flows — or just draw it. Agents get text and a PNG.'],
   ['paste anything', 'Screenshots, PDFs, logs, mockups: paste or drop them in and they become attachments.'],
   ['output lands back in the task', 'Agents post runs with logs, markdown, links, files, diagrams and HTML previews. The page updates live.'],
   ['projects + templates', 'Group tasks per app or client. Save the specs you repeat as templates and start from them.'],

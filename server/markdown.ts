@@ -227,7 +227,8 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
       'Don’t change code or open PRs unless the input asks for it.',
       `- Add each one: \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` → \`{"id","url"}\`. ` +
       'It opens with a link back to this task, and this task lists it.',
-      '- Write every spec so an agent can do it on its own: goal, context, a `- [ ]` checklist, how to verify. Say when one needs another done first.',
+      '- Write every spec so an agent can do it on its own, laid out in blocks, not one long paragraph: `## Goal`, `## Context`, `## Steps` as a `- [ ]` checklist ' +
+      '(one item per step), `## How to verify`, and `## Depends on` when another task comes first; one idea per paragraph or list item, commands in fenced code.',
       '- Unsure how to split it (scope, order, what to leave out)? Ask the author with a `question` first.',
       '- Finish with a `markdown` item: the tasks you added (title and url) and why you split it that way.'] : []),
     '',
@@ -283,6 +284,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     `Full diagram format: ${base}/skill/SKILL.md`,
     '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
     '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project, linked to this task, and returns \`{"id","url"}\`. ` +
+      'Write `text` in blocks, not one long paragraph: `##` sections (Goal, Context, Steps as a `- [ ]` checklist, How to verify), one idea per paragraph or list item. ' +
       `Attach a screenshot or file to that draft: \`curl -s -X POST ${base}/api/tasks/<new id>/attachments -F file=@shot.png -F caption="..."\` ` +
       '(or JSON `{"url":"https://...","caption":"..."}` to link a file hosted elsewhere).',
     '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB, videos up to 50 MB; `413` = too large, `409` = task has too many runs or items.',

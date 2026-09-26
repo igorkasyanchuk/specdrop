@@ -181,6 +181,7 @@ describe('ProjectPage', () => {
     screen.getByText('Ideas')
     expect(screen.queryByText('Do it')).toBeNull()
     screen.getByPlaceholderText('grep brainstorms…')
+    fireEvent.click(screen.getByRole('button', { name: /^Filter by status/ }))
     fireEvent.click(screen.getByRole('button', { name: 'archived 1' }))
     screen.getByText('Old')
     fireEvent.click(screen.getAllByText('delete')[0])
@@ -264,7 +265,19 @@ describe('archive', () => {
     screen.getByText('no archived projects.')
   })
 
-  it('project page: status chips, archived tasks behind their chip, archive and unarchive a task', async () => {
+  it('project page shows its links, labelled by host or GitHub repo', async () => {
+    routes['GET /api/projects/p1?q='] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 0,
+      website: 'https://www.app.dev/', github: 'https://github.com/o/r/', link: 'not a url' }, tasks: [] }
+    await mount(<ProjectPage id="p1" />)
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('.project-links a')]
+    expect(links.map((a) => [a.textContent, a.getAttribute('href'), a.rel])).toEqual([
+      ['site app.dev ↗', 'https://www.app.dev/', 'noopener noreferrer'],
+      ['github o/r ↗', 'https://github.com/o/r/', 'noopener noreferrer'],
+      ['link not a url ↗', 'not a url', 'noopener noreferrer'],
+    ])
+  })
+
+  it('project page: status filter popover, archived tasks behind their filter, archive and unarchive a task', async () => {
     localStorage.setItem('specdrop:filter:p1', 'failed')
     routes['GET /api/projects/p1?q='] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 1 }, tasks: [
       { id: 't1', title: 'Live task', status: 'ready', updated_at: when },
@@ -272,20 +285,28 @@ describe('archive', () => {
     ] }
     await mount(<ProjectPage id="p1" />)
     screen.getByText(/archived project/)
-    // the filter chip is remembered per project; one that matches nothing still shows, pressed
+    // the filter is remembered per project and sits behind the funnel; one that matches nothing still shows, pressed
+    const filter = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: /^Filter by status/ }))
+      fireEvent.click(screen.getByRole('button', { name }))
+    }
+    expect(screen.queryByRole('button', { name: 'all 1' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by status: failed' }))
     expect(screen.getByRole('button', { name: 'failed 0' }).getAttribute('aria-pressed')).toBe('true')
     screen.getByText('nothing matches.')
     expect(screen.queryByRole('button', { name: /^done/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'all 1' }))
+    expect(screen.queryByRole('button', { name: 'all 1' })).toBeNull() // picking one closes the popover
     expect(localStorage.getItem('specdrop:filter:p1')).toBe('all')
+    screen.getByRole('button', { name: 'Filter by status: all' })
     screen.getByText('Live task')
     expect(screen.queryByText('Old task')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'archived 1' }))
+    filter('archived 1')
     screen.getByText('Old task')
     expect(screen.queryByText('Live task')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByText('unarchive')) })
     expect(called('PUT /api/tasks/t2')[0].body).toEqual({ status: 'draft' })
-    fireEvent.click(screen.getByRole('button', { name: 'all 2' }))
+    filter('all 2')
     fireEvent.click(screen.getAllByText('archive', { selector: 'button' })[0])
     expect(called('PUT /api/tasks/t1')).toHaveLength(0)
     await confirmDelete('archive task')
@@ -371,11 +392,27 @@ describe('ProjectSettings', () => {
     fireEvent.change(screen.getByLabelText('name'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('description'), { target: { value: 'new desc' } })
     fireEvent.change(screen.getByLabelText('agent context'), { target: { value: 'Repo: o/r' } })
+    // a link typed without its scheme is saved with https://
+    fireEvent.change(screen.getByLabelText('GitHub repo'), { target: { value: 'github.com/o/r' } })
+    fireEvent.change(screen.getByLabelText('website'), { target: { value: 'http://o.dev' } })
+    expect((screen.getByLabelText('GitHub repo') as HTMLInputElement).value).toBe('github.com/o/r')
     screen.getByText('saving…')
     screen.getByText('Untitled project', { selector: '.crumb' })
     fireEvent.submit(screen.getByLabelText('name').closest('form')!)
     await tick(700)
-    expect(called('PUT /api/projects/p1')[0].body).toEqual({ title: '', description: 'new desc', agent_context: 'Repo: o/r' })
+    expect(called('PUT /api/projects/p1')[0].body).toEqual({
+      title: '', description: 'new desc', agent_context: 'Repo: o/r', github: 'https://github.com/o/r', website: 'http://o.dev' })
+    // a link that can't be a URL is marked and kept out of the save, so it can't hold the other fields back
+    fireEvent.change(screen.getByLabelText('other link'), { target: { value: 'https://a b' } })
+    expect(screen.getByLabelText('other link').getAttribute('aria-invalid')).toBe('true')
+    fireEvent.change(screen.getByLabelText('other link'), { target: { value: 'x'.repeat(495) } }) // over 500 with https://
+    fireEvent.change(screen.getByLabelText('description'), { target: { value: 'still saves' } })
+    await tick(700)
+    expect(called('PUT /api/projects/p1')[1].body).toEqual({ description: 'still saves' })
+    fireEvent.change(screen.getByLabelText('other link'), { target: { value: '' } })
+    expect(screen.getByLabelText('other link').getAttribute('aria-invalid')).toBe('false')
+    await tick(700)
+    expect(called('PUT /api/projects/p1')[2].body).toEqual({ link: '' })
     screen.getByText('saved')
   })
 
@@ -588,9 +625,12 @@ describe('ProfilePage', () => {
     expect(screen.queryByText(/password changed/)).toBeNull()
   })
 
-  it('agent token panel knows whether you have one', async () => {
-    await mount(<ProfilePage />, { ...me!, token: 1 })
-    screen.getByText('You have a token. A new one replaces it.')
+  it('agent tokens panel lists your tokens', async () => {
+    routes['GET /api/tokens'] = [{ id: 'k1', name: 'laptop', created_at: when, last_used_at: null }]
+    await mount(<ProfilePage />)
+    screen.getByText('agent tokens')
+    screen.getByText('laptop')
+    screen.getByRole('button', { name: 'revoke laptop' })
   })
 
   it('preferences: theme, page width, date format, quick access bar, sound, debug mode', async () => {
@@ -598,7 +638,7 @@ describe('ProfilePage', () => {
     const theme = screen.getByLabelText('theme') as HTMLSelectElement
     expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
       'gruvbox dark', 'catppuccin mocha', 'monokai', 'solarized light', 'github light', 'catppuccin latte', 'rose pine dawn', 'one light',
-      'synthwave 84', 'sakura'])
+      'synthwave 84', 'sakura', 'matrix', 'blueprint'])
     fireEvent.change(theme, { target: { value: 'catppuccin-latte' } })
     expect(document.documentElement.dataset).toMatchObject({ theme: 'light', palette: 'catppuccin-latte' })
     expect(localStorage.getItem('specdrop:theme')).toBe('catppuccin-latte')

@@ -11,19 +11,22 @@ import type { Diagram, DiagramEdge } from '../server/markdown.ts'
 
 export type { Diagram }
 
-// def: shape added by double-clicking empty canvas
-export const KINDS: Record<string, { title: string; shapes: string[]; def: string }> = {
+// def: shape added by double-clicking empty canvas; aliases: more words that find it in the slash menu
+export const KINDS: Record<string, { title: string; shapes: string[]; def: string; aliases?: string[] }> = {
   flowchart: { title: 'Flowchart', shapes: ['terminal', 'process', 'decision', 'io', 'note'], def: 'process' },
   architecture: { title: 'Architecture', shapes: ['service', 'database', 'queue', 'external', 'zone'], def: 'service' },
   state: { title: 'State machine', shapes: ['initial', 'state', 'final'], def: 'state' },
   er: { title: 'ER / data model', shapes: ['entity'], def: 'entity' },
   swimlane: { title: 'Swimlane', shapes: ['lane', 'process', 'decision', 'terminal'], def: 'process' },
+  // UI specs: screens (their contents as sub lines) and the user actions between them
+  screenflow: { title: 'Screen flow', shapes: ['screen', 'phone', 'action', 'note'], def: 'screen', aliases: ['wireflow', 'wireframe', 'ui', 'mockup'] },
 }
 
 const SIZE: Record<string, [number, number]> = {
   terminal: [140, 44], process: [160, 56], decision: [150, 90], io: [160, 56], note: [170, 70],
   service: [170, 64], database: [130, 84], queue: [170, 48], external: [160, 56], zone: [380, 260],
   initial: [22, 22], state: [150, 52], final: [28, 28], entity: [210, 150], lane: [960, 170],
+  screen: [220, 150], phone: [130, 220], action: [150, 36],
 }
 const DEFAULTS: Record<string, { label: string; sub?: string; tag?: string }> = {
   terminal: { label: 'Start' }, process: { label: 'Step' }, decision: { label: 'Condition?' }, io: { label: 'Input' },
@@ -31,8 +34,12 @@ const DEFAULTS: Record<string, { label: string; sub?: string; tag?: string }> = 
   queue: { label: 'Queue' }, external: { label: 'External', tag: 'EXT' }, zone: { label: 'Zone' },
   initial: { label: '' }, state: { label: 'State' }, final: { label: '' },
   entity: { label: 'table', sub: 'id uuid PK\nname text' }, lane: { label: 'Actor' },
+  screen: { label: 'Screen', sub: 'Header\nList of items\n[ Primary button ]' }, phone: { label: 'Mobile', sub: 'Title\nContent\n[ Button ]' },
+  action: { label: 'Tap / click' },
 }
 const CONTAINERS = ['zone', 'lane']
+// shapes whose sub is a list, one per line
+const LINES: Record<string, string> = { entity: 'Fields, one per line', screen: 'What’s on it, one per line', phone: 'What’s on it, one per line' }
 const NO_TEXT = ['initial', 'final']
 
 // Shapes CSS borders can't draw: stretched SVG outline behind the content.
@@ -103,7 +110,7 @@ function EditForm({ id, data, done, next }: { id: string; data: NData; done: () 
           commit(e) // Tab: keep typing the next step
           next()
         }} />
-      <textarea placeholder={data.shape === 'entity' ? 'Fields, one per line' : 'Subtitle (optional)'} rows={data.shape === 'entity' ? 4 : 1}
+      <textarea placeholder={LINES[data.shape] ?? 'Subtitle (optional)'} rows={LINES[data.shape] ? 4 : 1}
         value={v.sub} onChange={(e) => setV({ ...v, sub: e.target.value })} />
       <input placeholder="Tag (optional)" value={v.tag} onChange={(e) => setV({ ...v, tag: e.target.value })} />
       <button type="submit">OK</button>
@@ -171,15 +178,20 @@ export function layout(d: Diagram): Diagram {
   for (let i = 0; i < queue.length; i++)
     for (const e of d.edges)
       if (e.from === queue[i] && !level.has(e.to)) { level.set(e.to, level.get(queue[i])! + 1); queue.push(e.to) }
-  const rows = new Map<number, number>()
+  // columns 240 apart and rows 120, more where a node is bigger (screens, tables)
+  const size = (n: Diagram['nodes'][number]) => [n.w ?? SIZE[n.shape]?.[0] ?? 160, n.h ?? SIZE[n.shape]?.[1] ?? 56]
+  const widest = new Map<number, number>()
+  for (const n of inner) if (n.x == null || n.y == null) widest.set(level.get(n.id) ?? 0, Math.max(widest.get(level.get(n.id) ?? 0) ?? 0, size(n)[0]))
+  const colX = (l: number) => Array.from({ length: l }, (_, i) => Math.max(240, (widest.get(i) ?? 0) + 80)).reduce((a, b) => a + b, 0)
+  const nextY = new Map<number, number>()
   return {
     ...d,
     nodes: d.nodes.map((n) => {
       if (n.x != null && n.y != null) return n
       const l = level.get(n.id) ?? 0
-      const r = rows.get(l) ?? 0
-      rows.set(l, r + 1)
-      return { ...n, x: l * 240, y: r * 120 }
+      const y = nextY.get(l) ?? 0
+      nextY.set(l, y + Math.max(120, size(n)[1] + 40))
+      return { ...n, x: colX(l), y }
     }),
   }
 }

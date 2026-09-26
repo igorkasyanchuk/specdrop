@@ -98,7 +98,7 @@ async function mentionItems(editor: Editor, taskId: string, q: string) {
 const diagramItems = (editor: Editor) => Object.entries(KINDS).map(([kind, k]) => ({
   title: `${k.title} diagram`,
   subtext: 'Boxes and arrows',
-  aliases: ['diagram', 'draw', kind],
+  aliases: ['diagram', 'draw', kind, ...(k.aliases ?? [])],
   group: 'Diagrams',
   icon: <span className="slash-icon">◇</span>,
   onItemClick: () => { openOnMount.add(insertOrUpdateBlockForSlashMenu(editor, { type: 'diagram', props: { kind } }).id) },

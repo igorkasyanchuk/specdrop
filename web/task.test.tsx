@@ -194,6 +194,9 @@ describe('TaskPage owner', () => {
     expect(prev.getAttribute('href')).toBe('/t/t0')
     expect(prev.getAttribute('title')).toBe('previous draft or in-progress: Newer')
     expect(screen.getByRole('link', { name: 'next: Untitled' }).getAttribute('href')).toBe('/t/t2')
+    // marked done here: gone at once, before the next poll brings nav: null
+    fireEvent.change(r.container.querySelector('select.status-select')!, { target: { value: 'done' } })
+    expect(screen.queryByRole('link', { name: /^(previous|next):/ })).toBeNull()
     r.unmount()
     payload.nav = null
     await open()
