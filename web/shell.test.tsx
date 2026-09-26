@@ -57,6 +57,43 @@ describe('Shell', () => {
     document.body.removeEventListener('keydown', inner)
   })
 
+  it('single keys: ? lists them, j / k step through a list, page keys; not while typing, with a modifier or in a dialog', async () => {
+    const n = vi.fn()
+    render(<MeContext.Provider value={me}><Shell keys={{ n }}>
+      <ul className="task-list"><li><a className="task-title" href="/t/a">A</a><button>copy A</button></li><li><a className="task-title" href="/t/b">B</a></li></ul>
+      <input aria-label="field" />
+    </Shell></MeContext.Provider>)
+    const key = (key: string, target: Element = document.body, extra = {}) => act(async () => { fireEvent.keyDown(target, { key, ...extra }) })
+    const at = () => document.activeElement!.textContent
+    for (const [k, want] of [['j', 'A'], ['j', 'B'], ['j', 'B'], ['k', 'A'], ['k', 'A']]) { await key(k); expect(at(), k).toBe(want) }
+    screen.getByText('copy A').focus() // from a row's button: the next row
+    await key('j')
+    expect(at()).toBe('B')
+    await key('n')
+    await key('n', screen.getByLabelText('field'))
+    await key('n', document.body, { metaKey: true })
+    await key('n', document.body, { repeat: true })
+    await key('x')
+    expect(n).toHaveBeenCalledTimes(1)
+    await key('?')
+    const dlg = screen.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    expect(dlg.textContent).toContain('copy prompt for ai')
+    await key('n')
+    expect(n).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText('close'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('j with no list does nothing; logged out, no single keys', async () => {
+    const r = shell()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'j' }) })
+    expect(document.activeElement).toBe(document.body)
+    r.unmount()
+    shell(null)
+    await act(async () => { fireEvent.keyDown(document.body, { key: '?' }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('search button opens, Esc closes', async () => {
     shell()
     await act(async () => { fireEvent.click(screen.getByTitle('Search (⌘K)')) })

@@ -5,15 +5,15 @@ import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView, DiagramViewer } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
-import { api, aiPrompt, copy, duration, fmtDate, fmtTime, shareLink } from './api.ts'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, useAutosave, useLightbox, useVoice } from './ui.tsx'
+import { api, aiPrompt, copy, duplicateTask, duration, fmtDate, fmtTime, shareLink } from './api.ts'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, Popover, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 import { MindmapItem, Picks } from './mindmap.tsx'
 import type { Pick } from './mindmap.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = {
-  id: string; status: string; summary: string; created_at: string; finished_at: string | null; stale?: boolean
+  id: string; status: string; summary: string; created_at: string; finished_at: string | null; last_activity_at?: string | null; stale?: boolean
   agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
@@ -51,6 +51,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
   const [refresh, setRefresh] = useState(0) // bumped after an answer or "mark failed" to reload at once
   const [confirm, setConfirm] = useState<'archive' | 'rerun' | 'prompt' | 'promote' | null>(null)
+  const [copying, setCopying] = useState(false)
   const [picks, setPicks] = useState<Map<string, Pick>>(() => new Map())
   const pickCtx = useMemo(() => ({
     has: (k: string) => picks.has(k),
@@ -111,15 +112,22 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const rework = brainstorm && owner && !share
   const noun = template ? 'template' : brainstorm ? 'brainstorm' : 'task'
   const title = task.title || `Untitled ${noun}`
+  const duplicate = () => { setCopying(true); duplicateTask(id).catch(() => setCopying(false)) }
+  // the spec alone as a .md file (repo docs, other tools): no API section, no write keys
+  const mdFile = `${title.replace(/[\\/:*?"<>|]+/g, '_')}.md`
   const crumbs = template
     ? [{ label: 'templates', href: '/templates' }, { label: title }]
     : project ? [{ label: project.title || 'Untitled project', href: `/p/${project.id}${brainstorm ? '#brainstorms' : ''}` }, { label: title }] : []
   return (
-    <Shell crumbs={crumbs} actions={<>
+    <Shell crumbs={crumbs} keys={owner && !template && !share ? { c: () => copy(aiPrompt(id)) } : undefined} actions={<>
       {owner && <SaveState state={state} />}
       {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} onClick={() => saveSplit(-split || 50)}
         title={cols ? 'Input above output' : 'Input and output side by side (this task)'}>columns</button>}
       {!template && !share && getDebug() && <button className="lock" title="Debug mode (profile): what the agent receives" onClick={() => setConfirm('prompt')}>prompt</button>}
+      {!share && <Popover label="⋯" title="More">
+        <a href={`/api/tasks/${id}/md?plain=1`} download={mdFile} title="The spec alone, for repo docs or other tools">download .md</a>
+        {owner && !template && <button disabled={copying} onClick={duplicate} title="A new draft with this spec and its files, without the runs">duplicate</button>}
+      </Popover>}
       {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
       {template && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project
@@ -191,7 +199,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         <Picks.Provider value={rework ? pickCtx : null}>
         {runs.length === 0
           ? <div className="empty">no runs yet{!share && task.status === 'draft' && ' — copy the prompt for ai above and give it to your agent'}</div>
-          : [...runs].reverse().map((r) => <RunView key={r.id} run={r} taskId={id} owner={owner && !share} rework={rework} onChange={() => setRefresh((n) => n + 1)} />)}
+          : [...runs].reverse().map((r) => <RunView key={r.id} run={r} taskId={id} shareId={share ? id : task.share_id} owner={owner && !share} rework={rework} onChange={() => setRefresh((n) => n + 1)} />)}
         </Picks.Provider>
         {outputLightbox}
       </section>}
@@ -288,7 +296,9 @@ const LockIcon = ({ open }: { open: boolean }) => (
   </svg>
 )
 
-function RunView({ run, taskId, owner, rework = false, onChange }: { run: Run; taskId: string; owner: boolean; rework?: boolean; onChange: () => void }) {
+function RunView({ run, taskId, shareId, owner, rework = false, onChange }: {
+  run: Run; taskId: string; shareId?: string; owner: boolean; rework?: boolean; onChange: () => void
+}) {
   const [busy, setBusy] = useState(false)
   const [commenting, setCommenting] = useState(false)
   const live = ['in_progress', 'waiting'].includes(run.status)
@@ -305,14 +315,17 @@ function RunView({ run, taskId, owner, rework = false, onChange }: { run: Run; t
     str(run.agent), str(run.model), run.finished_at && duration(Date.parse(run.finished_at) - Date.parse(run.created_at)),
     tokens != null ? `${tokens.toLocaleString()} tokens${split && ` (${split})`}` : split, cost != null && `$${cost.toFixed(2)}`,
   ].filter(Boolean).join(' · ')
+  const md = runMarkdown(run, taskId, shareId)
   return (
     <article className="run">
       <header>
         <span className="run-id">run {run.id.slice(0, 7)}</span>
         <Status value={run.stale ? 'stale' : run.status} />
+        {live && <RunClock run={run} />}
         {run.stale && owner && <button disabled={busy} onClick={fail} title="No output from the agent for a while: it probably stopped">mark failed</button>}
         {running && !commenting && <button onClick={() => setCommenting(true)} title="Add something while the agent works: it gets it with its next update">comment</button>}
         <span className="grow" />
+        {md && <CopyButton label="copy md" title="Summary, links and write-ups as Markdown (for a PR description or Slack)" text={md} />}
         <span className="mono muted">{fmtDate(run.created_at)}{run.finished_at && ` → ${fmtDate(run.finished_at)}`}</span>
       </header>
       {metrics && <p className="run-metrics">{metrics}</p>}
@@ -339,6 +352,35 @@ function RunView({ run, taskId, owner, rework = false, onChange }: { run: Run; t
       </div>
     </article>
   )
+}
+
+// a live run: how long it has run and since the agent's last word; amber once it is quiet for 15 minutes (stale at 60)
+const QUIET_MS = 15 * 60e3
+function RunClock({ run }: { run: Run }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  const ago = (iso: string) => Math.max(0, now - Date.parse(iso))
+  const quiet = ago(str(run.last_activity_at) || run.created_at)
+  return (
+    <span className={`run-clock${run.status === 'in_progress' && quiet > QUIET_MS ? ' idle' : ''}`}>
+      running {duration(ago(run.created_at))} · last update {duration(quiet)} ago
+    </span>
+  )
+}
+
+// a run as Markdown for a PR description or Slack: summary, links and write-ups; images and files as links, no logs.
+// The task id is a write key, so this task's links go through its share id (like the share page)
+function runMarkdown(run: Run, taskId: string, shareId?: string) {
+  const abs = (u: unknown) => (str(u).startsWith('/') ? `${location.origin}${str(u)}` : str(u))
+  const link = (label: unknown, url: unknown) => `[${str(label).replace(/[[\]]/g, '\\$&') || abs(url)}](${abs(url)})`
+  const items = run.items.filter((it) => it.kind === 'link').map((it) => `- ${link(it.data?.title, it.data?.url)}`)
+  const parts = [str(run.summary), items.join('\n')]
+  for (const { kind, data } of run.items) {
+    if (kind === 'markdown') parts.push(str(data?.text))
+    else if (['image', 'video', 'file'].includes(kind)) parts.push(link(data?.caption || data?.name || kind, data?.url))
+  }
+  const md = parts.map((p) => p.trim()).filter(Boolean).join('\n\n')
+  return shareId && shareId !== taskId ? md.replaceAll(`/t/${taskId}`, `/s/${shareId}`).replaceAll(taskId, shareId) : md
 }
 
 // what a pick is called in the picks list and the new task's default title

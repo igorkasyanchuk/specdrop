@@ -1,23 +1,34 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api.ts'
-import { Logo, Popover, chime, fullName, getQuick, notify } from './ui.tsx'
+import { Logo, Modal, Popover, chime, fullName, getQuick, notify } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
 export const MeContext = createContext<Me>(null)
 export type Crumb = { label: string; href?: string }
 
-// Page frame: logo + breadcrumbs, page actions, account menu, ⌘K search.
+// Page frame: logo + breadcrumbs, page actions, account menu, ⌘K search, keyboard shortcuts (? lists them).
+// keys: the page's own single-key shortcuts (n on a project, c on a task)
 // Phones (styles.css): logo, crumbs, search and account on one line; the quick access bar and page actions on the next.
-export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; actions?: ReactNode; children: ReactNode }) {
+export function Shell({ crumbs = [], actions, keys, children }: { crumbs?: Crumb[]; actions?: ReactNode; keys?: Record<string, () => void>; children: ReactNode }) {
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
+  const [help, setHelp] = useState(false)
   const active = useActive(!!me)
+  const pageKeys = useRef(keys)
+  pageKeys.current = keys
 
   useEffect(() => {
     if (!me) return
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setSearch((s) => !s) }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setSearch((s) => !s); return }
+      // single keys: not while typing (fields, the editor) or with a dialog open
+      const el = e.target as HTMLElement
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || document.querySelector('dialog[open]')) return
+      const run = e.key === '?' ? () => setHelp(true) : e.key === 'j' || e.key === 'k' ? () => stepRow(e.key === 'j' ? 1 : -1) : pageKeys.current?.[e.key]
+      if (!run) return
+      e.preventDefault()
+      run()
     }
     addEventListener('keydown', onKey, true) // capture: beats the editor's own ⌘K
     return () => removeEventListener('keydown', onKey, true)
@@ -59,7 +70,27 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
       </nav>
       {children}
       {search && <SearchPalette onClose={() => setSearch(false)} />}
+      {help && <Shortcuts onClose={() => setHelp(false)} />}
     </main>
+  )
+}
+
+// j / k: focus the next / previous row of the page's list (Enter opens it), from the row that has the focus
+function stepRow(by: number) {
+  const rows = [...document.querySelectorAll<HTMLElement>('.task-list a.task-title')]
+  const i = rows.findIndex((r) => r.parentElement!.contains(document.activeElement))
+  rows[i < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, i + by))]?.focus()
+}
+
+const SHORTCUTS = [['⌘K', 'search'], ['n', 'new task (project page)'], ['c', 'copy prompt for ai (task page)'],
+  ['j / k', 'next / previous row in a list, ↵ opens it'], ['?', 'this list']] as const
+function Shortcuts({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal label="Keyboard shortcuts" onClose={onClose} outside>
+      <p className="confirm-title plain">keyboard shortcuts</p>
+      <dl className="shortcuts">{SHORTCUTS.map(([k, what]) => <Fragment key={k}><dt><kbd>{k}</kbd></dt><dd>{what}</dd></Fragment>)}</dl>
+      <div className="confirm-actions"><button className="primary" autoFocus onClick={onClose}>close</button></div>
+    </Modal>
   )
 }
 

@@ -230,6 +230,52 @@ describe('ProjectPage', () => {
     expect(screen.queryByRole('dialog', { name: 'New task' })).toBeNull()
   })
 
+  it('duplicate a row, n for a new task or brainstorm, archive every done one after asking', async () => {
+    const t = (id: string, status: string, brainstorm = 0) => ({ id, title: id, status, brainstorm, updated_at: when })
+    routes['GET /api/projects/p1?q='] = data([t('d1', 'done'), t('d2', 'done'), t('r1', 'draft'), t('b1', 'done', 1)])
+    routes['GET /api/projects/p1?q=zz'] = data([t('d1', 'done')])
+    routes['GET /api/templates'] = []
+    routes['POST /api/projects/p1/tasks'] = { id: 'n1' }
+    await mount(<ProjectPage id="p1" />)
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'n' }) })
+    screen.getByRole('dialog', { name: 'New task' })
+    fireEvent.click(screen.getByText('cancel'))
+
+    await act(async () => { fireEvent.click(screen.getByText('archive done (2)')) })
+    screen.getByText('archive 2 done tasks?')
+    await act(async () => { fireEvent.click(within(document.querySelector('dialog')!).getByText('archive')) })
+    expect(called('POST /api/projects/p1/archive-done')[0].body).toEqual({ brainstorm: false })
+    expect(screen.queryByText('archive done (2)')).toBeNull()
+    expect(screen.queryByText('d1')).toBeNull() // archived: behind their filter
+
+    fireEvent.change(screen.getByPlaceholderText('grep tasks…'), { target: { value: 'zz' } })
+    await tick(250)
+    expect(screen.queryByText(/archive done/)).toBeNull() // a search would undercount what the server archives
+
+    fireEvent.change(screen.getByPlaceholderText('grep tasks…'), { target: { value: '' } })
+    await tick()
+    fireEvent.click(screen.getByRole('tab', { name: /brainstorms/ }))
+    await act(async () => { fireEvent.click(screen.getByText('archive done (1)')) })
+    screen.getByText('archive 1 done brainstorm?')
+    await act(async () => { fireEvent.click(within(document.querySelector('dialog')!).getByText('archive')) })
+    expect(called('POST /api/projects/p1/archive-done')[1].body).toEqual({ brainstorm: true })
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'n' }) })
+    expect(called('POST /api/projects/p1/tasks')[0].body).toEqual({ brainstorm: true })
+    expect(loc.href).toBe('/t/n1')
+  })
+
+  it('duplicate opens the copy; a failed one re-enables the buttons', async () => {
+    routes['GET /api/projects/p1?q='] = data()
+    routes['POST /api/tasks/t2/duplicate'] = new Fail(409, 'full')
+    routes['POST /api/tasks/t1/duplicate'] = { id: 'c1' }
+    await mount(<ProjectPage id="p1" />)
+    await act(async () => { fireEvent.click(screen.getAllByText('duplicate')[1]) })
+    expect(loc.href).toBe('')
+    expect((screen.getAllByText('duplicate')[0] as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => { fireEvent.click(screen.getAllByText('duplicate')[0]) })
+    expect(loc.href).toBe('/t/c1')
+  })
+
   it('untitled, no description', async () => {
     routes['GET /api/projects/p1?q='] = { project: { id: 'p1', title: '', description: '' }, tasks: [] }
     const r = await mount(<ProjectPage id="p1" />)

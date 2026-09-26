@@ -25,6 +25,12 @@ export async function createTask(projectId: string, template?: string) {
   location.href = `/t/${id}`
 }
 
+// a new draft with a task's spec and files, without its runs; opens it
+export async function duplicateTask(id: string) {
+  const { id: copy } = await api<{ id: string }>(`/api/tasks/${id}/duplicate`, { method: 'POST' })
+  location.href = `/t/${copy}`
+}
+
 export const installCommand = () => `curl -fsSL ${location.origin}/install.sh | sh`
 export const taskLink = (id: string) => `${location.origin}/t/${id}`
 export const shareLink = (shareId: string) => `${location.origin}/s/${shareId}`

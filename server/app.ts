@@ -8,7 +8,7 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
-import { markdownToBlocks, normalizeDiagram, normalizeMindmap, taskToMarkdown } from './markdown.ts'
+import { blocksToMarkdown, markdownToBlocks, normalizeDiagram, normalizeMindmap, taskToMarkdown } from './markdown.ts'
 import type { Block, MindNode } from './markdown.ts'
 import {
   DATA_DIR, STALE_SQL, UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, staleCutoff, verifyPassword,
@@ -422,6 +422,15 @@ app.get('/api/projects/:id/stats', auth, (c) => {
   })
 })
 
+// the project page's "archive done": every done task (brainstorm: true, every done brainstorm) leaves the list; nothing is deleted
+app.post('/api/projects/:id/archive-done', auth, async (c) => {
+  const p = owned<any>(c, 'projects', c.req.param('id')!)
+  const body = await c.req.json<{ brainstorm?: unknown }>().catch(() => null)
+  const info = db.prepare(`update tasks set status = 'archived', updated_at = ? where project_id = ? and status = 'done' and brainstorm = ?`)
+    .run(now(), p.id, Number(body?.brainstorm === true))
+  return c.json({ archived: info.changes })
+})
+
 app.delete('/api/projects/:id', auth, (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
   removeUploads((db.prepare('select id from tasks where project_id = ?').all(p.id) as { id: string }[]).map((t) => t.id))
@@ -489,20 +498,26 @@ app.post('/api/templates', auth, (c) => {
 
 // ---------- search (⌘K): your projects, tasks, templates; recent first when q is empty ----------
 // recent=<ids>: the tasks last visited in this browser, listed first in that order
+// a task matches by title or by words in its spec (text runs only, not block JSON keys like type); title hits rank first
+// ponytail: json_tree scans every spec on each search; an FTS5 table when it gets slow
 app.get('/api/search', auth, (c) => {
-  const q = `%${(c.req.query('q') ?? '').trim()}%`
+  const text = (c.req.query('q') ?? '').trim()
+  const q = `%${text}%`
   const uid = me(c).id
+  // json_valid first: one malformed spec would make json_tree fail the whole search
+  const match = `(t.title like ?${text ? ` or (json_valid(t.input) and exists(select 1 from json_tree(t.input) where key = 'text' and type = 'text' and value like ?))` : ''})`
+  const mq = text ? [q, q] : [q]
   const ids = (c.req.query('recent') ?? '').split(',').filter(Boolean).slice(0, 3)
   const one = db.prepare(`select t.id, t.title, p.title as sub, case t.brainstorm when 1 then 'brainstorm' else 'task' end as type, t.status, 1 as recent
-    from tasks t join projects p on p.id = t.project_id where t.id = ? and t.user_id = ? and t.template = 0 and t.title like ?`)
-  const recent = ids.map((id) => one.get(id, uid, q)).filter(Boolean) as { id: string }[]
+    from tasks t join projects p on p.id = t.project_id where t.id = ? and t.user_id = ? and t.template = 0 and ${match}`)
+  const recent = ids.map((id) => one.get(id, uid, ...mq)).filter(Boolean) as { id: string }[]
   const projects = db.prepare(`select id, title, description as sub, 'project' as type, case archived when 1 then 'archived' end as status from projects
     where user_id = ? and (title like ? or description like ?) order by updated_at desc limit 6`).all(uid, q, q)
   const tasks = db.prepare(`select t.id, t.title, p.title as sub,
     case when t.template = 1 then 'template' when t.brainstorm = 1 then 'brainstorm' else 'task' end as type,
     case t.template when 1 then null else t.status end as status
     from tasks t left join projects p on p.id = t.project_id
-    where t.user_id = ? and t.title like ? order by t.updated_at desc limit 12`).all(uid, q) as { id: string }[]
+    where t.user_id = ? and ${match} order by t.title like ? desc, t.updated_at desc limit 12`).all(uid, ...mq, q) as { id: string }[]
   return c.json([...recent, ...projects, ...tasks.filter((t) => !recent.some((r) => r.id === t.id))])
 })
 
@@ -551,6 +566,23 @@ app.post('/api/tasks/:id/snippets', auth, async (c) => {
   return c.json({ blocks })
 })
 
+// the upload dirs of task `from` that a spec (JSON) links to: they go along when the spec is copied into another task
+const specDirs = (spec: string, from: string) => [...new Set([...spec.matchAll(new RegExp(`/files/${from}/([\\w-]+)/`, 'g'))].map((m) => m[1]))]
+  .map((d) => path.join(UPLOADS, from, d)).filter((d) => fs.existsSync(d))
+const copyDirs = (dirs: string[], to: string) => { for (const d of dirs) fs.cpSync(d, path.join(UPLOADS, to, path.basename(d)), { recursive: true }) }
+
+// a fresh draft from one of your tasks: its title + " (copy)", spec and the files the spec shows; no runs
+app.post('/api/tasks/:id/duplicate', auth, (c) => {
+  const t = owned<any>(c, 'tasks', c.req.param('id')!)
+  if (!t.project_id) return c.json({ error: 'Templates have no project' }, 400)
+  const id = randomUUID()
+  insertTask(id, me(c).id, t.project_id, `${t.title || `Untitled ${t.brainstorm ? 'brainstorm' : 'task'}`} (copy)`,
+    t.input.replaceAll(`/files/${t.id}/`, `/files/${id}/`), { brainstorm: !!t.brainstorm, makes_tasks: !!t.makes_tasks })
+  // files after the row: a dir without its task is swept on boot (db.ts)
+  copyDirs(specDirs(t.input, t.id), id)
+  return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
+})
+
 app.delete('/api/tasks/:id', auth, (c) => {
   const t = owned<any>(c, 'tasks', c.req.param('id')!)
   db.prepare('delete from tasks where id = ?').run(t.id)
@@ -596,6 +628,16 @@ app.get('/api/tasks/:id', async (c) => {
 const shareTaskId = (sid: string) =>
   (db.prepare('select id from tasks where share_id = ? and template = 0').get(sid) as { id: string } | undefined)?.id
 const TASK_LINK = /(\/t\/|\/api\/tasks\/|\/files\/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+// @mentions → plain `@title` text; the mentioned ids go into `mentioned`
+const unmention = <T>(x: T, mentioned: string[] = []): T => JSON.parse(JSON.stringify(x), (_, v) => {
+  if (v?.type !== 'mention') return v
+  if (v.props?.id) mentioned.push(String(v.props.id))
+  return { type: 'text', text: `@${v.props?.title ?? ''}`, styles: {} }
+})
+// text for someone without the write key (share page, its link preview, the plain .md): this task's id becomes the share
+// id, links to any task and the ids of the tasks it mentions are blanked
+const scrubIds = (text: string, id: string, sid: string, mentioned: string[]) =>
+  mentioned.reduce((s, m) => s.replaceAll(m, 'hidden'), text.replaceAll(`/t/${id}`, `/s/${sid}`).replaceAll(id, sid).replace(TASK_LINK, '$1hidden'))
 app.get('/api/share/:sid', (c) => {
   const id = shareTaskId(c.req.param('sid')!)
   const t = id && getTask(id)
@@ -605,17 +647,10 @@ app.get('/api/share/:sid', (c) => {
   const runs = getRuns(t.id).map(({ agent, model, tokens, cost, input_tokens, output_tokens, ...r }) => r)
   // mentions sit in the spec and in the owner's mind map notes; other item data is the agent's, shown as it is
   const mentioned: string[] = []
-  const unmention = <T>(x: T): T => JSON.parse(JSON.stringify(x), (_, v) => {
-    if (v?.type !== 'mention') return v
-    if (v.props?.id) mentioned.push(String(v.props.id))
-    return { type: 'text', text: `@${v.props?.title ?? ''}`, styles: {} }
-  })
-  pub.input = unmention(t.input)
-  const items = (r: (typeof runs)[number]) => r.items.map((i) => (i.kind === 'mindmap' ? { ...i, data: unmention(i.data) } : i))
-  let body = JSON.stringify({ task: pub, runs: runs.map((r) => ({ ...r, items: items(r) })), owner: false, project: null })
-    .replaceAll(`/t/${t.id}`, `/s/${share_id}`).replaceAll(t.id, share_id!).replace(TASK_LINK, '$1hidden')
-  for (const m of mentioned) body = body.replaceAll(m, 'hidden')
-  return c.json(JSON.parse(body))
+  pub.input = unmention(t.input, mentioned)
+  const items = (r: (typeof runs)[number]) => r.items.map((i) => (i.kind === 'mindmap' ? { ...i, data: unmention(i.data, mentioned) } : i))
+  const body = JSON.stringify({ task: pub, runs: runs.map((r) => ({ ...r, items: items(r) })), owner: false, project: null })
+  return c.json(JSON.parse(scrubIds(body, t.id, share_id!, mentioned)))
 })
 
 const agentContext = (projectId: string | null) =>
@@ -624,7 +659,16 @@ const markdown = (c: Context, t: NonNullable<ReturnType<typeof getTask>>) => {
   c.header('content-type', 'text/markdown; charset=utf-8')
   return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c), agentContext(t.project_id), childTasks(t.id)))
 }
-app.get('/api/tasks/:id/md', async (c) => markdown(c, await task(c)))
+// ?plain=1: only the spec, as a file for repo docs or other tools: no API section and no write keys (scrubbed like a
+// share: mentions become text, this task's files go through its share id). Templates have no share id and no key to hide
+app.get('/api/tasks/:id/md', async (c) => {
+  const t = await task(c)
+  if (c.req.query('plain') !== '1') return markdown(c, t)
+  const mentioned: string[] = []
+  const md = `# ${t.title || 'Untitled task'}\n\n${blocksToMarkdown(unmention(t.input, mentioned), baseUrl(c))}\n`
+  c.header('content-type', 'text/markdown; charset=utf-8')
+  return c.body(t.share_id ? scrubIds(md, t.id, t.share_id, mentioned) : md)
+})
 
 app.post('/api/tasks/:id/files', async (c) => {
   const t = await task(c)
@@ -934,14 +978,13 @@ app.post('/api/tasks/:id/promote', auth, async (c) => {
   }
   // no MAX_TASK_BLOCKS: like the owner's own edits, only this owner's items go in
   let spec = JSON.stringify(blocks)
-  const dirs = [...new Set([...spec.matchAll(new RegExp(`/files/${t.id}/([\\w-]+)/`, 'g'))].map((m) => m[1]))]
-    .map((d) => path.join(UPLOADS, t.id, d)).filter((d) => fs.existsSync(d))
+  const dirs = specDirs(spec, t.id)
   if (dirs.reduce((n, d) => n + dirSize(d), 0) + pages.reduce((n, p) => n + Buffer.byteLength(p.html), 0) > MAX_TASK)
     return c.json({ error: 'Task storage quota exceeded' }, 413)
   spec = spec.replaceAll(`/files/${t.id}/`, `/files/${id}/`)
   insertTask(id, me(c).id, t.project_id, (typeof body.title === 'string' && body.title.trim().slice(0, 200)) || title.slice(0, 200) || t.title, spec, { parent: t.id })
   // files after the row: a dir without its task is swept on boot (db.ts)
-  for (const d of dirs) fs.cpSync(d, path.join(UPLOADS, id, path.basename(d)), { recursive: true })
+  copyDirs(dirs, id)
   for (const p of pages) {
     fs.mkdirSync(path.join(UPLOADS, id, p.dir), { recursive: true })
     fs.writeFileSync(path.join(UPLOADS, id, p.dir, p.name), p.html)
@@ -1029,11 +1072,31 @@ app.all('/assets/*', (c) => { c.header('cache-control', 'no-store'); return c.te
 app.get('*', (c) => {
   const p = c.req.path
   const m = p.match(/^\/(t|s|templates|p)\/([\w-]+)$/) ?? p.match(/^\/(p)\/([\w-]+)\/settings$/)
+  // a share page carries its link preview; '' is no such share
+  const meta = m?.[1] === 's' ? shareMeta(m[2]) : ''
   const exists = (kind: string, id: string) => kind === 'p'
     ? !!db.prepare('select 1 from projects where id = ?').get(id)
-    : kind === 's' ? !!shareTaskId(id) : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
+    : kind === 's' ? !!meta : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
   const found = ['/', '/login', '/templates', '/admin', '/docs', '/archived', '/profile'].includes(p) || (m && exists(m[1], m[2]))
-  const html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html>'
+  let html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html><head></head>'
+  if (meta) html = html.replace('</head>', `${meta}</head>`)
   c.header('cache-control', 'no-cache')
   return c.html(html, found ? 200 : 404)
 })
+
+// A share link unfurls in Slack or Telegram with the title, status and last run summary. Share pages only: a /t/ page
+// would hand the unfurler (and whoever reads its cache) a write key. Scrubbed like /api/share: the summary is the agent's text.
+const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+// '' when sid is no task's share link. ponytail: only the spec's mentions are blanked, not those in mind map notes (/api/share does both)
+function shareMeta(sid: string) {
+  const t = db.prepare('select id, title, status, input from tasks where share_id = ? and template = 0').get(sid) as
+    { id: string; title: string; status: string; input: string } | undefined
+  if (!t) return ''
+  const run = db.prepare('select summary from runs where task_id = ? order by created_at desc limit 1').get(t.id) as { summary: string } | undefined
+  const mentioned: string[] = []
+  try { unmention(JSON.parse(t.input), mentioned) } catch {}
+  const scrub = (s: string) => esc(scrubIds(s, t.id, sid, mentioned).slice(0, 300))
+  const about = [t.status.replace('_', ' '), run?.summary].filter(Boolean).join(' · ')
+  return `<meta property="og:title" content="${scrub(t.title || 'Untitled task')}" />\n  <meta property="og:description" content="${scrub(about)}" />\n  ` +
+    '<meta property="og:site_name" content="specdrop" />\n'
+}

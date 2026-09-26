@@ -36,6 +36,7 @@ beforeEach(() => {
   url = '/api/tasks/t1'
   fetch = vi.fn(async (u: string, init?: RequestInit) => {
     if (init?.method === 'PUT' || init?.method === 'DELETE') return { ok: true, status: 200, json: async () => ({}) }
+    if (u.endsWith('/duplicate')) return writeFails ? { ok: false, status: 404, statusText: 'x', json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ id: 'd1' }) }
     if (u.endsWith('/promote')) return writeFails ? { ok: false, status: 404, statusText: 'x', json: async () => ({ error: 'Item not found' }) } : { ok: true, status: 200, json: async () => ({ id: 'n1' }) }
     if (init?.method === 'PATCH' || init?.method === 'POST')
       return writeFails ? { ok: false, status: 400, statusText: 'x', json: async () => ({ error: 'text required' }) } : { ok: true, status: 200, json: async () => ({ ok: true }) }
@@ -873,5 +874,88 @@ describe('creates tasks', () => {
     expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
     expect(screen.queryByText(/^creates tasks ·/)).toBeNull()
     expect(b.container.querySelector('.made-tasks')).toBeNull()
+  })
+})
+
+describe('run clock, copy md, duplicate, .md, c', () => {
+  const run = (over: object) => ({ id: 'run0001', status: 'in_progress', summary: '', created_at: when, finished_at: null, items: [], ...over })
+  const clock = () => document.querySelector('.run-clock')
+
+  it('a live run ticks how long it runs and since its last update; amber after 15 quiet minutes, not while it waits on you', async () => {
+    vi.setSystemTime(Date.parse(when) + 12 * 60e3)
+    payload.runs = [run({ last_activity_at: '2026-01-02T03:15:20Z' })]
+    await open()
+    expect(clock()!.textContent).toBe('running 12m 0s · last update 40s ago')
+    await tick(1000)
+    expect(clock()!.textContent).toBe('running 12m 1s · last update 41s ago')
+    expect(clock()!.classList.contains('idle')).toBe(false)
+    payload.runs = [run({ last_activity_at: null })] // runs from before the column: since the start
+    vi.setSystemTime(Date.parse(when) + 16 * 60e3)
+    await tick(5000)
+    expect(clock()!.textContent).toBe('running 16m 5s · last update 16m 5s ago')
+    expect(clock()!.classList.contains('idle')).toBe(true)
+    payload.runs = [run({ status: 'waiting' })]
+    await tick(5000)
+    expect(clock()!.classList.contains('idle')).toBe(false)
+    payload.runs = [run({ status: 'done', finished_at: when })]
+    await tick(5000)
+    expect(clock()).toBeNull()
+  })
+
+  it('copy md: summary, links, write-ups, files as links through the share id; no logs', async () => {
+    const it = (id: number, kind: string, data: object) => ({ id, kind, data, created_at: when })
+    payload.runs = [run({ status: 'done', summary: 'Added CSV export', items: [it(1, 'log', { text: 'cloning' }),
+      it(2, 'markdown', { text: '## Result\nsee /t/t1 and /files/t1/a/x.txt' }), it(3, 'image', { url: '/files/t1/b/shot.png', name: 'shot.png', caption: 'Login [new]' }),
+      it(4, 'link', { url: 'https://github.com/o/r/pull/1', title: 'PR' }), it(5, 'file', { url: '/files/t1/c/out.zip', name: 'out.zip', size: 10 }),
+      it(6, 'html', { html: '<p>x', title: 'mock' }), it(7, 'link', { url: 'https://x.dev/' })] }), run({ id: 'run0002', items: [it(8, 'log', { text: 'only logs' })] })]
+    await open()
+    expect(screen.getAllByText('copy md')).toHaveLength(1) // a run with only logs has nothing to copy
+    await act(async () => { fireEvent.click(screen.getByText('copy md')) })
+    const o = location.origin
+    expect(writeText).toHaveBeenLastCalledWith(`Added CSV export\n\n- [PR](https://github.com/o/r/pull/1)\n- [https://x.dev/](https://x.dev/)\n\n` +
+      `## Result\nsee /s/s1 and /files/s1/a/x.txt\n\n[Login \\[new\\]](${o}/files/s1/b/shot.png)\n\n[out.zip](${o}/files/s1/c/out.zip)`)
+  })
+
+  it('duplicate opens the copy; .md downloads the plain spec; c copies the prompt', async () => {
+    const loc = { href: '', origin: location.origin, pathname: '/t/t1' }
+    vi.stubGlobal('location', loc)
+    payload.task = { ...task, title: 'a/b: c?' }
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const md = screen.getByText('download .md')
+    expect(md.getAttribute('href')).toBe('/api/tasks/t1/md?plain=1')
+    expect(md.getAttribute('download')).toBe('a_b_ c_.md')
+    writeFails = true
+    await act(async () => { fireEvent.click(screen.getByText('duplicate')) })
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect((screen.getByText('duplicate') as HTMLButtonElement).disabled).toBe(false) // failed: try again
+    writeFails = false
+    await act(async () => { fireEvent.click(screen.getByText('duplicate')) })
+    expect(loc.href).toBe('/t/d1')
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'c' }) })
+    expect(writeText).toHaveBeenLastCalledWith(`Use the specdrop skill to do this task and report results back to it: ${loc.origin}/t/t1`)
+  })
+
+  it('viewers and share pages: no duplicate and no c; share pages no .md; templates no duplicate', async () => {
+    payload.owner = false
+    const r = await open()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    screen.getByText('download .md')
+    expect(screen.queryByText('duplicate')).toBeNull()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'c' }) })
+    expect(writeText).not.toHaveBeenCalled()
+    r.unmount()
+    url = '/api/share/s1'
+    payload = { task: { ...task, id: 's1', share_id: undefined }, runs: [], owner: false, project: null }
+    const s = render(<TaskPage id="s1" share />)
+    await tick()
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+    s.unmount()
+    url = '/api/tasks/t1'
+    payload = { task: { ...task, title: '' }, runs: [], owner: true, project: null }
+    await open(true)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(screen.getByText('download .md').getAttribute('download')).toBe('Untitled template.md')
+    expect(screen.queryByText('duplicate')).toBeNull()
   })
 })

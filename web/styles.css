@@ -17,6 +17,7 @@
   --zone-stroke: rgba(22, 24, 29, 0.16);
   --ok: #238a55;
   --bad: #c9362b;
+  --warn: #b7791f;
   --sans: 'Geist', system-ui, sans-serif;
   --mono: 'Geist Mono', 'JetBrains Mono', ui-monospace, monospace;
   color-scheme: light;
@@ -40,6 +41,7 @@
   --zone-stroke: rgba(232, 230, 225, 0.14);
   --ok: #5ee39a;
   --bad: #ff6b5e;
+  --warn: #f0b429;
   color-scheme: dark;
 }
 /* editor palettes (profile → theme) on top of the light/dark base; after popular Cursor / VS Code themes */
@@ -252,7 +254,8 @@ input, textarea { font: inherit; color: inherit; }
 .search-wrap { position: relative; }
 .list-tools { display: flex; align-items: flex-end; gap: 8px; }
 .list-tools .search-wrap { flex: 1; }
-.list-tools > .menu { margin-bottom: 4px; }
+.list-tools > .menu, .list-tools > .archive-done { margin-bottom: 4px; }
+.list-tools > .archive-done { height: 39px; font-size: 12px; white-space: nowrap; }
 .menu.filter > button { display: inline-flex; align-items: center; gap: 6px; height: 39px; padding: 0 12px; font-size: 12px; letter-spacing: 0; color: var(--soft); }
 .menu.filter.active > button { border-color: var(--accent); color: var(--accent); background: var(--accent-fill); }
 .filter .menu-pop { min-width: 180px; }
@@ -270,6 +273,8 @@ input, textarea { font: inherit; color: inherit; }
 .task-list li:hover { background: var(--surface); }
 .task-title { flex: 1; min-width: 200px; color: var(--ink); text-decoration: none; font-weight: 500; }
 .task-title:hover { color: var(--accent); }
+.task-title:focus-visible { outline: none; color: var(--accent); }
+.task-list li:has(> .task-title:focus-visible) { background: var(--surface); }
 /* the arrow always takes its room, so hovering a row never rewraps it */
 .task-title .name::after { content: ' →'; visibility: hidden; }
 .task-title:hover .name::after { visibility: visible; }
@@ -510,6 +515,8 @@ a.btn.primary:hover { background: var(--ink); border-color: var(--ink); color: v
 .run-body { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .run-summary { margin: 0; font-weight: 600; }
 .run > header button { padding: 2px 8px; font-size: 11px; }
+.run-clock { font: 11px var(--mono); color: var(--soft); }
+.run-clock.idle { color: var(--warn); }
 .run-metrics { margin: 0; padding: 6px 14px; font: 11px var(--mono); color: var(--soft); border-bottom: 1px dashed var(--line); }
 .question { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--soft); border-radius: 4px; }
 .question.open { border-left-color: var(--link); }
@@ -754,3 +761,5 @@ dialog.side-panel::backdrop { background: rgba(0, 0, 0, 0.35); }
 .side-panel .section-label { margin: 24px 0 8px; }
 .side-panel .editor-wrap { margin: 0 -24px; }
 .node-branches { margin: 0; padding-left: 18px; }
+.shortcuts { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 12px 0; font-size: 14px; }
+.shortcuts dt, .shortcuts dd { margin: 0; }

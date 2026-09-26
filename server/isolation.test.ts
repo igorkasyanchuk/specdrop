@@ -60,6 +60,7 @@ const OWNER_ROUTES: [string, string, unknown?][] = [
   ['PUT', `/api/tasks/${TPL}`, { title: 'pwned' }], ['DELETE', `/api/tasks/${TPL}`], ['GET', `/api/tasks/${TPL}`], ['GET', `/api/tasks/${TPL}/md`],
   ['POST', `/api/tasks/${T}/snippets`, { ids: [TPL] }], ['POST', `/api/tasks/${MT}/snippets`, { ids: [TPL] }],
   ['POST', `/api/tasks/${T}/promote`, { picks: [{ item: M }] }],
+  ['POST', `/api/tasks/${T}/duplicate`], ['POST', `/api/tasks/${TPL}/duplicate`], ['POST', `/api/projects/${P}/archive-done`, { brainstorm: false }],
   ['POST', `/api/tasks/${T}/runs/${R}/items/${Q}/answer`, { text: 'pwned' }], ['POST', `/api/tasks/${T}/runs/${R}/comments`, { text: 'pwned' }],
   ['PUT', `/api/tasks/${T}/runs/${R}/items/${M}`, { text: 'pwned' }], ['DELETE', `/api/tasks/${T}/runs/${R}/items/${M}`],
   ['DELETE', `/api/tokens/${token.id}`], ['PATCH', `/api/users/${aliceId}`, { password: 'pwnedpass1', email: 'm@x.dev' }],

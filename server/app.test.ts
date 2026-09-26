@@ -1193,3 +1193,77 @@ test('project rows: last run and checklist progress; ←/→ in the task header'
   for (const id of [c, d]) await j('PUT', `/api/tasks/${id}`, { cookie: kim, body: { status: 'done' } })
   expect(await nav(a)).toBeNull() // nothing else to go to
 })
+
+test('duplicate, archive done, the spec as a plain .md, spec text search, share link unfurls', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'wins' } })).body.id
+  const named = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { title: 'zebracorn notes' } })).body.id
+  const t = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { title: 'Ship it', text: '- [ ] write the zebracorn parser' } })).body.id
+  const other = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { title: 'Other' } })).body.id
+  const up = (await j('POST', `/api/tasks/${t}/files`, { cookie: kim, body: form('shot.png', 10, 'image/png') })).body
+  const out = (await j('POST', `/api/tasks/${t}/files`, { body: form('out.txt', 5) })).body // output, not in the spec
+  const input = [...(await j('GET', `/api/tasks/${t}`)).body.task.input, { type: 'image', props: { url: up.url, name: 'shot.png' }, children: [] },
+    { type: 'paragraph', content: [{ type: 'text', text: 'after ', styles: {} }, { type: 'mention', props: { id: other, title: 'Other' } }], children: [] },
+    { type: 'paragraph', content: [{ type: 'link', href: `http://h.dev/t/${t}`, content: [{ type: 'text', text: 'self', styles: {} }] }], children: [] }]
+  await j('PUT', `/api/tasks/${t}`, { cookie: kim, body: { input, makes_tasks: true } })
+  const run = (await j('POST', `/api/tasks/${t}/runs`, { body: {} })).body.id
+  await j('PATCH', `/api/tasks/${t}/runs/${run}`, { body: { status: 'done', summary: `Parser in, see /t/${t} & <b>, blocked on ${other}` } })
+  const sid = (await j('GET', `/api/tasks/${t}`)).body.task.share_id
+
+  // duplicate: title + (copy), the spec and the files it shows (not the output's), flags, no runs; owner only
+  expect((await j('POST', `/api/tasks/${t}/duplicate`, { cookie: root })).status).toBe(404)
+  const dup = (await j('POST', `/api/tasks/${t}/duplicate`, { cookie: kim })).body
+  expect(dup.url).toMatch(new RegExp(`/t/${dup.id}$`))
+  const copy = (await j('GET', `/api/tasks/${dup.id}`, { cookie: kim })).body
+  expect(copy.task).toMatchObject({ title: 'Ship it (copy)', status: 'draft', makes_tasks: 1, brainstorm: 0 })
+  expect(copy.runs).toEqual([])
+  expect(copy.children).toEqual([])
+  expect(copy.task.input[1].props.url).toBe(up.url.replace(t, dup.id))
+  expect((await call('GET', copy.task.input[1].props.url)).status).toBe(200)
+  expect((await call('GET', out.url.replace(t, dup.id))).status).toBe(404)
+  const tpl = (await j('POST', '/api/templates', { cookie: kim })).body.id
+  expect((await j('POST', `/api/tasks/${tpl}/duplicate`, { cookie: kim })).status).toBe(400)
+  const idea = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { brainstorm: true } })).body.id
+  const idea2 = (await j('POST', `/api/tasks/${idea}/duplicate`, { cookie: kim })).body.id
+  expect((await j('GET', `/api/tasks/${idea2}`, { cookie: kim })).body.task).toMatchObject({ title: 'Untitled brainstorm (copy)', brainstorm: 1 })
+
+  // plain .md: the title and the spec, no task ids (mentions as text, files through the share id), no API section
+  const plain = await (await call('GET', `/api/tasks/${t}/md?plain=1`, { headers: { host: 'h.dev' } })).text()
+  expect(plain).toBe(`# Ship it\n\n- [ ] write the zebracorn parser\n\n![shot.png](http://h.dev${up.url.replace(t, sid)})\n\nafter @Other\n\n[self](http://h.dev/s/${sid})\n`)
+  expect((await call('GET', up.url.replace(t, sid))).status).toBe(200)
+  expect(await (await call('GET', `/api/tasks/${t}/md?plain=0`)).text()).toContain('## Reporting results')
+  // a template has no share id and no write key: its file links stay as they are
+  await j('PUT', `/api/tasks/${tpl}`, { cookie: kim, body: { title: 'Tpl', input: [{ type: 'file', props: { url: `/files/${tpl}/d/a.txt`, name: 'a' }, children: [] }] } })
+  expect(await (await call('GET', `/api/tasks/${tpl}/md?plain=1`, { headers: { cookie: kim } })).text()).toContain(`/files/${tpl}/d/a.txt`)
+
+  // ⌘K: words in a spec find a task (not block JSON like its type); a title hit ranks first, the recent one stays on top
+  const hits = (await j('GET', '/api/search?q=zebracorn', { cookie: kim })).body.map((h: any) => h.id)
+  expect(hits[0]).toBe(named)
+  expect(hits.slice(1).sort()).toEqual([t, dup.id].sort())
+  expect((await j('GET', '/api/search?q=checkListItem', { cookie: kim })).body).toEqual([])
+  expect((await j('GET', `/api/search?q=zebracorn&recent=${t}`, { cookie: kim })).body[0]).toMatchObject({ id: t, recent: 1 })
+  expect((await j('GET', '/api/search?q=zebracorn', { cookie: root })).body).toEqual([])
+  db.prepare(`update tasks set input = 'nope' where id = ?`).run(other) // a broken spec is skipped, not a failed search
+  expect((await j('GET', '/api/search?q=zebracorn', { cookie: kim })).body).toHaveLength(3)
+  db.prepare(`update tasks set input = '[]' where id = ?`).run(other)
+
+  // a share page unfurls with title, status and last summary, scrubbed and escaped; a /t/ page never does
+  const page = await (await call('GET', `/s/${sid}`)).text()
+  expect(page).toContain('<meta property="og:title" content="Ship it" />')
+  expect(page).toContain(`<meta property="og:description" content="done · Parser in, see /s/${sid} &#38; &#60;b&#62;, blocked on hidden" />`)
+  expect(page).not.toContain(t)
+  expect(await (await call('GET', `/t/${t}`, { headers: { accept: 'text/html' } })).text()).not.toContain('og:')
+  const otherSid = (await j('GET', `/api/tasks/${other}`)).body.task.share_id
+  expect(await (await call('GET', `/s/${otherSid}`)).text()).toContain('content="draft"')
+  db.prepare(`update tasks set input = 'nope' where id = ?`).run(other) // a broken spec still unfurls
+  expect(await (await call('GET', `/s/${otherSid}`)).text()).toContain('og:title" content="Other"')
+  db.prepare(`update tasks set input = '[]' where id = ?`).run(other)
+
+  // archive done: every done task of the project (brainstorms only when asked); owner only
+  await j('PUT', `/api/tasks/${idea}`, { cookie: kim, body: { status: 'done' } })
+  expect((await j('POST', `/api/projects/${p}/archive-done`, { cookie: root })).status).toBe(404)
+  expect((await j('POST', `/api/projects/${p}/archive-done`, { cookie: kim })).body).toEqual({ archived: 1 })
+  const status = async (id: string) => (await j('GET', `/api/tasks/${id}`)).body.task.status
+  expect([await status(t), await status(idea), await status(other)]).toEqual(['archived', 'done', 'draft'])
+  expect((await j('POST', `/api/projects/${p}/archive-done`, { cookie: kim, body: { brainstorm: true } })).body).toEqual({ archived: 1 })
+  expect(await status(idea)).toBe('archived')
+})
