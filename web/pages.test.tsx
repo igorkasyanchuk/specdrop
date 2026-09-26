@@ -77,7 +77,9 @@ describe('Projects', () => {
     screen.getByText('Untitled project')
     screen.getByText('web app')
     expect(screen.getByText('Alpha').closest('a')!.getAttribute('href')).toBe('/p/p1')
-    expect(screen.getAllByText('settings').map((a) => a.getAttribute('href'))).toEqual(['/p/p1/settings', '/p/p2/settings'])
+    expect(screen.queryByText('settings')).toBeNull() // row actions sit in each row's ⋯
+    rowMenu(1)
+    expect(screen.getByText('settings').getAttribute('href')).toBe('/p/p2/settings')
     expect(screen.queryByText('delete')).toBeNull()
 
     fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: 'WEB' } })
@@ -308,6 +310,7 @@ describe('archive', () => {
     const r = await mount(<Projects />)
     expect(screen.queryByText('Old')).toBeNull()
     expect(screen.getByText('archived (1)').getAttribute('href')).toBe('/archived')
+    rowMenu()
     fireEvent.click(screen.getByText('archive'))
     screen.getByText('archive “Live”?')
     expect(called('PUT /api/projects/p1')).toHaveLength(0) // asks first
@@ -321,6 +324,7 @@ describe('archive', () => {
     screen.getByText('archived projects', { selector: 'h1' })
     screen.getByText('Old')
     expect(screen.queryByText('+ new project')).toBeNull()
+    rowMenu()
     await act(async () => { fireEvent.click(screen.getByText('unarchive')) })
     expect(called('PUT /api/projects/p2')[0].body).toEqual({ archived: false })
     screen.getByText('no archived projects.')
@@ -702,7 +706,7 @@ describe('ProfilePage', () => {
     const theme = screen.getByLabelText('theme') as HTMLSelectElement
     expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
       'gruvbox dark', 'catppuccin mocha', 'monokai', 'solarized light', 'github light', 'catppuccin latte', 'rose pine dawn', 'one light',
-      'synthwave 84', 'sakura', 'matrix', 'blueprint'])
+      'synthwave 84', 'sakura', 'matrix', 'blueprint', 'newsprint', 'aurora'])
     fireEvent.change(theme, { target: { value: 'catppuccin-latte' } })
     expect(document.documentElement.dataset).toMatchObject({ theme: 'light', palette: 'catppuccin-latte' })
     expect(localStorage.getItem('specdrop:theme')).toBe('catppuccin-latte')

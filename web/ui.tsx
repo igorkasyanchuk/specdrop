@@ -163,7 +163,8 @@ export function Popover({ label, title, className = '', onToggle, children }: {
   return (
     <div className={`menu ${className}`} ref={ref}>
       <button aria-label={title} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(!open); onToggle?.(!open) }}>{label}</button>
-      {open && <div className="menu-pop" role="menu" onClick={(e) => { if ((e.target as Element).closest('a, button')) setOpen(false) }}>{children}</div>}
+      {/* a copy button keeps it open: its "copied ✓" is the only sign the copy worked */}
+      {open && <div className="menu-pop" role="menu" onClick={(e) => { if ((e.target as Element).closest('a, button:not(.copy)')) setOpen(false) }}>{children}</div>}
     </div>
   )
 }
@@ -344,7 +345,7 @@ export const THEMES = {
   system: '', light: 'light', dark: 'dark',
   'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark', 'catppuccin-mocha': 'dark', monokai: 'dark',
   'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light', 'one-light': 'light',
-  'synthwave-84': 'dark', sakura: 'light', matrix: 'dark', blueprint: 'dark',
+  'synthwave-84': 'dark', sakura: 'light', matrix: 'dark', blueprint: 'dark', newsprint: 'light', aurora: 'dark',
 } as const
 export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'

@@ -17,7 +17,8 @@
     // same as THEMES in web/ui.tsx: theme → light/dark base
     var themes = { light: 'light', dark: 'dark', 'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark',
       'catppuccin-mocha': 'dark', monokai: 'dark', 'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light',
-      'rose-pine-dawn': 'light', 'one-light': 'light', 'synthwave-84': 'dark', sakura: 'light', matrix: 'dark', blueprint: 'dark' }
+      'rose-pine-dawn': 'light', 'one-light': 'light', 'synthwave-84': 'dark', sakura: 'light', matrix: 'dark', blueprint: 'dark',
+      newsprint: 'light', aurora: 'dark' }
     var base = Object.prototype.hasOwnProperty.call(themes, t) && themes[t]
     de.dataset.theme = base || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     if (base && base !== t) de.dataset.palette = t

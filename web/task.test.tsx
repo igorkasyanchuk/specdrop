@@ -69,17 +69,22 @@ describe('lock', () => {
     expect(screen.queryByDisplayValue('Fix bug')).toBeNull()
     screen.getByRole('heading', { name: 'Fix bug' })
     expect(screen.queryByText(/for blocks/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'locked' }))
+    screen.getByText('· locked')
+    more()
+    fireEvent.click(screen.getByRole('button', { name: 'unlock spec' }))
     expect(screen.getByTestId('editor').dataset.editable).toBe('true')
+    expect(screen.queryByText('· locked')).toBeNull()
     screen.getByDisplayValue('Fix bug')
-    fireEvent.click(screen.getByRole('button', { name: 'editing' }))
+    more()
+    fireEvent.click(screen.getByRole('button', { name: 'lock spec' }))
     expect(screen.getByTestId('editor').dataset.editable).toBe('false')
   })
 
   it('an unlock holds for one status: the next locked status locks again', async () => {
     payload.task = { ...task, status: 'done' }
     await open()
-    fireEvent.click(screen.getByRole('button', { name: 'locked' }))
+    more()
+    fireEvent.click(screen.getByRole('button', { name: 'unlock spec' }))
     expect(screen.getByTestId('editor').dataset.editable).toBe('true')
     payload.task = { ...task, status: 'in_progress' }
     await tick(5000)
@@ -88,12 +93,16 @@ describe('lock', () => {
 
   it('locks when the status moves to in progress; draft, ready and failed stay open', async () => {
     await open()
-    expect(screen.queryByRole('button', { name: 'locked' })).toBeNull()
+    more()
+    expect(screen.queryByRole('button', { name: 'unlock spec' })).toBeNull()
+    more()
     expect(screen.getByTestId('editor').dataset.editable).toBe('true')
     payload.task = { ...task, status: 'in_progress' }
     await tick(5000)
     expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+    more()
     screen.getByTitle(/locked while the task is in progress/)
+    more()
     payload.task = { ...task, status: 'failed' }
     await tick(5000)
     expect(screen.getByTestId('editor').dataset.editable).toBe('true')
@@ -205,11 +214,15 @@ describe('TaskPage owner', () => {
     expect(screen.queryByRole('link', { name: /^(previous|next):/ })).toBeNull()
   })
 
-  it('share link in the top bar, prompt by the status, plain empty output', async () => {
+  it('share link in the ⋯ menu, prompt by the status, plain empty output', async () => {
     payload.task = { ...task, status: 'draft' }
     const { container } = await open()
-    await act(async () => { fireEvent.click(screen.getByText('share')) })
+    expect(screen.queryByText('copy share link')).toBeNull()
+    more()
+    await act(async () => { fireEvent.click(screen.getByText('copy share link')) })
     expect(writeText).toHaveBeenLastCalledWith(`${location.origin}/s/s1`)
+    screen.getByText('copied ✓') // a copy keeps the menu open for its feedback
+    more()
     expect(container.querySelector('.topbar')!.textContent).not.toContain('copy prompt')
     const prompt = container.querySelector('.task-head .copy.primary')!
     await act(async () => { fireEvent.click(prompt) })
@@ -313,7 +326,7 @@ describe('TaskPage viewer and template', () => {
     await tick()
     screen.getByText('Fix bug', { selector: 'h1' })
     expect(screen.getByTestId('editor').dataset.editable).toBe('false')
-    expect(screen.queryByText('share')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
     expect(screen.queryByText('copy prompt for ai')).toBeNull()
     expect(r.container.querySelector('.empty')!.textContent).toBe('no runs yet')
   })
@@ -326,7 +339,10 @@ describe('TaskPage viewer and template', () => {
     screen.getByText('Untitled template', { selector: '.crumb' })
     expect(screen.getByPlaceholderText('Untitled template')).toBeTruthy()
     expect(screen.queryByRole('combobox')).toBeNull()
-    expect(screen.queryByText('share')).toBeNull()
+    more()
+    expect(screen.queryByText('copy share link')).toBeNull()
+    screen.getByLabelText(/creates tasks/) // a template's switch is copied into its tasks
+    more()
     expect(screen.queryByText('copy prompt for ai')).toBeNull()
     expect(screen.queryByText('output')).toBeNull()
     await tick(10000)
@@ -668,17 +684,17 @@ describe('runs: stale, metrics, questions, run again', () => {
     screen.getByText('use tabs')
     screen.getByText('comment · the agent has it')
     screen.getByText('comment · the agent gets it with its next update')
-    fireEvent.click(screen.getByRole('button', { name: 'comment' }))
-    expect(screen.queryByRole('button', { name: 'comment' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
+    expect(screen.queryByRole('button', { name: 'add comment' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
-    fireEvent.click(screen.getByRole('button', { name: 'comment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
     expect(document.activeElement).toBe(screen.getByLabelText('Your comment'))
     fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'dark mode too' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'send' })) })
     expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/comments', { text: 'dark mode too' }])
     expect(screen.queryByLabelText('Your comment')).toBeNull()
     // the run ends while typing: the text stays and the server's answer shows
-    fireEvent.click(screen.getByRole('button', { name: 'comment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
     fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'wait' } })
     payload.runs = [run({ status: 'done', finished_at: when })]
     await tick(5000)
@@ -688,12 +704,12 @@ describe('runs: stale, metrics, questions, run again', () => {
   it('no comment button on a finished run or for viewers', async () => {
     payload.runs = [run({ status: 'done', finished_at: when, items: [{ id: 3, kind: 'comment', data: { text: 'late' }, created_at: when }] })]
     const r = await open()
-    expect(screen.queryByRole('button', { name: 'comment' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'add comment' })).toBeNull()
     screen.getByText('comment · the run ended first: the next run reads it')
     r.unmount()
     payload = { ...payload, owner: false, runs: [run({})] }
     await open()
-    expect(screen.queryByRole('button', { name: 'comment' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'add comment' })).toBeNull()
   })
 
   it('run again: asks first, then copies the prompt and goes back to ready', async () => {
@@ -845,6 +861,7 @@ describe('brainstorm', () => {
 describe('creates tasks', () => {
   it('the owner switches it on; tasks created from this one list with their status', async () => {
     payload.children = [{ id: 'c1', title: 'Add login', status: 'draft' }, { id: 'c2', title: '', status: 'done' }]
+    payload.task = { ...task, status: 'draft' }
     await open()
     more()
     const box = screen.getByLabelText(/creates tasks/) as HTMLInputElement
@@ -861,13 +878,18 @@ describe('creates tasks', () => {
     screen.getByText('done', { selector: '.made-tasks .status' })
   })
 
-  it('the switch follows the spec lock', async () => {
+  it('the switch is for drafts only; the note stays', async () => {
     payload.task = { ...task, status: 'in_progress', makes_tasks: 1 }
+    const r = await open()
+    screen.getByText(/^creates tasks ·/)
+    more()
+    expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
+    screen.getByText('copy share link')
+    r.unmount()
+    payload.task = { ...task, makes_tasks: 1 } // ready
     await open()
     more()
-    expect((screen.getByLabelText(/creates tasks/) as HTMLInputElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'locked' })) // a click, not a pointerdown: the menu stays open
-    expect((screen.getByLabelText(/creates tasks/) as HTMLInputElement).disabled).toBe(false)
+    expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
   })
 
   it('viewers see the note, not the switch or the list; brainstorms have neither', async () => {
@@ -911,6 +933,27 @@ describe('run clock, copy md, duplicate, .md, c', () => {
     payload.runs = [run({ status: 'done', finished_at: when })]
     await tick(5000)
     expect(clock()).toBeNull()
+  })
+
+  it('an in-progress task shows the latest % from the agent log next to its status', async () => {
+    const log = (id: number, text: unknown) => ({ id, kind: 'log', data: { text }, created_at: when })
+    payload.task = { ...task, status: 'in_progress' }
+    payload.runs = [run({ items: [log(1, '20% · read the spec'), log(2, '45 % · tests pass'), log(3, 'no estimate'), log(4, { x: 1 }),
+      { id: 5, kind: 'markdown', data: { text: '90% done' }, created_at: when }] })]
+    const r = await open()
+    const bar = screen.getByRole('progressbar', { name: 'progress' })
+    expect([bar.textContent, bar.getAttribute('aria-valuenow'), bar.title]).toEqual(['45%', '45', '45 % · tests pass'])
+    payload.runs = [run({ items: [log(1, '140% · over')] })]
+    await tick(5000)
+    expect(screen.getByRole('progressbar').textContent).toBe('100%')
+    payload.runs = [run({ items: [log(1, 'started')] })]
+    await tick(5000)
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    r.unmount()
+    payload.task = { ...task, status: 'done' }
+    payload.runs = [run({ status: 'done', finished_at: when, items: [log(1, '100% · done')] })]
+    await open()
+    expect(screen.queryByRole('progressbar')).toBeNull()
   })
 
   it('copy md: summary, links, write-ups, files as links through the share id; no logs', async () => {

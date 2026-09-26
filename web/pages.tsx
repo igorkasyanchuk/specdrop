@@ -98,10 +98,12 @@ export function Projects({ archived = false }: { archived?: boolean }) {
       ) : (
         <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`}
           meta={(r) => <span className="mono muted count">{r.tasks} task{r.tasks === 1 ? '' : 's'}</span>}
-          actions={(r) => <>
-            <button onClick={() => (archived ? toggle(r) : askArchive(r))}>{archived ? 'unarchive' : 'archive'}</button>
-            <a className="btn" href={`/p/${r.id}/settings`}>settings</a>
-          </>} />
+          actions={(r) => (
+            <Popover label="⋯" title={`Actions: ${r.title || 'Untitled project'}`}>
+              <a href={`/p/${r.id}/settings`}>settings</a>
+              <button onClick={() => (archived ? toggle(r) : askArchive(r))}>{archived ? 'unarchive' : 'archive'}</button>
+            </Popover>
+          )} />
       )}
       {archiveDialog}
       {/* once there is a project the setup lives in the docs (account menu → docs) */}
@@ -428,8 +430,8 @@ export function Docs() {
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
         <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar,
           the tab title counts the questions and a chime plays in any open specdrop tab (a desktop notification too, if you turn it on in your profile); answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too).</li>
-        <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.
-          A running run shows how long it has run and when the agent last reported (amber after 15 quiet minutes); one that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died.
+        <li><b>review</b> the output. The spec locks while the agent works or when it is done: <b>unlock spec</b> in the task's <b>⋯</b> menu edits it anyway.
+          A running run shows how long it has run and when the agent last reported (amber after 15 quiet minutes), and the task header shows the agent's latest % estimate; one that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died.
           <b>copy md</b> in a run's <b>⋯</b> menu copies its summary, links and write-ups for a PR description or Slack. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).
           <b>←</b> / <b>→</b> next to the title step through the project's drafts and in-progress tasks and brainstorms (done and archived ones have no arrows).</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
@@ -438,7 +440,7 @@ export function Docs() {
           (items, or nodes in their panel) and <b>create task</b>: a draft in the same project with that content and a link back.</li>
         <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out, with any screenshots or files the agent attached,
           and link back to the task they came from, which lists them under <b>output</b> with their status.</li>
-        <li><b>plan, then build</b>: tick <b>creates tasks</b> in a task's <b>⋯</b> menu (or a template's) and its agent splits the spec into one or more draft tasks in the project instead of doing the work.
+        <li><b>plan, then build</b>: tick <b>creates tasks</b> in a draft's <b>⋯</b> menu (or a template's) and its agent splits the spec into one or more draft tasks in the project instead of doing the work.
           Review them, then hand each to an agent. Run it again and it sees what it already made.</li>
         <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent tokens</b> (one per computer, named), put the <code>export SPECDROP_TOKEN=…</code> line in that computer’s shell profile (or the project’s gitignored <code>.env</code>),
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. A token can only list projects and add tasks; revoke one without touching the others.</li>
@@ -447,7 +449,7 @@ export function Docs() {
           an archived project moves to <b>projects → archived</b>. The funnel next to a project's search filters its list by status. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
         <li><b>duplicate</b> a task (on its page or its row) for a new draft with the same spec and files, without the runs. <b>.md</b> downloads the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
-      <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
+      <p className="hint"><b>copy share link</b> in a task's <b>⋯</b> menu copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
         <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs) and lists your last 3 visited tasks first.
         Keys: <kbd>n</kbd> new task, <kbd>c</kbd> copy the prompt, <kbd>j</kbd> / <kbd>k</kbd> move through a list, <kbd>⌘⇧D</kbd> starts / stops dictation (also while typing), <kbd>?</kbd> lists them.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}

@@ -25,6 +25,7 @@ type Nav = { prev: { id: string; title: string }; next: { id: string; title: str
 
 // an agent is on it, finished, or the task is archived: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
 const LOCKED = ['in_progress', 'done', 'archived']
+const LIVE = ['in_progress', 'waiting'] // a run the agent is still on
 // input | output side by side, remembered per task with the input's share of the width (drag the line between them);
 // negative while stacked, so the width survives turning columns off and on
 // ponytail: per browser (localStorage), like the theme; a tasks column if it should follow you across devices
@@ -124,14 +125,17 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} aria-label="columns" onClick={() => saveSplit(-split || 50)}
         title={cols ? 'Columns: input above output' : 'Columns: input and output side by side (this task)'}><ColumnsIcon /></button>}
       {!share && <Popover label="⋯" title="More">
+        {lockable && <button onClick={() => setUnlockedFor(unlocked ? null : task.status)}
+          title={unlocked ? 'Lock the spec again' : `The spec is locked while the task is ${task.status.replace('_', ' ')}`}>{unlocked ? 'lock spec' : 'unlock spec'}</button>}
         <a href={`/api/tasks/${id}/md?plain=1`} download={mdFile} title="The spec alone, for repo docs or other tools">download .md</a>
         {owner && !template && <button disabled={copying} onClick={duplicate} title="A new draft with this spec and its files, without the runs">duplicate</button>}
-        {owner && !task.brainstorm && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
-          <input type="checkbox" checked={makesTasks} disabled={!editable} onChange={(e) => patch({ makes_tasks: e.target.checked }, 0)} /> creates tasks
+        {!template && task.share_id && <CopyButton label="copy share link" title="A read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
+        {/* an agent reads it when it starts: past the draft, switching it changes nothing */}
+        {owner && !task.brainstorm && (template || task.status === 'draft') && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
+          <input type="checkbox" checked={makesTasks} onChange={(e) => patch({ makes_tasks: e.target.checked }, 0)} /> creates tasks
         </label>}
         {!template && getDebug() && <button className="menu-sep" title="Debug mode (profile): what the agent receives" onClick={() => setConfirm('prompt')}>prompt</button>}
       </Popover>}
-      {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
       {template && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project
         {owner && <label className="check" title="Also offer it under /snippet in any task, to insert its blocks where the cursor is">
@@ -151,18 +155,13 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
               title={`${k === 'prev' ? 'previous' : 'next'} draft or in-progress: ${nav[k].title || 'Untitled'}`}>{k === 'prev' ? '←' : '→'}</a>
           ))}
         </span>}
-        {lockable && (
-          <button className={`lock${unlocked ? ' on' : ''}`} aria-pressed={unlocked} onClick={() => setUnlockedFor(unlocked ? null : task.status)}
-            title={unlocked ? 'Lock the spec again' : `Spec is locked while the task is ${task.status.replace('_', ' ')}. Click to edit`}>
-            <LockIcon open={unlocked} />{unlocked ? 'editing' : 'locked'}
-          </button>
-        )}
         {!template && (owner
           ? <select className="status-select" value={task.status}
               onChange={(e) => (e.target.value === 'archived' ? setConfirm('archive') : patch({ status: e.target.value }, 0))}>
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
             </select>
           : <Status value={task.status} />)}
+        {task.status === 'in_progress' && <Progress runs={runs} />}
         {task.status === 'draft' && !template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
         {/* the agent reads "Previous runs" in the spec and picks up from there */}
         {owner && !template && ['done', 'failed'].includes(task.status) &&
@@ -180,7 +179,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
 
       <div className={sideBySide ? 'task-cols' : undefined} style={sideBySide ? { gridTemplateColumns: gridColumns(split) } : undefined}>
       <section>
-        <p className="eyebrow section-label">input</p>
+        <p className="eyebrow section-label"><span>input{lockable && !unlocked && <span className="muted" title="unlock spec in the ⋯ menu to edit it"> · locked</span>}</span></p>
         {/* big images show as a capped preview (styles.css); a click opens the full one in the viewer */}
         <div className="editor-wrap" onClick={inputPics}>
           <InputEditor taskId={id} initial={task.input} editable={editable} onChange={(input) => patch({ input })} />
@@ -294,19 +293,13 @@ const ColumnsIcon = () => (
     <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><path d="M8 2.5v11" />
   </svg>
 )
-const LockIcon = ({ open }: { open: boolean }) => (
-  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-    <rect x="3" y="7" width="10" height="7" rx="1.5" />
-    <path d={open ? 'M5.5 7V4.5a2.5 2.5 0 0 1 4.9-.6' : 'M5.5 7V4.5a2.5 2.5 0 0 1 5 0V7'} />
-  </svg>
-)
 
 function RunView({ run, taskId, shareId, owner, rework = false, onChange }: {
   run: Run; taskId: string; shareId?: string; owner: boolean; rework?: boolean; onChange: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [commenting, setCommenting] = useState(false)
-  const live = ['in_progress', 'waiting'].includes(run.status)
+  const live = LIVE.includes(run.status)
   const running = owner && live
   const fail = () => {
     setBusy(true)
@@ -328,7 +321,7 @@ function RunView({ run, taskId, shareId, owner, rework = false, onChange }: {
         <Status value={run.stale ? 'stale' : run.status} />
         {live && <RunClock run={run} />}
         {run.stale && owner && <button disabled={busy} onClick={fail} title="No output from the agent for a while: it probably stopped">mark failed</button>}
-        {running && !commenting && <button onClick={() => setCommenting(true)} title="Add something while the agent works: it gets it with its next update">comment</button>}
+        {running && !commenting && <button onClick={() => setCommenting(true)} title="Add something while the agent works: it gets it with its next update">add comment</button>}
         <span className="grow" />
         <span className="mono muted">{fmtDate(run.created_at)}{run.finished_at && ` → ${fmtDate(run.finished_at)}`}</span>
         {md && <Popover label="⋯" title="Run actions">
@@ -358,6 +351,21 @@ function RunView({ run, taskId, shareId, owner, rework = false, onChange }: {
           onDone={() => { setCommenting(false); onChange() }} />}
       </div>
     </article>
+  )
+}
+
+// the agent's latest estimate: its log lines start with one ("40% · …")
+function Progress({ runs }: { runs: Run[] }) {
+  const run = runs.at(-1)
+  if (!run || !LIVE.includes(run.status)) return null
+  const line = run.items.findLast((it) => it.kind === 'log' && /^\s*\d{1,3}\s*%/.test(str(it.data?.text)))
+  if (!line) return null
+  const text = str(line.data.text)
+  const pct = Math.min(100, parseInt(text))
+  return (
+    <span className="progress" role="progressbar" aria-label="progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} title={text}>
+      <span className="progress-bar"><span style={{ width: `${pct}%` }} /></span>{pct}%
+    </span>
   )
 }
 

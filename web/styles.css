@@ -164,6 +164,27 @@
     linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 22px 22px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 22px 22px, var(--paper);
 }
 :root[data-palette='blueprint'] :is(.sd-node, .task-list li) { border-style: dashed; }
+/* creative: a morning paper, black ink and serif headlines on newsprint with a halftone screen; red ink for the accent */
+:root[data-palette='newsprint'] {
+  --paper: #f1ede3; --surface: #e7e2d4; --ink: #1a1a1a; --muted: #3a3935; --soft: #6f6b62;
+  --accent: #c8102e; --on-accent: #fff; --link: #1d3f8a; --ok: #2e6b30; --bad: #b3261e;
+  --line: rgba(26, 26, 26, 0.2); --grid: rgba(26, 26, 26, 0.07);
+  --node-fill: #e7e2d4; --node-stroke: #5c5a54; --edge: #3a3935; --accent-fill: #f3d5d3;
+}
+:root[data-palette='newsprint'] body { background: radial-gradient(var(--grid) 0.7px, transparent 1px) 0 0 / 5px 5px, var(--paper); }
+:root[data-palette='newsprint'] :is(h1, .title-input) { font-family: Georgia, 'Times New Roman', serif; font-weight: 700; }
+/* creative: northern lights over a polar night, green and violet glows along the top */
+:root[data-palette='aurora'] {
+  --paper: #0a1020; --surface: #111a2e; --ink: #e6f1ff; --muted: #b9c8e0; --soft: #7d8fad;
+  --accent: #5cf2b0; --on-accent: #062017; --link: #a597ff; --ok: #5cf2b0; --bad: #ff6f91;
+  --line: rgba(165, 151, 255, 0.16); --grid: rgba(230, 241, 255, 0.05);
+  --node-fill: #111a2e; --node-stroke: #3b4d74; --edge: #7d8fad; --accent-fill: #123a35;
+}
+:root[data-palette='aurora'] body {
+  background: radial-gradient(ellipse 70% 38% at 18% -6%, rgba(92, 242, 176, 0.2), transparent 70%) fixed,
+    radial-gradient(ellipse 60% 34% at 82% -6%, rgba(165, 151, 255, 0.24), transparent 70%) fixed, var(--paper);
+}
+:root[data-palette='aurora'] .logo .cursor { box-shadow: 0 0 8px var(--accent), 0 0 18px #a597ff; }
 
 *, *::before, *::after { box-sizing: border-box; }
 body {
@@ -252,6 +273,9 @@ input, textarea { font: inherit; color: inherit; }
 .status-waiting::before { animation: blink 1.1s steps(1) infinite; }
 .status-stale { color: var(--soft); }
 .status-stale::before { background: none; border: 1px dashed currentColor; }
+.progress { display: inline-flex; align-items: center; gap: 8px; font: 500 0.75rem var(--mono); color: var(--accent); }
+.progress-bar { width: 72px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.progress-bar span { display: block; height: 100%; background: currentColor; transition: width 0.4s; }
 
 .search { width: 100%; margin: 28px 0 4px; padding: 10px 12px 10px 30px; font: 0.8125rem var(--mono); background: var(--surface); border: 1px solid transparent; border-radius: 6px; outline: none; }
 .search-wrap { position: relative; }

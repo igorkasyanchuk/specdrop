@@ -14,10 +14,10 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Diagram blocks in six types — flowchart, architecture, state machine, ER, swimlane, screen flow (UI screens and the actions between them): double-click to add, drag to connect, labelled arrows, one-click straighten, box-select + Del
 - Sketch blocks: freehand pen, lines, arrows, boxes, ellipses, text, eraser, undo
 - Every task has a public, unguessable link (UUID). The link gives read access and lets anyone post output
-- **Share** copies a separate read-only link (`/s/<share id>`): spec and output, no posting, the task id never shows
+- **copy share link** (task ⋯ menu) copies a separate read-only link (`/s/<share id>`): spec and output, no posting, the task id never shows
 - Type `@` in the spec to link another of your tasks; agents get it as a link they can read for context
 - Images in the spec and output open in a full-screen viewer (← →, thumbnail strip); output images show as a grid
-- The spec locks while an agent works on it, when it is done and when it is archived; click **locked** to edit anyway
+- The spec locks while an agent works on it, when it is done and when it is archived; **unlock spec** in the task's ⋯ menu edits it anyway
 - **Columns** puts input and output side by side per task, with a draggable divider
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web (the skill has them write each spec in blocks: `##` Goal, Context, Steps as a checklist, How to verify), and attach screenshots and files to a draft's spec (`POST /api/tasks/<id>/attachments`). A new task opens with an @link to the task it came from, and that task lists what was created from it, with status
@@ -27,7 +27,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - A run with no activity for `STALE_MINUTES` shows as **stale** (and leaves the quick access bar); the owner can mark it failed
 - Agents can ask a question (`question` item, optionally with `options` you tap): the run turns `waiting`, the task lights up in the quick access bar and you answer on the task page
-- **Comment** on a running run to add something while the agent works (typed or dictated): the agent gets it in the response to its next update, and the comment shows when it has
+- **add comment** on a running run to add something while the agent works (typed or dictated): the agent gets it in the response to its next update, and the comment shows when it has
 - Runs can report `agent`, `model`, `tokens` (and/or `input_tokens` / `output_tokens`) and `cost`, shown on each run in the output; the project page shows tasks done this week, average run time, failure share and a per-agent/model comparison. **Run again** re-copies the prompt for a done or failed task
 - Project settings hold an **agent context** (repo, stack, commands, rules), sent as `## Project context` at the top of every task's Markdown
 - Templates: reusable specs (blocks + files); start a task from one in the + new task dialog
@@ -37,7 +37,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - **Archive** instead of delete: a task's `archived` status hides it from its project (the **archived** status filter shows those), an archived project moves to `/archived`. Nothing is removed and links keep working
 - Deleting a task, project or user removes its uploaded files too; on boot, files of tasks that no longer exist are cleaned up
 - **Profile & settings** page (`/profile`): name, email, password, agent tokens, log out everywhere, and per-browser preferences: theme, page width, date & time format (browser default, 24-hour, 12-hour am/pm, ISO), quick access bar, sound, desktop notifications, debug mode (a **prompt** button on each task shows the prompt you copy and the exact Markdown the agent reads)
-- Themes: system, light, dark, one dark, dracula, tokyo night, nord, gruvbox dark, catppuccin mocha, monokai, solarized light, github light, catppuccin latte, rose pine dawn, one light, and four creative ones: synthwave 84 (neon on a dusk grid), sakura (cherry-blossom paper), matrix (green phosphor terminal with scanlines) and blueprint (white pencil on blueprint blue); page width normal, wide or full screen
+- Themes: system, light, dark, one dark, dracula, tokyo night, nord, gruvbox dark, catppuccin mocha, monokai, solarized light, github light, catppuccin latte, rose pine dawn, one light, and six creative ones: synthwave 84 (neon on a dusk grid), sakura (cherry-blossom paper), matrix (green phosphor terminal with scanlines), blueprint (white pencil on blueprint blue), newsprint (serif headlines on halftone newsprint) and aurora (northern lights over a polar night); page width normal, wide or full screen
 - **Snippets**: tick *snippet* on a template, then type `/snippet` in any spec to pick one or more and insert their blocks (and files) at the cursor
 - A chime when an agent asks you something (any open specdrop tab, also in the background; off on the profile page); answer by typing or **dictate**
 - The tab title counts the agents asking you (`(2) specdrop`) and shows `✓` / `✗` when a task you watched finishes; optional desktop notifications for both (profile page, while a specdrop tab is open)
@@ -45,7 +45,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Phones: a two-line header (crumbs, search, account; then the quick access bar and page actions); swipe left/right in the image viewer
 - Archive and **run again** ask for confirmation first
 - **Duplicate** a task (its page or its row in the project): a new draft with the same spec and files, no runs. **.md** downloads the spec alone as a Markdown file (no API section, no task ids). **Archive done** archives every done task of a project at once
-- Running runs show `running 12m · last update 40s ago` (amber after 15 quiet minutes); **copy md** on a run copies its summary, links and write-ups (images and files as links, via the share id) for a PR description or Slack
+- Running runs show `running 12m · last update 40s ago` (amber after 15 quiet minutes), and an in-progress task shows the agent's latest estimate (`40% · …` log lines) as a progress bar next to its status; **copy md** on a run copies its summary, links and write-ups (images and files as links, via the share id) for a PR description or Slack
 - ⌘K also finds tasks by words in their spec (title matches first); keys: `n` new task, `c` copy prompt, `j` / `k` move through a list, `?` lists them
 - Share links (`/s/…`) unfurl in Slack or Telegram with the task's title, status and last run summary (`og:` tags; never on `/t/` pages)
 - Admins add users and see a stats dashboard, including disk used by uploads and by spec/output content, total and per user
