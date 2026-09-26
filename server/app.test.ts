@@ -525,6 +525,15 @@ test('read-only share: no task id anywhere, mentions as text, files by share id'
   expect(await (await call('GET', img.data.url)).text()).toBe('x'.repeat(20))
 
   const md = await (await call('GET', `/api/tasks/${taskId}/md`, { headers: { host: 'h.dev' } })).text()
+  // a mention in the owner's mind map notes is text in the share too
+  // (the task is at its item cap: added straight to the DB, then edited like the owner does)
+  const mapId = Number(db.prepare(`insert into items (run_id, kind, data, created_at) values (?, 'mindmap', '{"title":"","root":{"id":"n0","label":"m","children":[]}}', '')`).run(runId).lastInsertRowid)
+  const map = { id: mapId }
+  await j('PUT', `/api/tasks/${taskId}/runs/${runId}/items/${map.id}`, { cookie: root, body: { root: { label: 'm', blocks: input } } })
+  const again = await (await call('GET', `/api/share/${sid}`)).text()
+  expect(again).not.toContain(other)
+  expect(JSON.parse(again).runs.flatMap((r: any) => r.items).find((i: any) => i.kind === 'mindmap').data.root.blocks[0].content[1]).toEqual({ type: 'text', text: '@Other', styles: {} })
+  await j('DELETE', `/api/tasks/${taskId}/runs/${runId}/items/${map.id}`, { cookie: root })
   expect(md).toContain(`see [@Other](http://h.dev/t/${other})`)
   expect(md).toContain('@links are other specdrop tasks')
   expect((await call('GET', `/s/${sid}`)).status).toBe(200)
@@ -936,4 +945,119 @@ test('agents attach files and URLs to draft specs', async () => {
   expect(files()).toBe(n)
   expect(input()).toEqual([])
   expect((await j('POST', '/api/tasks/missing/attachments', { body: { url: 'https://x.io/a.png' } })).status).toBe(404)
+})
+
+test('brainstorms: mind maps, the owner edits and deletes output, picks become a task', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'ideas' } })).body.id
+  const b = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { brainstorm: true, title: 'Login page', text: 'How should login work?' } })).body.id
+  const plain = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { brainstorm: 'yes' } })).body.id
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.tasks.map((t: any) => [t.id, t.brainstorm]))
+    .toEqual(expect.arrayContaining([[b, 1], [plain, 0]]))
+  expect((await j('GET', '/api/projects', { cookie: kim })).body.find((x: any) => x.id === p).tasks).toBe(1) // brainstorms aren't tasks
+  expect((await j('GET', '/api/search?q=Login%20page', { cookie: kim })).body[0]).toMatchObject({ id: b, type: 'brainstorm' })
+  expect((await j('GET', `/api/search?recent=${b}`, { cookie: kim })).body[0]).toMatchObject({ id: b, type: 'brainstorm', recent: 1 })
+
+  const run = (await j('POST', `/api/tasks/${b}/runs`, { body: {} })).body.id
+  const items = `/api/tasks/${b}/runs/${run}/items`
+  // agents send notes as Markdown; blocks from them are dropped (only the owner's editor sends blocks)
+  const map = (await j('POST', items, { body: { kind: 'mindmap', title: 'Login', root: {
+    label: 'Login', blocks: [{ type: 'paragraph', content: [{ type: 'link', href: 'javascript:x' }] }],
+    children: [{ id: 'm', label: 'Magic link', content: '## How\n- email a link', children: [{ label: 'Expiry' }] }, { id: 'm', label: 'Passkeys' }, 'junk'],
+  } } })).body
+  const para = (text: string) => ({ type: 'paragraph', props: {}, content: [{ type: 'text', text, styles: {} }], children: [] })
+  const notes = [{ ...para('How'), type: 'heading', props: { level: 2 } }, { ...para('email a link'), type: 'bulletListItem' }]
+  expect(map).toMatchObject({ kind: 'mindmap', title: 'Login', root: { id: 'n0', label: 'Login', children: [
+    { id: 'm', label: 'Magic link', blocks: notes, children: [{ id: 'n1', label: 'Expiry', children: [] }] },
+    { id: 'n2', label: 'Passkeys', children: [] },
+  ] } })
+  expect(map.root.blocks).toBeUndefined()
+  // labels are one line; the root and 7 levels below it are kept
+  const deep = (n: number): unknown => ({ label: `L${n}\n- x`, children: n < 9 ? [deep(n + 1)] : [] })
+  let lvl = (await j('POST', items, { body: { kind: 'mindmap', root: deep(1) } })).body.root, depth = 1
+  expect(lvl.label).toBe('L1 - x')
+  while (lvl.children.length) { lvl = lvl.children[0]; depth++ }
+  expect(depth).toBe(8)
+  for (const body of [{ kind: 'mindmap' }, { kind: 'mindmap', root: [] }]) expect((await j('POST', items, { body })).status).toBe(400)
+
+  // Markdown: a brainstorm says so and lists its mind maps with their notes
+  const md = () => call('GET', `/api/tasks/${b}/md`).then((r) => r.text())
+  expect(await md()).toContain('Type: brainstorm')
+  expect(await md()).toContain('## Brainstorm')
+  expect(await md()).toContain('### Login\n\n- Login\n  - Magic link\n    > #### How\n    >\n    > - email a link\n    - Expiry\n  - Passkeys\n')
+  expect(await call('GET', `/api/tasks/${plain}/md`).then((r) => r.text())).not.toContain('## Brainstorm')
+
+  // the owner edits an item (and may send blocks); the kind stays
+  const put = (id: number, body: unknown, cookie = kim) => j('PUT', `${items}/${id}`, { cookie, body })
+  const sso = { label: 'SSO', blocks: [para('Google')] }
+  const edited = await put(map.id, { kind: 'html', title: 'Login v2', root: { ...map.root, children: [...map.root.children, sso] } })
+  expect(edited.body).toMatchObject({ id: map.id, kind: 'mindmap', title: 'Login v2' })
+  expect(edited.body.root.children[2]).toEqual({ id: 'n3', label: 'SSO', blocks: [para('Google')], children: [] })
+  expect(await md()).toContain('  - SSO\n    > Google')
+  expect(await md()).not.toContain('@links are other specdrop tasks')
+  const mention = { type: 'paragraph', content: [{ type: 'mention', props: { id: plain, title: 'Plain' } }] }
+  await put(map.id, { title: 'Login v2', root: { ...edited.body.root, blocks: [mention] } })
+  expect(await md()).toMatch(new RegExp(`> \\[@Plain\\]\\(http://[^/]+/t/${plain}\\)`))
+  expect(await md()).toContain('@links are other specdrop tasks') // in mind map notes too
+  await put(map.id, { title: 'Login v2', root: edited.body.root })
+  expect((await put(map.id, { root: 'x' })).status).toBe(400)
+  expect((await put(map.id, {}, root)).status).toBe(404)
+  expect((await put(99999, {})).status).toBe(404)
+  expect((await j('PUT', `${items}/${map.id}`, { body: {} })).status).toBe(401)
+
+  // questions: answered, not edited; deleting the open one stops the wait
+  const q = (await j('POST', items, { body: { kind: 'question', text: 'SSO too?' } })).body.id
+  const status = async () => (await j('GET', `/api/tasks/${b}/runs/${run}`)).body.status
+  expect(await status()).toBe('waiting')
+  expect((await put(q, { text: 'x' })).status).toBe(400)
+  expect((await j('DELETE', `${items}/${q}`, { cookie: root })).status).toBe(404)
+  expect((await j('DELETE', `${items}/${q}`, { cookie: kim })).body).toEqual({ ok: true })
+  expect(await status()).toBe('in_progress')
+  expect((await j('DELETE', `${items}/${q}`, { cookie: kim })).status).toBe(404)
+
+  // picks → one draft in the same project: node branch, HTML as an attached page, this task's files copied
+  const html = (await j('POST', items, { body: { kind: 'html', title: 'Mockup A', html: '<h1>A</h1>' } })).body.id
+  const shot = (await j('POST', items, { body: form('shot.png', 10, 'image/png', 'Screen') })).body
+  const link = (await j('POST', items, { body: { kind: 'link', url: 'https://x.io', title: 'Docs' } })).body.id
+  const promote = (body: unknown, cookie = kim) => j('POST', `/api/tasks/${b}/promote`, { cookie, body })
+  expect((await promote({ picks: [] })).status).toBe(400)
+  expect((await promote({ picks: Array(51).fill({ item: html }) })).status).toBe(400)
+  expect(await promote({ picks: [{ item: 99999 }] })).toEqual({ status: 404, body: { error: 'Item not found' } })
+  expect(await promote({ picks: [{ item: map.id, node: 'nope' }] })).toEqual({ status: 404, body: { error: 'Node not found' } })
+  expect((await promote({ picks: [{ item: html }] }, root)).status).toBe(404)
+  const made = (await promote({ picks: [{ item: map.id, node: 'm' }, { item: html }, { item: shot.id }, { item: link }] })).body
+  expect(made.url).toMatch(new RegExp(`/t/${made.id}$`))
+  const nt = (await j('GET', `/api/tasks/${made.id}`, { cookie: kim })).body
+  expect(nt.project.id).toBe(p)
+  expect(nt.task).toMatchObject({ title: 'Magic link', status: 'draft', brainstorm: 0 })
+  const input = nt.task.input
+  expect(input.map((x: any) => x.type)).toEqual(['paragraph', 'heading', 'paragraph', 'heading', 'bulletListItem', 'bulletListItem', 'file', 'image', 'paragraph'])
+  expect(input[0].content[1]).toEqual({ type: 'mention', props: { id: b, title: 'Login page' } })
+  expect(input[2].content[0].text).toBe('In: Login')
+  expect(input[5]).toMatchObject({ content: [{ text: 'Expiry' }] })
+  expect(input[6].props).toMatchObject({ name: 'Mockup_A.html', caption: 'Mockup A', url: expect.stringMatching(`^/files/${made.id}/.+/Mockup_A.html$`) })
+  const page = await call('GET', input[6].props.url)
+  expect(await page.text()).toBe('<h1>A</h1>')
+  expect(page.headers.get('content-security-policy')).toContain('sandbox')
+  expect(input[7].props.url).toBe(shot.url.replace(b, made.id))
+  expect((await call('GET', input[7].props.url)).status).toBe(200)
+  expect(input[8].content[0]).toMatchObject({ type: 'link', href: 'https://x.io' })
+
+  // the whole map under its title; a title from the owner wins; other kinds come as text
+  const log = (await j('POST', items, { body: { kind: 'log', text: 'thinking' } })).body.id
+  const note = (await j('POST', items, { body: { kind: 'markdown', text: '- [ ] try it' } })).body.id
+  const whole = (await promote({ title: '  Build SSO ', picks: [{ item: map.id }, { item: log }, { item: note }] })).body
+  const t2 = (await j('GET', `/api/tasks/${whole.id}`, { cookie: kim })).body.task
+  expect(t2.title).toBe('Build SSO')
+  expect(t2.input.map((x: any) => x.content?.[0]?.text)).toEqual(['From brainstorm ', 'Login v2', 'Magic link', 'Passkeys', 'SSO', 'thinking', 'try it'])
+  expect(t2.input[4].children).toEqual([para('Google')])
+  expect(t2.input[0].content[1].props.title).toBe('Login page')
+
+  // notes keep no block ids (the editor adds them): a node and its whole map in one task can't clash; a bad title falls back
+  await put(map.id, { title: 'Login v2', root: { ...edited.body.root, children: [{ ...edited.body.root.children[0], blocks: [{ ...para('x'), id: 'b1' }] }] } })
+  const both = (await promote({ title: {}, picks: [{ item: map.id }, { item: map.id, node: 'm' }] })).body
+  const t3 = (await j('GET', `/api/tasks/${both.id}`, { cookie: kim })).body.task
+  expect(t3.title).toBe('Login v2')
+  expect(JSON.stringify(t3.input)).not.toContain('"id":"b1"')
+  expect(t3.input.filter((x: any) => x.content?.[0]?.text === 'x')).toHaveLength(1) // under the node's heading
+  expect(t3.input.find((x: any) => x.content?.[0]?.text === 'Magic link').children).toEqual([para('x'), expect.objectContaining({ content: [expect.objectContaining({ text: 'Expiry' })] })])
 })

@@ -9,6 +9,7 @@ const hits = [
   { id: 'p1', title: 'Proj', sub: null, type: 'project' },
   { id: 't1', title: '', sub: 'Proj', type: 'task', status: 'in_progress' },
   { id: 'm1', title: 'Tpl', sub: null, type: 'template' },
+  { id: 'b1', title: '', sub: 'Proj', type: 'brainstorm', status: 'done' },
 ]
 let fetch: ReturnType<typeof vi.fn>
 const loc = { href: '', pathname: '/' }
@@ -175,10 +176,11 @@ describe('SearchPalette', () => {
   it('loads immediately, then debounces queries', async () => {
     const { input } = await open()
     expect(fetch).toHaveBeenCalledWith('/api/search?q=&recent=', expect.anything())
-    expect(screen.getAllByRole('option')).toHaveLength(3)
+    expect(screen.getAllByRole('option')).toHaveLength(4)
     screen.getByText('Untitled task')
-    expect(screen.getByLabelText('in progress').className).toBe('status status-in_progress') // status dot, tasks only
-    expect(document.querySelectorAll('.hit-status .status')).toHaveLength(1)
+    screen.getByText('Untitled brainstorm')
+    expect(screen.getByLabelText('in progress').className).toBe('status status-in_progress') // status dot: tasks and brainstorms
+    expect(document.querySelectorAll('.hit-status .status')).toHaveLength(2)
     screen.getByRole('img', { name: 'project' }) // projects and templates get an icon instead of a blank
     screen.getByRole('img', { name: 'template' })
     fireEvent.change(input, { target: { value: 'z' } })
@@ -211,11 +213,12 @@ describe('SearchPalette', () => {
     const selected = () => screen.getAllByRole('option').findIndex((o) => o.getAttribute('aria-selected') === 'true')
     fireEvent.keyDown(input, { key: 'ArrowUp' })
     expect(selected()).toBe(0)
-    fireEvent.keyDown(input, { key: 'ArrowDown' })
-    fireEvent.keyDown(input, { key: 'ArrowDown' })
-    fireEvent.keyDown(input, { key: 'ArrowDown' })
-    expect(selected()).toBe(2)
-    expect(input.getAttribute('aria-activedescendant')).toBe('hit-2')
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(selected()).toBe(3)
+    expect(input.getAttribute('aria-activedescendant')).toBe('hit-3')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(loc.href).toBe('/t/b1') // brainstorms live at /t/ like tasks
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(loc.href).toBe('/templates/m1')
     fireEvent.keyDown(input, { key: 'ArrowUp' })

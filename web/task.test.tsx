@@ -12,9 +12,9 @@ vi.mock('./editor.tsx', () => ({
   ),
 }))
 vi.mock('./diagram.tsx', () => ({
-  DiagramView: ({ value }: { value: { kind: string; nodes?: unknown[] } }) => {
-    if (value.nodes?.includes(null)) throw new Error('bad node') // like the real layout() on a null node
-    return <p>diagram {value.kind}</p>
+  DiagramView: ({ value, onNodeClick }: { value: { kind: string; nodes?: { id: string; label: string }[] }; onNodeClick?: (id: string) => void }) => {
+    if (value.nodes?.includes(null as never)) throw new Error('bad node') // like the real layout() on a null node
+    return <p>diagram {value.kind}{onNodeClick && value.nodes!.map((n) => <button key={n.id} onClick={() => onNodeClick(n.id)}>node {n.label}</button>)}</p>
   },
   DiagramViewer: ({ value, onClose }: { value: { kind: string }; onClose: () => void }) => (
     <div role="dialog">viewer {value.kind}<button onClick={onClose}>Close</button></div>
@@ -35,7 +35,8 @@ beforeEach(() => {
   payload = { task, runs: [], owner: true, project: { id: 'p1', title: 'Alpha' } }
   url = '/api/tasks/t1'
   fetch = vi.fn(async (u: string, init?: RequestInit) => {
-    if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => ({}) }
+    if (init?.method === 'PUT' || init?.method === 'DELETE') return { ok: true, status: 200, json: async () => ({}) }
+    if (u.endsWith('/promote')) return writeFails ? { ok: false, status: 404, statusText: 'x', json: async () => ({ error: 'Item not found' }) } : { ok: true, status: 200, json: async () => ({ id: 'n1' }) }
     if (init?.method === 'PATCH' || init?.method === 'POST')
       return writeFails ? { ok: false, status: 400, statusText: 'x', json: async () => ({ error: 'text required' }) } : { ok: true, status: 200, json: async () => ({ ok: true }) }
     if (u === '/api/active') return { ok: true, status: 200, json: async () => [] }
@@ -667,5 +668,105 @@ describe('runs: stale, metrics, questions, run again', () => {
     fireEvent.click(screen.getByText('● dictate'))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'answer' })) }) // answering stops listening
     screen.getByText('● dictate')
+  })
+})
+
+describe('brainstorm', () => {
+  const item = (id: number, kind: string, data: unknown) => ({ id, kind, data, created_at: when })
+  const items = [
+    item(1, 'mindmap', { title: 'Login', root: { id: 'r', label: 'Login', children: [{ id: 'a', label: 'Magic link', children: [] }] } }),
+    item(2, 'markdown', { text: '- [ ] Plan it\nthen do it' }),
+    item(3, 'html', { title: 'Mockup A', html: '<p>A</p>' }),
+    item(4, 'question', { text: 'why?' }),
+    item(5, 'log', { text: 'thinking' }),
+  ]
+  const calls = (method: string) => fetch.mock.calls.filter(([, i]) => i?.method === method).map(([u, i]) => [u, i.body && JSON.parse(i.body)])
+  beforeEach(() => {
+    payload.task = { ...task, brainstorm: 1, status: 'done' }
+    payload.runs = [{ id: 'r1', status: 'done', summary: '', created_at: when, finished_at: when, items }]
+  })
+
+  it('the owner picks items and mind map nodes, then creates one task from them', async () => {
+    await open()
+    screen.getByText(/brainstorm · your agent posts ideas/)
+    screen.getByText(/pick the rest and create tasks/)
+    expect(screen.getByText('Alpha').closest('a')!.getAttribute('href')).toBe('/p/p1#brainstorms')
+    expect(screen.getAllByLabelText('pick')).toHaveLength(3) // not on questions or log lines
+    expect(screen.getAllByText('delete')).toHaveLength(3)
+    expect(screen.queryByText(/^\d+ picked$/)).toBeNull()
+    fireEvent.click(screen.getAllByLabelText('pick')[1]) // the write-up
+    fireEvent.click(screen.getByRole('button', { name: 'node Magic link' }))
+    fireEvent.click(screen.getByLabelText('pick for a task'))
+    screen.getByText('2 picked')
+    fireEvent.click(screen.getByRole('button', { name: 'create task' }))
+    const dlg = screen.getByRole('dialog', { name: 'Create task' })
+    screen.getByText('create a task from 2 picks')
+    screen.getByText('Magic link', { selector: '.pick-list li' })
+    expect(screen.getByLabelText('Task title')).toHaveProperty('value', 'Plan it')
+    fireEvent.change(screen.getByLabelText('Task title'), { target: { value: 'Magic links' } })
+    await act(async () => { fireEvent.click(screen.getByText('create task', { selector: 'dialog button' })) })
+    expect(calls('POST')).toEqual([['/api/tasks/t1/promote', { title: 'Magic links', picks: [{ item: 2 }, { item: 1, node: 'a' }] }]])
+    screen.getByText('task created')
+    expect(screen.getByText('open task →').getAttribute('href')).toBe('/t/n1')
+    expect(screen.queryByText(/^\d+ picked$/)).toBeNull()
+    fireEvent.click(screen.getByText('stay here'))
+    expect(dlg.isConnected).toBe(false)
+  })
+
+  it('a failed create shows the error and keeps the picks; clear drops them', async () => {
+    writeFails = true
+    await open()
+    fireEvent.click(screen.getAllByLabelText('pick')[0]) // the map, picked and unpicked
+    fireEvent.click(screen.getAllByLabelText('pick')[0])
+    expect(screen.queryByText(/^\d+ picked$/)).toBeNull()
+    fireEvent.click(screen.getAllByLabelText('pick')[2])
+    fireEvent.click(screen.getByRole('button', { name: 'create task' }))
+    expect(screen.getByLabelText('Task title')).toHaveProperty('value', 'Mockup A')
+    await act(async () => { fireEvent.click(screen.getByText('create task', { selector: 'dialog button' })) })
+    screen.getByText('Item not found')
+    fireEvent.click(screen.getByText('cancel'))
+    screen.getByText('1 picked')
+    fireEvent.click(screen.getByText('clear'))
+    expect(screen.queryByText(/^\d+ picked$/)).toBeNull()
+  })
+
+  it('edits a write-up and deletes items after asking', async () => {
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'edit' }))
+    expect(screen.getByLabelText('Markdown')).toHaveProperty('value', '- [ ] Plan it\nthen do it')
+    fireEvent.click(screen.getByText('cancel'))
+    expect(screen.queryByLabelText('Markdown')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'edit' }))
+    fireEvent.change(screen.getByLabelText('Markdown'), { target: { value: 'better' } })
+    fetch.mockImplementationOnce(async () => ({ ok: false, status: 413, statusText: 'x', json: async () => ({ error: 'Request body too large' }) }))
+    await act(async () => { fireEvent.click(screen.getByText('save')) })
+    screen.getByText('Request body too large') // kept open with the error
+    await act(async () => { fireEvent.click(screen.getByText('save')) })
+    expect(calls('PUT')).toEqual([['/api/tasks/t1/runs/r1/items/2', { text: 'better' }], ['/api/tasks/t1/runs/r1/items/2', { text: 'better' }]])
+    expect(screen.queryByLabelText('Markdown')).toBeNull()
+
+    fireEvent.click(screen.getAllByLabelText('pick')[2]) // picked, then deleted: the reload drops the pick
+    fireEvent.click(screen.getAllByText('delete')[2])
+    screen.getByText('delete this html?')
+    payload.runs = [{ ...payload.runs[0], items: items.filter((i) => i.id !== 3) }]
+    await act(async () => { fireEvent.click(screen.getByText('delete', { selector: 'dialog button' })) })
+    expect(calls('DELETE')).toEqual([['/api/tasks/t1/runs/r1/items/3', undefined]])
+    expect(screen.queryByText(/^\d+ picked$/)).toBeNull()
+    fireEvent.click(screen.getAllByText('delete')[0])
+    screen.getByText('delete this mind map?')
+  })
+
+  it('viewers, share pages and plain tasks get no tools', async () => {
+    payload.owner = false
+    const r = await open()
+    screen.getByText(/brainstorm · your agent posts ideas, mockups and mind maps as output$/)
+    expect(screen.queryByLabelText('pick')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'node Magic link' })) // read-only node panel
+    expect(screen.queryByLabelText('Node label')).toBeNull()
+    r.unmount()
+    payload = { ...payload, owner: true, task: { ...task } }
+    await open()
+    expect(screen.queryByLabelText('pick')).toBeNull()
+    expect(screen.queryByText(/brainstorm ·/)).toBeNull()
   })
 })

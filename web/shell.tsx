@@ -111,7 +111,7 @@ export function visitTask(id: string) {
   try { localStorage.setItem(RECENT, JSON.stringify([id, ...recentTasks().filter((x) => x !== id)].slice(0, 3))) } catch {}
 }
 
-type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template'; status?: string | null; recent?: number }
+type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template' | 'brainstorm'; status?: string | null; recent?: number }
 const hitUrl = (h: Hit) => (h.type === 'project' ? `/p/${h.id}` : h.type === 'template' ? `/templates/${h.id}` : `/t/${h.id}`)
 
 // projects and templates have no status: a folder / a dashed page fills the dot column
@@ -161,7 +161,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
           <li key={h.type + h.id} id={`hit-${i}`} role="option" aria-selected={i === active} className={i === active ? 'on' : ''}
             onMouseEnter={() => setActive(i)} onClick={() => go(h)}>
             <span className="hit-type">{h.recent ? 'recent' : h.type}</span>
-            <span className="hit-status">{h.type === 'task'
+            <span className="hit-status">{h.type === 'task' || h.type === 'brainstorm'
               ? h.status && <span className={`status status-${h.status}`} role="img" title={h.status.replace('_', ' ')} aria-label={h.status.replace('_', ' ')} />
               : <HitIcon type={h.type} archived={h.status === 'archived'} />}</span>
             <span className="hit-title">{h.title || `Untitled ${h.type}`}</span>

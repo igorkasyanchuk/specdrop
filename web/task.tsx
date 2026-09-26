@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import type { FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
@@ -8,6 +8,8 @@ import type { Diagram } from './diagram.tsx'
 import { api, aiPrompt, copy, duration, fmtDate, fmtTime, shareLink } from './api.ts'
 import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, SaveState, Status, TASK_ARCHIVE, getDebug, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
+import { MindmapItem, Picks } from './mindmap.tsx'
+import type { Pick } from './mindmap.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = {
@@ -15,7 +17,7 @@ type Run = {
   agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
-type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string; snippet?: number | boolean }
+type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string; snippet?: number | boolean; brainstorm?: number }
 
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 // an agent is on it, finished, or the task is archived: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
@@ -43,7 +45,17 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
   const [refresh, setRefresh] = useState(0) // bumped after an answer or "mark failed" to reload at once
-  const [confirm, setConfirm] = useState<'archive' | 'rerun' | 'prompt' | null>(null)
+  const [confirm, setConfirm] = useState<'archive' | 'rerun' | 'prompt' | 'promote' | null>(null)
+  const [picks, setPicks] = useState<Map<string, Pick>>(() => new Map())
+  const pickCtx = useMemo(() => ({
+    has: (k: string) => picks.has(k),
+    toggle: (k: string, p: Pick) => setPicks((m) => { const n = new Map(m); if (!n.delete(k)) n.set(k, p); return n }),
+  }), [picks])
+  // a pick whose item is gone (deleted here or in another tab) would fail the create
+  useEffect(() => {
+    const ids = new Set(runs.flatMap((r) => r.items.map((i) => i.id)))
+    setPicks((m) => ([...m.values()].every((p) => ids.has(p.item)) ? m : new Map([...m].filter(([, p]) => ids.has(p.item)))))
+  }, [runs])
   const cols = split > 0
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
@@ -86,10 +98,14 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
     try { localStorage.setItem(COLS(id), String(n)) } catch {}
   }
   const sideBySide = cols && !template
-  const title = task.title || (template ? 'Untitled template' : 'Untitled task')
+  const brainstorm = !!task.brainstorm && !template
+  // the owner reworks a brainstorm's output: edit or delete items, pick them (and mind map nodes) for a new task
+  const rework = brainstorm && owner && !share
+  const noun = template ? 'template' : brainstorm ? 'brainstorm' : 'task'
+  const title = task.title || `Untitled ${noun}`
   const crumbs = template
     ? [{ label: 'templates', href: '/templates' }, { label: title }]
-    : project ? [{ label: project.title || 'Untitled project', href: `/p/${project.id}` }, { label: title }] : []
+    : project ? [{ label: project.title || 'Untitled project', href: `/p/${project.id}${brainstorm ? '#brainstorms' : ''}` }, { label: title }] : []
   return (
     <Shell crumbs={crumbs} actions={<>
       {owner && <SaveState state={state} />}
@@ -102,9 +118,11 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         {owner && <label className="check" title="Also offer it under /snippet in any task, to insert its blocks where the cursor is">
           <input type="checkbox" checked={!!task.snippet} onChange={(e) => patch({ snippet: e.target.checked }, 0)} /> snippet (insert with /snippet)
         </label>}</p>}
+      {brainstorm && <p className="eyebrow template-tag">brainstorm · your agent posts ideas, mockups and mind maps as output{owner && !share &&
+        ': edit them, delete what you don’t like, pick the rest and create tasks'}</p>}
       <header className="task-head">
         {editable
-          ? <input className="title-input" placeholder={template ? 'Untitled template' : 'Untitled task'} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
+          ? <input className="title-input" placeholder={`Untitled ${noun}`} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
           : <h1>{title}</h1>}
         {lockable && (
           <button className={`lock${unlocked ? ' on' : ''}`} aria-pressed={unlocked} onClick={() => setUnlockedFor(unlocked ? null : task.status)}
@@ -131,6 +149,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         onConfirm={async () => { if (await copy(aiPrompt(id))) patch({ status: 'ready' }, 0) }} onClose={() => setConfirm(null)} />}
 
       {confirm === 'prompt' && <PromptDialog id={id} saved={state !== 'saving'} onClose={() => setConfirm(null)} />}
+      {confirm === 'promote' && <PromoteDialog id={id} picks={[...picks.values()]} onDone={() => setPicks(new Map())} onClose={() => setConfirm(null)} />}
 
       <div className={sideBySide ? 'task-cols' : undefined} style={sideBySide ? { gridTemplateColumns: gridColumns(split) } : undefined}>
       <section>
@@ -146,12 +165,21 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       {sideBySide && <Splitter value={split} onDone={saveSplit} />}
       {!template && <section onClick={outputPics}>
         <p className="eyebrow section-label">output</p>
+        <Picks.Provider value={rework ? pickCtx : null}>
         {runs.length === 0
           ? <div className="empty">no runs yet{!share && task.status === 'draft' && ' — copy the prompt for ai above and give it to your agent'}</div>
-          : [...runs].reverse().map((r) => <RunView key={r.id} run={r} taskId={id} owner={owner && !share} onChange={() => setRefresh((n) => n + 1)} />)}
+          : [...runs].reverse().map((r) => <RunView key={r.id} run={r} taskId={id} owner={owner && !share} rework={rework} onChange={() => setRefresh((n) => n + 1)} />)}
+        </Picks.Provider>
         {outputLightbox}
       </section>}
       </div>
+      {rework && picks.size > 0 && (
+        <div className="picks-bar" role="region" aria-label="Picked for a task">
+          <span>{picks.size} picked</span>
+          <button className="primary" onClick={() => setConfirm('promote')}>create task</button>
+          <button onClick={() => setPicks(new Map())}>clear</button>
+        </div>
+      )}
     </Shell>
   )
 }
@@ -237,7 +265,7 @@ const LockIcon = ({ open }: { open: boolean }) => (
   </svg>
 )
 
-function RunView({ run, taskId, owner, onChange }: { run: Run; taskId: string; owner: boolean; onChange: () => void }) {
+function RunView({ run, taskId, owner, rework = false, onChange }: { run: Run; taskId: string; owner: boolean; rework?: boolean; onChange: () => void }) {
   const [busy, setBusy] = useState(false)
   const fail = () => {
     setBusy(true)
@@ -266,15 +294,90 @@ function RunView({ run, taskId, owner, onChange }: { run: Run; taskId: string; o
         {/* one malformed item (written by anyone with the link) must not take down the whole task page */}
         {/* links first: the PR, deploy or published artifact is what the reader came for */}
         {groupImages([...run.items.filter((it) => it.kind === 'link'), ...run.items.filter((it) => it.kind !== 'link')]).map((g) => {
+          const url = (it: Item) => `/api/tasks/${taskId}/runs/${run.id}/items/${it.id}`
           const items = g.map((it) => (
             <ErrorBoundary key={it.id} fallback={<div className="log muted">Couldn't render this {str(it.kind)} item.</div>}>
-              {it.kind === 'question' ? <Question item={it} url={`/api/tasks/${taskId}/runs/${run.id}/items/${it.id}/answer`} owner={owner && !run.finished_at} onChange={onChange} /> : <OutputItem item={it} />}
+              {it.kind === 'question' ? <Question item={it} url={`${url(it)}/answer`} owner={owner && !run.finished_at} onChange={onChange} />
+                : <ItemTools item={it} url={url(it)} on={rework && it.kind !== 'log'} onChange={onChange}>
+                  {it.kind === 'mindmap' ? <MindmapItem id={it.id} data={it.data} url={url(it)} taskId={taskId} owner={rework} /> : <OutputItem item={it} />}
+                </ItemTools>}
             </ErrorBoundary>
           ))
           return g[0].kind === 'image' ? <div key={g[0].id} className="out-grid">{items}</div> : items
         })}
       </div>
     </article>
+  )
+}
+
+// what a pick is called in the picks list and the new task's default title
+const itemLabel = ({ kind, data }: Item) =>
+  str(data?.title || data?.caption || data?.name || (kind === 'mindmap' && data?.root?.label) || str(data?.text).split('\n').find((l) => l.trim())?.replace(/^\s*(#+|>|[-*](\s+\[[ xX]\])?|\d+\.)\s*/, '') || kind).slice(0, 120)
+
+// a brainstorm's output, for its owner: pick an item for a new task, edit a write-up, delete what didn't work out
+function ItemTools({ item, url, on, onChange, children }: { item: Item; url: string; on: boolean; onChange: () => void; children: ReactNode }) {
+  const picks = useContext(Picks)
+  const [confirm, setConfirm] = useState(false)
+  const [text, setText] = useState<string | null>(null) // editing a markdown item
+  const [error, setError] = useState('')
+  if (!on || !picks) return children
+  const key = String(item.id)
+  const save = (e: FormEvent) => {
+    e.preventDefault()
+    api(url, { method: 'PUT', body: { text } }).then(() => { setText(null); setError(''); onChange() }, (err) => setError(err.message))
+  }
+  return (
+    <div className="bs-item">
+      <div className="bs-tools">
+        <label className="check" title="Pick for a new task"><input type="checkbox" checked={picks.has(key)} onChange={() => picks.toggle(key, { item: item.id, label: itemLabel(item) })} /> pick</label>
+        {item.kind === 'markdown' && text == null && <button onClick={() => setText(str(item.data.text))}>edit</button>}
+        <button onClick={() => setConfirm(true)}>delete</button>
+      </div>
+      {text != null
+        ? <form className="md-edit" onSubmit={save}>
+            <textarea className="field mono-field" rows={Math.min(24, text.split('\n').length + 2)} aria-label="Markdown" value={text} onChange={(e) => setText(e.target.value)} />
+            <span className="row-actions"><button className="primary">save</button><button type="button" onClick={() => setText(null)}>cancel</button></span>
+            {error && <p className="error">{error}</p>}
+          </form>
+        : children}
+      {confirm && <ConfirmDialog title={`delete this ${item.kind === 'mindmap' ? 'mind map' : item.kind}?`} action="delete"
+        body="It goes from this brainstorm for good. Tasks already created from it keep their copy."
+        onConfirm={async () => { await api(url, { method: 'DELETE' }); onChange() }}
+        onClose={() => setConfirm(false)} />}
+    </div>
+  )
+}
+
+// picks → one new draft task in this project (the server copies the content and links back to the brainstorm)
+function PromoteDialog({ id, picks, onDone, onClose }: { id: string; picks: Pick[]; onDone: () => void; onClose: () => void }) {
+  const [title, setTitle] = useState(() => picks.find((p) => p.label)?.label ?? '')
+  const [made, setMade] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const create = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const r = await api<{ id: string }>(`/api/tasks/${id}/promote`, { method: 'POST', body: { title, picks: picks.map(({ item, node }) => ({ item, node })) } })
+      setMade(r.id)
+      onDone()
+    } catch (err) { setError((err as Error).message) }
+    setBusy(false)
+  }
+  return (
+    <Modal label="Create task" onClose={onClose}>
+      {made ? <>
+        <p className="confirm-title plain">task created</p>
+        <p className="confirm-body">A draft in this project with what you picked and a link back to this brainstorm.</p>
+        <div className="confirm-actions"><button autoFocus onClick={onClose}>stay here</button><a className="btn primary" href={`/t/${made}`}>open task →</a></div>
+      </> : <form onSubmit={create}>
+        <p className="confirm-title plain">create a task from {picks.length} pick{picks.length === 1 ? '' : 's'}</p>
+        <ul className="pick-list">{picks.map((p) => <li key={`${p.item}:${p.node ?? ''}`}>{p.label || 'untitled'}</li>)}</ul>
+        <input className="field" autoFocus aria-label="Task title" placeholder="task title" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
+        {error && <p className="error">{error}</p>}
+        <div className="confirm-actions"><button type="button" onClick={onClose}>cancel</button><button className="primary" disabled={busy}>{busy ? 'creating…' : 'create task'}</button></div>
+      </form>}
+    </Modal>
   )
 }
 

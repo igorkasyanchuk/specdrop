@@ -41,6 +41,8 @@ if (!cols.includes('project_id')) db.exec('alter table tasks add column project_
 if (!cols.includes('share_id')) db.exec('alter table tasks add column share_id text')
 // snippet: a template also offered under /snippet, to insert its blocks into any task
 if (!cols.includes('snippet')) db.exec('alter table tasks add column snippet integer not null default 0')
+// brainstorm: a task whose output is ideas (mockups, mind maps) the owner edits and turns into tasks
+if (!cols.includes('brainstorm')) db.exec('alter table tasks add column brainstorm integer not null default 0')
 const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)
 if (!userCols.includes('first_name')) db.exec(`alter table users add column first_name text not null default ''`)
 if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)

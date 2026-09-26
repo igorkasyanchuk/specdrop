@@ -8,7 +8,8 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
-import { markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
+import { markdownToBlocks, normalizeDiagram, normalizeMindmap, taskToMarkdown } from './markdown.ts'
+import type { Block, MindNode } from './markdown.ts'
 import {
   DATA_DIR, STALE_SQL, UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, staleCutoff, verifyPassword,
 } from './db.ts'
@@ -35,7 +36,7 @@ bootstrap(process.env.ADMIN_EMAIL ?? 'admin', PASSWORD)
 const TASK_STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 // waiting: the run posted a question nobody has answered yet (set by the server, not by PATCH)
 const RUN_STATUSES = ['in_progress', 'done', 'failed']
-const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'video', 'diagram', 'html', 'question']
+const ITEM_KINDS = ['log', 'markdown', 'link', 'file', 'image', 'video', 'diagram', 'html', 'question', 'mindmap']
 // Compared against when the email is unknown, so a miss costs the same scrypt as a hit.
 const DUMMY_HASH = hashPassword(randomUUID())
 
@@ -46,6 +47,7 @@ export class HttpError extends Error {
 
 const setTaskStatus = (id: string, status: string) =>
   db.prepare('update tasks set status = ?, updated_at = ? where id = ?').run(status, now(), id)
+const touch = (id: string) => db.prepare('update tasks set updated_at = ? where id = ?').run(now(), id)
 
 function dirSize(dir: string): number {
   if (!fs.existsSync(dir)) return 0
@@ -339,7 +341,7 @@ app.delete('/api/users/:id', auth, adminOnly, (c) => {
 
 // ---------- projects ----------
 app.get('/api/projects', agentAuth, (c) => c.json(db.prepare(`
-  select p.id, p.title, p.description, p.archived, p.updated_at, count(nullif(t.status, 'archived')) as tasks
+  select p.id, p.title, p.description, p.archived, p.updated_at, count(case when t.status != 'archived' and t.brainstorm = 0 then 1 end) as tasks
   from projects p left join tasks t on t.project_id = p.id
   where p.user_id = ? group by p.id order by p.updated_at desc`).all(me(c).id)))
 
@@ -351,7 +353,7 @@ app.post('/api/projects', auth, async (c) => {
 app.get('/api/projects/:id', auth, (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
   const q = `%${c.req.query('q') ?? ''}%`
-  const tasks = db.prepare(`select id, title, status, created_at, updated_at from tasks
+  const tasks = db.prepare(`select id, title, status, brainstorm, created_at, updated_at from tasks
     where project_id = ? and title like ? order by created_at desc`).all(p.id, q)
   return c.json({ project: p, tasks })
 })
@@ -389,10 +391,10 @@ app.delete('/api/projects/:id', auth, (c) => {
 })
 
 // New task row; the count check sits inside the insert so parallel posts can't pass the cap.
-function insertTask(id: string, userId: string, projectId: string, title: string, input: string) {
-  const info = db.prepare(`insert into tasks (id, user_id, project_id, title, input, share_id, created_at, updated_at)
-    select ?, ?, ?, ?, ?, ?, ?, ? where (select count(*) from tasks where project_id = ?) < ?`)
-    .run(id, userId, projectId, title, input, randomUUID().replaceAll('-', ''), now(), now(), projectId, MAX_PROJECT_TASKS)
+function insertTask(id: string, userId: string, projectId: string, title: string, input: string, brainstorm = false) {
+  const info = db.prepare(`insert into tasks (id, user_id, project_id, title, input, brainstorm, share_id, created_at, updated_at)
+    select ?, ?, ?, ?, ?, ?, ?, ?, ? where (select count(*) from tasks where project_id = ?) < ?`)
+    .run(id, userId, projectId, title, input, Number(brainstorm), randomUUID().replaceAll('-', ''), now(), now(), projectId, MAX_PROJECT_TASKS)
   if (!info.changes) throw new HttpError(409, `Task limit reached (${MAX_PROJECT_TASKS} per project)`)
   db.prepare('update projects set updated_at = ? where id = ?').run(now(), projectId)
 }
@@ -405,10 +407,11 @@ function agentSpec(title: unknown, text: unknown) {
   return { title: (title ?? '').trim().slice(0, 200), input: JSON.stringify(blocks) }
 }
 
-// body.template: id of one of your templates to copy title, blocks and files from; otherwise {title, text} (agents)
+// body.template: id of one of your templates to copy title, blocks and files from; otherwise {title, text} (agents).
+// brainstorm: true makes a brainstorm (never from a template)
 app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  type Body = { template?: string; suffix?: string; title?: unknown; text?: unknown }
+  type Body = { template?: string; suffix?: string; title?: unknown; text?: unknown; brainstorm?: unknown }
   const body: Body = (await c.req.json<Body>().catch(() => null)) || {}
   const id = randomUUID()
   let { title, input } = body.template ? { title: '', input: '[]' } : agentSpec(body.title, body.text)
@@ -420,7 +423,7 @@ app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
     title = tpl.title && `${tpl.title} · ${suffix}`
     input = JSON.stringify(tpl.input).replaceAll(`/files/${tpl.id}/`, `/files/${id}/`)
   }
-  insertTask(id, me(c).id, p.id, title, input)
+  insertTask(id, me(c).id, p.id, title, input, !body.template && body.brainstorm === true)
   // files after the row: a dir without its task is swept on boot (db.ts)
   const src = tpl && path.join(UPLOADS, tpl.id)
   if (src && fs.existsSync(src)) fs.cpSync(src, path.join(UPLOADS, id), { recursive: true })
@@ -446,12 +449,13 @@ app.get('/api/search', auth, (c) => {
   const q = `%${(c.req.query('q') ?? '').trim()}%`
   const uid = me(c).id
   const ids = (c.req.query('recent') ?? '').split(',').filter(Boolean).slice(0, 3)
-  const one = db.prepare(`select t.id, t.title, p.title as sub, 'task' as type, t.status, 1 as recent
+  const one = db.prepare(`select t.id, t.title, p.title as sub, case t.brainstorm when 1 then 'brainstorm' else 'task' end as type, t.status, 1 as recent
     from tasks t join projects p on p.id = t.project_id where t.id = ? and t.user_id = ? and t.template = 0 and t.title like ?`)
   const recent = ids.map((id) => one.get(id, uid, q)).filter(Boolean) as { id: string }[]
   const projects = db.prepare(`select id, title, description as sub, 'project' as type, case archived when 1 then 'archived' end as status from projects
     where user_id = ? and (title like ? or description like ?) order by updated_at desc limit 6`).all(uid, q, q)
-  const tasks = db.prepare(`select t.id, t.title, p.title as sub, case t.template when 1 then 'template' else 'task' end as type,
+  const tasks = db.prepare(`select t.id, t.title, p.title as sub,
+    case when t.template = 1 then 'template' when t.brainstorm = 1 then 'brainstorm' else 'task' end as type,
     case t.template when 1 then null else t.status end as status
     from tasks t left join projects p on p.id = t.project_id
     where t.user_id = ? and t.title like ? order by t.updated_at desc limit 12`).all(uid, q) as { id: string }[]
@@ -482,6 +486,9 @@ app.put('/api/tasks/:id', auth, async (c) => {
   return c.json({ ok: true })
 })
 
+// a block copied into another document without its id (and its children's): the editor gives it a new one
+const freshBlock = ({ id, ...b }: any): Block => ({ ...b, children: Array.isArray(b.children) ? b.children.map(freshBlock) : [] })
+
 // /snippet in the editor: blocks of your snippet templates, in the order asked, to insert into this task (or template).
 // Their files are copied into this task's upload dir, like a task made from a template; block ids are dropped (new ones per insert).
 app.post('/api/tasks/:id/snippets', auth, async (c) => {
@@ -494,8 +501,7 @@ app.post('/api/tasks/:id/snippets', auth, async (c) => {
   // ponytail: counts a snippet's files again when they were copied in before (the copy overwrites them); near the quota that's a 413 too early
   if (dirSize(path.join(UPLOADS, t.id)) + dirs.reduce((n, d) => n + dirSize(d), 0) > MAX_TASK) return c.json({ error: 'Task storage quota exceeded' }, 413)
   for (const d of dirs) fs.cpSync(d, path.join(UPLOADS, t.id), { recursive: true })
-  const fresh = ({ id, ...b }: any): unknown => ({ ...b, children: Array.isArray(b.children) ? b.children.map(fresh) : [] })
-  const blocks = snips.flatMap((s) => JSON.parse(JSON.stringify(s!.input).replaceAll(`/files/${s!.id}/`, `/files/${t.id}/`)).map(fresh))
+  const blocks = snips.flatMap((s) => JSON.parse(JSON.stringify(s!.input).replaceAll(`/files/${s!.id}/`, `/files/${t.id}/`)).map(freshBlock))
   return c.json({ blocks })
 })
 
@@ -533,15 +539,18 @@ app.get('/api/share/:sid', (c) => {
   const t = id && getTask(id)
   if (!t) throw new HttpError(404, 'Task not found')
   const { user_id, project_id, share_id, ...pub } = t
+  // what each run cost and which agent/model ran it is the owner's business
+  const runs = getRuns(t.id).map(({ agent, model, tokens, cost, input_tokens, output_tokens, ...r }) => r)
+  // mentions sit in the spec and in the owner's mind map notes; other item data is the agent's, shown as it is
   const mentioned: string[] = []
-  pub.input = JSON.parse(JSON.stringify(t.input), (_, v) => {
+  const unmention = <T>(x: T): T => JSON.parse(JSON.stringify(x), (_, v) => {
     if (v?.type !== 'mention') return v
     if (v.props?.id) mentioned.push(String(v.props.id))
     return { type: 'text', text: `@${v.props?.title ?? ''}`, styles: {} }
   })
-  // what each run cost and which agent/model ran it is the owner's business
-  const runs = getRuns(t.id).map(({ agent, model, tokens, cost, input_tokens, output_tokens, ...r }) => r)
-  let body = JSON.stringify({ task: pub, runs, owner: false, project: null })
+  pub.input = unmention(t.input)
+  const items = (r: (typeof runs)[number]) => r.items.map((i) => (i.kind === 'mindmap' ? { ...i, data: unmention(i.data) } : i))
+  let body = JSON.stringify({ task: pub, runs: runs.map((r) => ({ ...r, items: items(r) })), owner: false, project: null })
     .replaceAll(`/t/${t.id}`, `/s/${share_id}`).replaceAll(t.id, share_id!).replace(TASK_LINK, '$1hidden')
   for (const m of mentioned) body = body.replaceAll(m, 'hidden')
   return c.json(JSON.parse(body))
@@ -691,9 +700,31 @@ app.post('/api/tasks/:id/runs/:runId/items/:itemId/answer', auth, async (c) => {
   // an answer is activity too: the agent was waiting on us, not dead
   db.prepare(`update runs set last_activity_at = ?, status = case when status = 'waiting' and not ${OPEN_QUESTION}
     then 'in_progress' else status end where id = ?`).run(now(), r.id)
-  db.prepare('update tasks set updated_at = ? where id = ?').run(now(), t.id)
+  touch(t.id)
   return c.json({ ok: true })
 })
+
+// A JSON item's fields, checked: agents (anyone with the link) write them, the owner edits them.
+function itemData(kind: string, data: Record<string, unknown>, owner = false): Record<string, unknown> {
+  if (!ITEM_KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${ITEM_KINDS}`)
+  if (['link', 'file', 'image', 'video'].includes(kind) && !/^(https?:\/\/|\/files\/)/.test(String(data.url))) throw new HttpError(400, 'url must be http(s)')
+  if (kind === 'diagram') {
+    const d = normalizeDiagram(data.diagram)
+    if (!d) throw new HttpError(400, 'diagram.nodes required')
+    data.diagram = d
+  }
+  if (kind === 'mindmap') {
+    const root = normalizeMindmap(data.root, owner)
+    if (!root) throw new HttpError(400, 'mindmap.root required')
+    return { title: typeof data.title === 'string' ? data.title.slice(0, 200) : '', root }
+  }
+  // only the owner's answer may carry these
+  if (kind === 'question') {
+    if (typeof data.text !== 'string' || !data.text.trim()) throw new HttpError(400, 'question text required')
+    return { text: data.text }
+  }
+  return data
+}
 
 app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
   const t = await task(c)
@@ -709,19 +740,7 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
     if (typeof body.caption === 'string') data.caption = body.caption
   } else {
     ;({ kind, ...data } = await json<{ kind: string }>(c))
-    if (!ITEM_KINDS.includes(kind)) return c.json({ error: `kind must be one of ${ITEM_KINDS}` }, 400)
-    if (['link', 'file', 'image', 'video'].includes(kind) && !/^(https?:\/\/|\/files\/)/.test(String(data.url)))
-      return c.json({ error: 'url must be http(s)' }, 400)
-    if (kind === 'diagram') {
-      const d = normalizeDiagram(data.diagram)
-      if (!d) return c.json({ error: 'diagram.nodes required' }, 400)
-      data.diagram = d
-    }
-    // only the owner's answer may carry these
-    if (kind === 'question') {
-      if (typeof data.text !== 'string' || !data.text.trim()) return c.json({ error: 'question text required' }, 400)
-      data = { text: data.text }
-    }
+    data = itemData(kind, data)
   }
   // count + insert in one statement: parallel posts can't all pass the cap
   const info = db.prepare(`insert into items (run_id, kind, data, created_at) select ?, ?, ?, ?
@@ -733,8 +752,107 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
   }
   db.prepare(`update runs set last_activity_at = ?, status = case when ? and status = 'in_progress' then 'waiting' else status end where id = ?`)
     .run(now(), Number(kind === 'question'), r.id)
-  db.prepare('update tasks set updated_at = ? where id = ?').run(now(), t.id)
+  touch(t.id)
   return c.json({ ...data, id: Number(info.lastInsertRowid), kind })
+})
+
+// ---------- brainstorms: the owner reworks the output, then turns picks into tasks ----------
+const ownItem = (c: Context) => {
+  const t = owned<any>(c, 'tasks', c.req.param('id')!)
+  const item = db.prepare('select id, run_id, kind from items where id = ? and run_id = ?').get(Number(c.req.param('itemId')), run(c, t.id).id) as
+    { id: number; run_id: string; kind: string } | undefined
+  if (!item) throw new HttpError(404, 'Item not found')
+  return { t, item }
+}
+
+// the body is the item's fields as an agent posts them; the kind stays. Questions get answers, not edits.
+app.put('/api/tasks/:id/runs/:runId/items/:itemId', auth, async (c) => {
+  const { t, item } = ownItem(c)
+  if (item.kind === 'question') return c.json({ error: 'Questions are answered, not edited' }, 400)
+  const { kind: _, ...body } = await json<Record<string, unknown>>(c)
+  const data = itemData(item.kind, body, true)
+  db.prepare('update items set data = ? where id = ?').run(JSON.stringify(data), item.id)
+  touch(t.id)
+  return c.json({ ...data, id: item.id, kind: item.kind })
+})
+
+// ponytail: an uploaded file stays on disk (and in the task's quota) until the task goes: the spec or another item may use it too
+app.delete('/api/tasks/:id/runs/:runId/items/:itemId', auth, (c) => {
+  const { t, item } = ownItem(c)
+  db.prepare('delete from items where id = ?').run(item.id)
+  // its last open question gone, the run stops waiting
+  db.prepare(`update runs set status = 'in_progress' where id = ? and status = 'waiting' and not ${OPEN_QUESTION}`).run(item.run_id)
+  touch(t.id)
+  return c.json({ ok: true })
+})
+
+const txt = (text: string) => [{ type: 'text', text, styles: {} }]
+const blk = (type: string, content?: unknown[], props: Record<string, unknown> = {}, children: Block[] = []) =>
+  ({ type, props, ...(content && { content }), children }) as Block
+const branch = (n: MindNode): Block => blk('bulletListItem', txt(n.label), {}, [...(n.blocks ?? []).map(freshBlock), ...n.children.map(branch)])
+const findNode = (n: MindNode, id: string, path: string[] = []): { node: MindNode; path: string[] } | undefined =>
+  n.id === id ? { node: n, path } : n.children.reduce<ReturnType<typeof findNode>>((hit, k) => hit ?? findNode(k, id, [...path, n.label]), undefined)
+
+// picks: [{item, node?}]: output items, or one mind map node (with its branch). One new draft in the same project gets them
+// all under an @mention of this task; HTML pages become attached .html files and this task's files are copied over.
+app.post('/api/tasks/:id/promote', auth, async (c) => {
+  const t = owned<any>(c, 'tasks', c.req.param('id')!)
+  if (!t.project_id) return c.json({ error: 'Templates have no project' }, 400)
+  const body = await json<{ title?: unknown; picks?: unknown }>(c)
+  const picks = Array.isArray(body.picks) ? body.picks : []
+  if (!picks.length || picks.length > 50) return c.json({ error: 'picks: 1 to 50 of {item, node?}' }, 400)
+  const items = new Map(getRuns(t.id).flatMap((r) => r.items).map((i) => [i.id, i]))
+  const id = randomUUID()
+  const s = (v: unknown) => (v == null ? '' : String(v))
+  const blocks = [blk('paragraph', [...txt('From brainstorm '), { type: 'mention', props: { id: t.id, title: t.title || 'Untitled brainstorm' } }])]
+  const pages: { dir: string; name: string; html: string }[] = []
+  let title = ''
+  for (const p of picks) {
+    const it = items.get(Number(p?.item))
+    if (!it) return c.json({ error: 'Item not found' }, 404)
+    const d = it.data ?? {}
+    let label = ''
+    if (it.kind === 'mindmap') {
+      const hit = p.node == null ? { node: d.root as MindNode, path: [] } : findNode(d.root, String(p.node))
+      if (!hit) return c.json({ error: 'Node not found' }, 404)
+      label = (p.node == null && s(d.title)) || hit.node.label
+      blocks.push(blk('heading', txt(label || 'Untitled'), { level: 2 }))
+      if (hit.path.length) blocks.push(blk('paragraph', txt(`In: ${hit.path.join(' › ')}`)))
+      // no block ids: the same notes may come in twice (a node and its whole map)
+      blocks.push(...(hit.node.blocks ?? []).map(freshBlock), ...hit.node.children.map(branch))
+    } else if (it.kind === 'html') {
+      label = s(d.title)
+      const name = `${(label || 'page').replace(/[^\w.-]+/g, '_').replace(/^\.+/, '_').slice(0, 60)}.html`
+      pages.push({ dir: randomUUID(), name, html: s(d.html) })
+      blocks.push(blk('file', undefined, { url: `/files/${id}/${pages.at(-1)!.dir}/${name}`, name, caption: label }))
+    } else if (['image', 'video', 'file'].includes(it.kind)) {
+      label = s(d.caption)
+      blocks.push(blk(it.kind, undefined, { url: s(d.url), name: s(d.name), caption: s(d.caption) }))
+    } else if (it.kind === 'link') {
+      label = s(d.title)
+      blocks.push(blk('paragraph', [{ type: 'link', href: s(d.url), content: txt(s(d.title) || s(d.url)) }]))
+    } else if (it.kind === 'diagram') {
+      blocks.push(blk('diagram', undefined, { kind: s(d.diagram?.kind) || 'flowchart', data: JSON.stringify(d.diagram ?? {}), png: '' }))
+    } else if (it.kind === 'markdown') blocks.push(...markdownToBlocks(s(d.text)))
+    else if (it.kind === 'question') blocks.push(blk('quote', txt(s(d.text))), ...(d.answer ? [blk('paragraph', txt(s(d.answer)))] : []))
+    else blocks.push(blk('paragraph', txt(s(d.text))))
+    title ||= label
+  }
+  // no MAX_TASK_BLOCKS: like the owner's own edits, only this owner's items go in
+  let spec = JSON.stringify(blocks)
+  const dirs = [...new Set([...spec.matchAll(new RegExp(`/files/${t.id}/([\\w-]+)/`, 'g'))].map((m) => m[1]))]
+    .map((d) => path.join(UPLOADS, t.id, d)).filter((d) => fs.existsSync(d))
+  if (dirs.reduce((n, d) => n + dirSize(d), 0) + pages.reduce((n, p) => n + Buffer.byteLength(p.html), 0) > MAX_TASK)
+    return c.json({ error: 'Task storage quota exceeded' }, 413)
+  spec = spec.replaceAll(`/files/${t.id}/`, `/files/${id}/`)
+  insertTask(id, me(c).id, t.project_id, (typeof body.title === 'string' && body.title.trim().slice(0, 200)) || title.slice(0, 200) || t.title, spec)
+  // files after the row: a dir without its task is swept on boot (db.ts)
+  for (const d of dirs) fs.cpSync(d, path.join(UPLOADS, id, path.basename(d)), { recursive: true })
+  for (const p of pages) {
+    fs.mkdirSync(path.join(UPLOADS, id, p.dir), { recursive: true })
+    fs.writeFileSync(path.join(UPLOADS, id, p.dir, p.name), p.html)
+  }
+  return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
 })
 
 // ---------- files: sandboxed so uploaded html/svg can never run on this origin ----------

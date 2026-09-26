@@ -402,15 +402,17 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
   )
 }
 
-// Read mode: the whole screen, drag to pan, scroll or pinch to zoom, Esc closes.
-export function DiagramViewer({ value, onClose }: { value: Diagram; onClose: () => void }) {
+// Read mode: the whole screen, drag to pan, scroll or pinch to zoom, Esc closes. onNodeClick: mind maps open a node.
+type ViewProps = { value: Diagram; onNodeClick?: (id: string) => void }
+const clicks = (on?: (id: string) => void) => (on ? { className: 'clickable', onNodeClick: (_: unknown, n: { id: string }) => on(n.id) } : {})
+export function DiagramViewer({ value, onClose, onNodeClick, title }: ViewProps & { onClose: () => void; title?: string }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current?.showModal() }, [])
   const { nodes, edges } = useMemo(() => toFlow(layout(value)), [value])
   return (
     <dialog ref={ref} className="sd-modal" aria-label="Diagram" onCancel={(e) => { e.preventDefault(); onClose() }}>
       <div className="sd-toolbar">
-        <span className="eyebrow">{KINDS[value.kind]?.title ?? 'Diagram'}</span>
+        <span className="eyebrow">{title ?? KINDS[value.kind]?.title ?? 'Diagram'}</span>
         <span className="hint">drag to pan · scroll or pinch to zoom · <kbd>Esc</kbd> closes</span>
         <span className="grow" />
         <button onClick={onClose}>Close</button>
@@ -420,7 +422,7 @@ export function DiagramViewer({ value, onClose }: { value: Diagram; onClose: () 
           <ReactFlow
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             fitView fitViewOptions={{ maxZoom: 1.5 }} minZoom={0.1} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-            zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }}
+            zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }} {...clicks(onNodeClick)}
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1} />
             <Controls showInteractive={false} />
@@ -431,7 +433,7 @@ export function DiagramViewer({ value, onClose }: { value: Diagram; onClose: () 
   )
 }
 
-export function DiagramView({ value }: { value: Diagram }) {
+export function DiagramView({ value, onNodeClick }: ViewProps) {
   const { nodes, edges } = useMemo(() => toFlow(layout(value)), [value])
   const b = getNodesBounds(nodes)
   const height = Math.max(160, Math.min(520, b.height + 80))
@@ -443,6 +445,7 @@ export function DiagramView({ value }: { value: Diagram }) {
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
             fitView fitViewOptions={{ maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
             panOnDrag={false} zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} preventScrolling={false}
+            {...clicks(onNodeClick)}
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1} />
           </ReactFlow>

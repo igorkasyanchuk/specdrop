@@ -9,7 +9,7 @@ import {
 } from './ui.tsx'
 import type { Theme, Width } from './ui.tsx'
 
-type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number }
+type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number; snippet?: number; brainstorm?: number }
 
 // Debounced list loader with `q` search; `undefined` while loading, `null` when missing/forbidden.
 function useList<T>(url: (q: string) => string, q: string) {
@@ -128,43 +128,66 @@ type ProjectData = { project: { id: string; title: string; description: string; 
 type RunStats = { runs: number; failed: number | null; avg_seconds: number | null; avg_tokens: number | null; cost: number | null }
 type ProjectStats = RunStats & { done_week: number; agents: (RunStats & { agent: string; model: string })[] }
 
-// archived tasks stay out of the list until "archived (n)" is on
+// archived tasks stay out of the list until "archived (n)" is on. Tabs: tasks | brainstorms (#brainstorms, so back and a
+// brainstorm's breadcrumb land on it)
 export function ProjectPage({ id }: { id: string }) {
   const [q, setQ] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [newTask, setNewTask] = useState(false)
+  const [ideas, setIdeas] = useState(() => location.hash === '#brainstorms')
+  const noun = ideas ? 'brainstorm' : 'task'
   const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
-  const [askDelete, dialog] = useConfirmRow('delete', 'task', 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
+  const [askDelete, dialog] = useConfirmRow('delete', noun, 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
   const setStatus = async (r: Row, status: string) => {
     await api(`/api/tasks/${r.id}`, { method: 'PUT', body: { status } })
     setData((d) => d && { ...d, tasks: d.tasks.map((x) => (x.id === r.id ? { ...x, status } : x)) })
   }
-  const [askArchive, archiveDialog] = useConfirmRow('archive', 'task', TASK_ARCHIVE, (r) => setStatus(r, 'archived'))
+  const [askArchive, archiveDialog] = useConfirmRow('archive', noun, TASK_ARCHIVE, (r) => setStatus(r, 'archived'))
+  const [busy, setBusy] = useState(false)
+  const brainstorm = () => {
+    setBusy(true)
+    api<{ id: string }>(`/api/projects/${id}/tasks`, { method: 'POST', body: { brainstorm: true } })
+      .then((r) => { location.href = `/t/${r.id}` }, () => setBusy(false))
+  }
+  const tab = (on: boolean) => { setIdeas(on); history.replaceState(null, '', on ? '#brainstorms' : location.pathname) }
 
   if (data === null) return <ErrorPage code={404} detail="no such project" />
   if (!data) return <Shell><p className="muted">Loading…</p></Shell>
   const { project } = data
-  const archivedCount = data.tasks.filter((t) => t.status === 'archived').length
-  const tasks = data.tasks.filter((t) => showArchived || t.status !== 'archived')
+  const mine = data.tasks.filter((t) => !!t.brainstorm === ideas)
+  const archivedCount = mine.filter((t) => t.status === 'archived').length
+  const tasks = mine.filter((t) => showArchived || t.status !== 'archived')
+  const live = (on: boolean) => data.tasks.filter((t) => !!t.brainstorm === on && t.status !== 'archived').length
 
   return (
     <Shell crumbs={[{ label: project.title || 'Untitled project' }]}>
       {!!project.archived && <p className="eyebrow template-tag">archived project · unarchive it in settings or on the archived page</p>}
       <header className="task-head">
         <h1>{project.title || <span className="muted">Untitled project</span>}</h1>
-        <button className="primary" onClick={() => setNewTask(true)}>+ new task</button>
+        {ideas
+          ? <button className="primary" disabled={busy} onClick={brainstorm}>+ new brainstorm</button>
+          : <button className="primary" onClick={() => setNewTask(true)}>+ new task</button>}
         <a className="btn" href={`/p/${id}/settings`}>settings</a>
       </header>
       {project.description && <p className="description">{project.description}</p>}
       <ProjectStatsView id={id} />
-      <div className="list-tools">
-        <Search q={q} setQ={setQ} noun="tasks" />
-        {(!!archivedCount || showArchived) && <button className={`lock${showArchived ? ' on' : ''}`} aria-pressed={showArchived}
-          onClick={() => setShowArchived(!showArchived)} title="Show archived tasks in the list">archived ({archivedCount})</button>}
+      <div className="tabs" role="tablist" aria-label="Tasks or brainstorms">
+        {[false, true].map((on) => (
+          <button key={String(on)} role="tab" aria-selected={ideas === on} className={ideas === on ? 'on' : ''} onClick={() => tab(on)}>
+            {on ? 'brainstorms' : 'tasks'} <span className="muted">{live(on)}</span>
+          </button>
+        ))}
       </div>
-      {!tasks.length ? <p className="empty">{q ? 'nothing matches.' : archivedCount ? 'every task here is archived.' : 'no tasks yet — hit “new task” to start blank or from a template.'}</p> : (
-        <Rows rows={tasks} noun="task" href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
+      <div className="list-tools">
+        <Search q={q} setQ={setQ} noun={`${noun}s`} />
+        {(!!archivedCount || showArchived) && <button className={`lock${showArchived ? ' on' : ''}`} aria-pressed={showArchived}
+          onClick={() => setShowArchived(!showArchived)} title={`Show archived ${noun}s in the list`}>archived ({archivedCount})</button>}
+      </div>
+      {!tasks.length ? <p className="empty">{q ? 'nothing matches.' : archivedCount ? `every ${noun} here is archived.` : ideas
+        ? 'no brainstorms yet — start one to explore an idea with your agent (options, mockups, mind maps), then turn what you like into tasks.'
+        : 'no tasks yet — hit “new task” to start blank or from a template.'}</p> : (
+        <Rows rows={tasks} noun={noun} href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
           actions={(r) => <>
             <CopyButton label="copy link" text={taskLink(r.id)} />
             {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
@@ -263,12 +286,12 @@ export function ProjectSettings({ id }: { id: string }) {
   )
 }
 
-// + new task: blank or from one of your templates
+// + new task: blank or from one of your templates (snippets are for /snippet, not whole tasks)
 function NewTaskDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [templates, setTemplates] = useState<Row[] | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { ref.current?.showModal(); api<Row[]>('/api/templates').then(setTemplates).catch(() => setTemplates([])) }, [])
+  useEffect(() => { ref.current?.showModal(); api<Row[]>('/api/templates').then((ts) => setTemplates(ts.filter((t) => !t.snippet))).catch(() => setTemplates([])) }, [])
   const create = (template?: string) => { setBusy(true); createTask(projectId, template).catch(() => setBusy(false)) }
   return (
     <dialog ref={ref} className="confirm new-task" aria-label="New task" onCancel={(e) => { e.preventDefault(); onClose() }}
@@ -316,6 +339,9 @@ export function Docs() {
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.
           A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
+        <li><b>brainstorm</b> before you build: the <b>brainstorms</b> tab of a project holds specs for ideas. Your agent posts options, mockups and a
+          <b> mind map</b>; click a node to read its notes, then rename, add or delete nodes and items. Tick <b>pick</b> on what you like
+          (items, or nodes in their panel) and <b>create task</b>: a draft in the same project with that content and a link back.</li>
         <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out, with any screenshots or files the agent attached.</li>
         <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent token</b>, put the <code>export SPECDROP_TOKEN=…</code> line in your shell profile (or the project’s gitignored <code>.env</code>),
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. The token can only list projects and add tasks.</li>

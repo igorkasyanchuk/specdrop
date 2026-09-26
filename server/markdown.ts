@@ -1,7 +1,7 @@
 // Renders a task as Markdown for AI agents. Input blocks are BlockNote JSON.
 
 type Inline = { type: string; text?: string; href?: string; styles?: Record<string, unknown>; content?: Inline[]; props?: Record<string, any> }
-type Block = { type: string; props?: Record<string, any>; content?: Inline[] | { rows?: { cells: any[] }[] }; children?: Block[] }
+export type Block = { type: string; props?: Record<string, any>; content?: Inline[] | { rows?: { cells: any[] }[] }; children?: Block[] }
 
 export type DiagramNode = { id: string; shape: string; label: string; sub?: string; tag?: string; accent?: boolean; x?: number; y?: number; w?: number; h?: number }
 export type DiagramEdge = { id?: string; from: string; to: string; label?: string; dashed?: boolean; accent?: boolean; fromSide?: string; toSide?: string }
@@ -32,13 +32,45 @@ export function normalizeDiagram(d: any): Diagram | null {
   }
 }
 
+// Mind map output: a tree whose nodes may hold blocks (the owner opens a node in a side panel to read and edit them).
+// Agents send each node's notes as Markdown `content` (converted here); only the owner's editor sends `blocks` (owner = true):
+// block JSON from anyone with the link could carry links the editor would render.
+export type MindNode = { id: string; label: string; blocks?: Block[]; children: MindNode[] }
+const MIND_NODES = 500, MIND_DEPTH = 8
+export function normalizeMindmap(root: unknown, owner = false): MindNode | null {
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return null
+  const ids = new Set<string>()
+  let k = 0
+  const walk = (x: Record<string, unknown>, depth: number): MindNode => {
+    let id = text(x.id)?.slice(0, 64)
+    if (!id || ids.has(id)) { while (ids.has(`n${k}`)) k++; id = `n${k}` }
+    ids.add(id)
+    const node: MindNode = { id, label: text(x.label)?.replace(/\s+/g, ' ').trim() ?? '', children: [] }
+    const blocks = owner && Array.isArray(x.blocks) ? objects(x.blocks) as Block[] : typeof x.content === 'string' ? markdownToBlocks(x.content.slice(0, 20_000)) : []
+    if (blocks.length) node.blocks = blocks
+    if (depth + 1 < MIND_DEPTH) for (const c of objects(x.children)) {
+      if (ids.size >= MIND_NODES) break
+      node.children.push(walk(c, depth + 1))
+    }
+    return node
+  }
+  return walk(root as Record<string, unknown>, 0)
+}
+// for agents: the tree as a nested list, each node's notes indented under it
+export function mindmapOutline(n: MindNode, base: string, depth = 0): string {
+  const pad = '  '.repeat(depth)
+  // quoted, so a note's own list can't pass for child nodes
+  const notes = n.blocks?.length ? blocksToMarkdown(n.blocks, base).split('\n').map((l) => `${pad}  > ${l}`.trimEnd()).join('\n') : ''
+  return [`${pad}- ${n.label || '(untitled)'}`, ...(notes ? [notes] : []), ...n.children.map((c) => mindmapOutline(c, base, depth + 1))].join('\n')
+}
+
 export type Item = { id: number; kind: string; data: any; created_at: string }
 export type Run = {
   id: string; status: string; summary: string; created_at: string; finished_at: string | null; last_activity_at?: string; stale?: boolean
   agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
-export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; snippet?: number; created_at: string; updated_at: string }
+export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; snippet?: number; brainstorm?: number; created_at: string; updated_at: string }
 
 function inline(content: Inline[] | undefined, base: string): string {
   if (!Array.isArray(content)) return ''
@@ -176,18 +208,31 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     '',
     `Task ID: ${task.id}  `,
     `Status: ${task.status}  `,
+    ...(task.brainstorm ? ['Type: brainstorm  '] : []),
     `Page: ${base}/t/${task.id}`,
     ...(context.trim() ? ['', '## Project context', '', context.trim()] : []),
+    ...(task.brainstorm ? ['', '## Brainstorm', '',
+      'This is a brainstorm, not a build task: explore the idea and post options. Don’t change code or open PRs unless the input asks for it.',
+      '- Post alternatives as separate items, so the author can keep some and delete the rest: `markdown` write-ups, `html` mockups or landing pages (one self-contained page per option), `diagram`s.',
+      '- Map the idea as a `mindmap` item. Every node can hold Markdown `content` (details, pros/cons, how it would work) that the author opens by clicking the node:',
+      '  `{"kind":"mindmap","title":"Login page","root":{"label":"Login page","children":[{"label":"Magic link","content":"## How it works\\n...","children":[]}]}}`',
+      '- The author edits the results (adds and removes nodes, deletes items) and turns the parts they like into tasks.'] : []),
     '',
     '## Input',
     '',
     blocksToMarkdown(task.input, base) || '_(empty)_',
   ]
-  if (JSON.stringify(task.input).includes('"type":"mention"'))
+  const maps = runs.flatMap((r) => r.items).filter((i) => i.kind === 'mindmap' && i.data?.root)
+  if (JSON.stringify(task.brainstorm ? [task.input, maps] : task.input).includes('"type":"mention"'))
     lines.push('', '_@links are other specdrop tasks given as context: read each one at its link (it returns Markdown). Report results only to this task._')
   if (runs.length) {
     lines.push('', '## Previous runs', '')
     for (const r of runs) lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)
+  }
+  // the owner edits brainstorm output: a rerun continues from the maps as they are now
+  if (task.brainstorm && maps.length) {
+    lines.push('', '## Current mind maps', '', `As the author left them (nodes with their notes). Every output item as JSON: \`curl -s ${api}\`.`)
+    for (const m of maps) lines.push('', `### ${m.data.title || m.data.root.label || 'Mind map'}`, '', mindmapOutline(m.data.root, base))
   }
   lines.push('', '## Reporting results (specdrop API)', '',
     'Can you name your session (a rename / set-title tool)? Call it `specdrop: <task title>` so the user can find it.', '', '```bash',
@@ -209,7 +254,8 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     `Poll \`curl -s ${api}/runs/<run>\` (every 30 s or so) until that item's \`data.answer\` is set, then continue.`,
     '',
     'Other item kinds: `{"kind":"html","title":"...","html":"<!doctype html>..."}` (rendered in a sandboxed iframe), ',
-    '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`.',
+    '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`, ',
+    '`{"kind":"mindmap","title":"...","root":{"label":"Idea","content":"Markdown notes (optional)","children":[{"label":"Branch","children":[]}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
     '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
     '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project and returns \`{"id","url"}\`. ` +

@@ -50,6 +50,11 @@ This marks the task `in_progress`. Use one run per attempt. You may send `agent`
 
 The task Markdown may start with a `## Project context` section (repo, stack, commands, rules for the whole project): follow it.
 
+`Type: brainstorm` under the title (and a `## Brainstorm` section) means the author wants ideas, not a build: explore the
+idea and post options as separate items (write-ups, one `html` mockup per option, diagrams, a `mindmap`); don't change
+code unless the input asks for it. The author deletes what they don't like and turns the rest into tasks. A rerun lists the
+mind maps as the author left them under `## Current mind maps`: build on those.
+
 ## 3. Log progress while working
 
 Post short log lines at meaningful milestones (not every command):
@@ -92,6 +97,7 @@ Item kinds (JSON body, `content-type: application/json`):
 | `diagram` | `diagram` (see below) | architecture / flow of what you built |
 | `html` | `html`, `title` | self-contained HTML page (report, mockup), rendered in a sandboxed iframe |
 | `question` | `text` | ask the author and wait for `data.answer` (see 3b) |
+| `mindmap` | `title`, `root` (see below) | map of an idea (brainstorms): the author opens a node to read its notes |
 
 Files (screenshots, screen recordings, builds, reports) — multipart upload, becomes an `image`, `video` (plays inline) or `file` item:
 
@@ -183,6 +189,20 @@ jq -n --arg title "Fix login redirect" --rawfile text spec.md '{title:$title,tex
 The task is a `draft` the user edits on the web. Screenshots or files the user gave you: attach them (see
 "Attach screenshots and files" above). Give them its `url`; don't start working on it unless asked.
 `404` = no such project of theirs, `409` = the project is full, `413` = the spec is too long.
+
+## Mind map format
+
+```json
+{ "kind": "mindmap", "title": "Login page", "root": { "label": "Login page", "children": [
+  { "label": "Magic link", "content": "## How it works\n- email a one-time link\n- expires in 15 min", "children": [] },
+  { "label": "Passkeys", "children": [{ "label": "Face ID / Touch ID" }] }
+] } }
+```
+
+- A node has a `label`, optional `content` (its notes as Markdown: headings, lists, checklists, quotes, code; no inline
+  formatting or links) and `children`. Up to 500 nodes, 8 levels deep.
+- Keep labels short (a few words) and put the detail in `content`: the author picks nodes to turn into tasks, and a node's
+  notes and branch go into that task.
 
 ## Diagram format
 

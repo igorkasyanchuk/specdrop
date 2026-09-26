@@ -142,7 +142,7 @@ describe('ProjectPage', () => {
 
   it('creates tasks blank or from a template', async () => {
     routes['GET /api/projects/p1?q='] = data()
-    routes['GET /api/templates'] = [{ id: 'tp1', title: 'Bug' }, { id: 'tp2', title: '' }]
+    routes['GET /api/templates'] = [{ id: 'tp1', title: 'Bug' }, { id: 'tp2', title: '' }, { id: 'tp3', title: 'Snip', snippet: 1 }]
     routes['POST /api/projects/p1/tasks'] = { id: 'n1' }
     const r = await mount(<ProjectPage id="p1" />)
     expect(screen.queryByTitle('More options')).toBeNull() // templates live only in the new-task dialog
@@ -150,6 +150,7 @@ describe('ProjectPage', () => {
     expect(called('POST /api/projects/p1/tasks')).toHaveLength(0)
     let dlg = screen.getByRole('dialog', { name: 'New task' })
     within(dlg).getByText('Untitled template')
+    expect(within(dlg).queryByText('Snip')).toBeNull() // snippets are inserted with /snippet, not picked as a task
     expect(within(dlg).getByText('manage templates →').getAttribute('href')).toBe('/templates')
     await act(async () => { fireEvent.click(within(dlg).getByText('blank task')) })
     expect(called('POST /api/projects/p1/tasks')[0].body).toBeUndefined()
@@ -162,6 +163,46 @@ describe('ProjectPage', () => {
     dlg = screen.getByRole('dialog', { name: 'New task' })
     await act(async () => { fireEvent.click(within(dlg).getByText('Bug')) })
     expect(called('POST /api/projects/p1/tasks')[1].body).toMatchObject({ template: 'tp1' })
+  })
+
+  it('tabs: tasks | brainstorms, each with its own list, search, archive and new button', async () => {
+    routes['GET /api/projects/p1?q='] = data([{ id: 't1', title: 'Do it', status: 'draft', updated_at: when },
+      { id: 'b1', title: 'Ideas', status: 'draft', brainstorm: 1, updated_at: when }, { id: 'b2', title: 'Old', status: 'archived', brainstorm: 1, updated_at: when }])
+    routes['POST /api/projects/p1/tasks'] = new Fail(409, 'full')
+    await mount(<ProjectPage id="p1" />)
+    expect(screen.getByRole('tab', { name: 'tasks 1' }).getAttribute('aria-selected')).toBe('true')
+    screen.getByText('Do it')
+    expect(screen.queryByText('Ideas')).toBeNull()
+    expect(screen.queryByText(/archived \(/)).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'brainstorms 1' }))
+    screen.getByText('Ideas')
+    expect(screen.queryByText('Do it')).toBeNull()
+    screen.getByPlaceholderText('grep brainstorms…')
+    fireEvent.click(screen.getByText('archived (1)'))
+    screen.getByText('Old')
+    fireEvent.click(screen.getAllByText('delete')[0])
+    screen.getByText('delete brainstorm')
+    fireEvent.click(screen.getByText('cancel'))
+    await act(async () => { fireEvent.click(screen.getByText('+ new brainstorm')) })
+    expect((screen.getByText('+ new brainstorm') as HTMLButtonElement).disabled).toBe(false) // failed: try again
+    routes['POST /api/projects/p1/tasks'] = { id: 'b3' }
+    await act(async () => { fireEvent.click(screen.getByText('+ new brainstorm')) })
+    expect(called('POST /api/projects/p1/tasks').map((c) => c.body)).toEqual([{ brainstorm: true }, { brainstorm: true }])
+    expect(loc.href).toBe('/t/b3')
+    fireEvent.click(screen.getByRole('tab', { name: 'tasks 1' }))
+    screen.getByText('+ new task')
+  })
+
+  it('#brainstorms opens that tab; empty and all-archived texts', async () => {
+    Object.assign(loc, { hash: '#brainstorms' })
+    routes['GET /api/projects/p1?q='] = data([{ id: 't1', title: 'Do it', status: 'draft', updated_at: when }])
+    const r = await mount(<ProjectPage id="p1" />).finally(() => Object.assign(loc, { hash: '' }))
+    screen.getByText(/no brainstorms yet/)
+    r.unmount()
+    routes['GET /api/projects/p1?q='] = data([{ id: 'b2', title: 'Old', status: 'archived', brainstorm: 1, updated_at: when }])
+    Object.assign(loc, { hash: '#brainstorms' })
+    await mount(<ProjectPage id="p1" />).finally(() => Object.assign(loc, { hash: '' }))
+    screen.getByText('every brainstorm here is archived.')
   })
 
   it('new-task dialog: loading, empty on error, failed create re-enables, cancel closes', async () => {
