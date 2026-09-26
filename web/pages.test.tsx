@@ -30,7 +30,7 @@ beforeEach(() => {
     return { ok: true, status: 200, statusText: 'OK', json: async () => r }
   }))
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear() })
 
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const mount = async (ui: ReactNode, user: Me = me) => {
@@ -96,7 +96,8 @@ describe('Projects', () => {
 })
 
 describe('ProjectPage', () => {
-  const data = (tasks: unknown[] = [{ id: 't1', title: 'Do it', status: 'in_progress', updated_at: when }, { id: 't2', title: '', status: 'draft', updated_at: when }]) =>
+  const data = (tasks: unknown[] = [{ id: 't1', title: 'Do it', status: 'in_progress', updated_at: when, checks: [1, 3], cost: 0.5, summary: 'PR #3',
+    run_at: when, finished_at: '2026-01-02T03:06:05Z' }, { id: 't2', title: '', status: 'draft', updated_at: when, summary: '', checks: null }]) =>
     ({ project: { id: 'p1', title: 'Alpha', description: 'desc' }, tasks })
 
   it('404s a missing project', async () => {
@@ -116,8 +117,10 @@ describe('ProjectPage', () => {
     routes['GET /api/projects/p1?q=zz'] = data([])
     routes['GET /api/templates'] = []
     await mount(<ProjectPage id="p1" />)
-    screen.getByText('in progress')
+    screen.getByText('in progress', { selector: '.status' })
     screen.getByText('Untitled task')
+    screen.getByText('☑ 1/3 · $0.50 · 2m 5s · PR #3') // the last run and the spec's checklist, under the title
+    expect(screen.getByText('Untitled task').closest('a')!.querySelector('.row-sub')).toBeNull()
     expect(screen.getByText('Do it').closest('a')!.getAttribute('href')).toBe('/t/t1')
 
     screen.getByText('Alpha', { selector: 'h1' })
@@ -173,12 +176,12 @@ describe('ProjectPage', () => {
     expect(screen.getByRole('tab', { name: 'tasks 1' }).getAttribute('aria-selected')).toBe('true')
     screen.getByText('Do it')
     expect(screen.queryByText('Ideas')).toBeNull()
-    expect(screen.queryByText(/archived \(/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^archived/ })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'brainstorms 1' }))
     screen.getByText('Ideas')
     expect(screen.queryByText('Do it')).toBeNull()
     screen.getByPlaceholderText('grep brainstorms…')
-    fireEvent.click(screen.getByText('archived (1)'))
+    fireEvent.click(screen.getByRole('button', { name: 'archived 1' }))
     screen.getByText('Old')
     fireEvent.click(screen.getAllByText('delete')[0])
     screen.getByText('delete brainstorm')
@@ -261,23 +264,32 @@ describe('archive', () => {
     screen.getByText('no archived projects.')
   })
 
-  it('project page: archived tasks behind a toggle, archive and unarchive a task', async () => {
+  it('project page: status chips, archived tasks behind their chip, archive and unarchive a task', async () => {
+    localStorage.setItem('specdrop:filter:p1', 'failed')
     routes['GET /api/projects/p1?q='] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 1 }, tasks: [
       { id: 't1', title: 'Live task', status: 'ready', updated_at: when },
       { id: 't2', title: 'Old task', status: 'archived', updated_at: when },
     ] }
     await mount(<ProjectPage id="p1" />)
     screen.getByText(/archived project/)
+    // the filter chip is remembered per project; one that matches nothing still shows, pressed
+    expect(screen.getByRole('button', { name: 'failed 0' }).getAttribute('aria-pressed')).toBe('true')
+    screen.getByText('nothing matches.')
+    expect(screen.queryByRole('button', { name: /^done/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'all 1' }))
+    expect(localStorage.getItem('specdrop:filter:p1')).toBe('all')
+    screen.getByText('Live task')
     expect(screen.queryByText('Old task')).toBeNull()
-    fireEvent.click(screen.getByText('archived (1)'))
+    fireEvent.click(screen.getByRole('button', { name: 'archived 1' }))
     screen.getByText('Old task')
+    expect(screen.queryByText('Live task')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByText('unarchive')) })
     expect(called('PUT /api/tasks/t2')[0].body).toEqual({ status: 'draft' })
+    fireEvent.click(screen.getByRole('button', { name: 'all 2' }))
     fireEvent.click(screen.getAllByText('archive', { selector: 'button' })[0])
     expect(called('PUT /api/tasks/t1')).toHaveLength(0)
     await confirmDelete('archive task')
     expect(called('PUT /api/tasks/t1')[0].body).toEqual({ status: 'archived' })
-    fireEvent.click(screen.getByText('archived (1)'))
     expect(screen.queryByText('Live task')).toBeNull()
     fireEvent.click(screen.getByText('archive', { selector: 'button' }))
     await confirmDelete('archive task')
@@ -614,7 +626,38 @@ describe('ProfilePage', () => {
     fireEvent.click(debug)
     expect(localStorage.getItem('specdrop:debug')).toBe('on')
     expect(debug.checked).toBe(true)
+    // desktop notifications need the browser's permission; jsdom has no Notification at all
+    expect((screen.getByLabelText(/desktop notification/) as HTMLInputElement).disabled).toBe(true)
+    screen.getByText('this browser has no desktop notifications')
     fireEvent.click(screen.getByText('▶ play')) // no AudioContext in jsdom: nothing happens, nothing breaks
+  })
+
+  it('desktop notifications: asks the browser first, says when it blocks them', async () => {
+    let answer = 'denied', works = true
+    const requestPermission = vi.fn(async () => answer)
+    const shown: string[] = []
+    vi.stubGlobal('Notification', Object.assign(function (title: string) { if (!works) throw new TypeError('Illegal constructor'); shown.push(title) },
+      { permission: 'default', requestPermission }))
+    await mount(<ProfilePage />)
+    const box = screen.getByLabelText(/desktop notification/) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    await act(async () => { fireEvent.click(box) })
+    screen.getByText(/didn’t allow notifications/)
+    expect(box.checked).toBe(false)
+    answer = 'granted'
+    works = false // Android Chrome: allowed, but only a service worker may show one
+    await act(async () => { fireEvent.click(box) })
+    expect(box.checked).toBe(false)
+    screen.getByText(/didn’t allow notifications/)
+    works = true
+    await act(async () => { fireEvent.click(box) })
+    expect(box.checked).toBe(true)
+    expect(shown).toEqual(['notifications are on'])
+    expect(localStorage.getItem('specdrop:notify')).toBe('on')
+    expect(screen.queryByText(/didn’t allow notifications/)).toBeNull()
+    await act(async () => { fireEvent.click(box) }) // turning it off asks nothing
+    expect(requestPermission).toHaveBeenCalledTimes(3)
+    expect(localStorage.getItem('specdrop:notify')).toBe('off')
   })
 
   it('log out everywhere asks first, then ends every session', async () => {

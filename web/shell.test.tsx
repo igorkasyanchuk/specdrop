@@ -138,13 +138,57 @@ describe('Shell', () => {
     localStorage.clear()
   })
 
-  it('no polling when both the quick access bar and the chime are off', async () => {
+  it('polls with the quick access bar and the chime off too: the tab title counts', async () => {
     localStorage.setItem('specdrop:quick', 'off')
     localStorage.setItem('specdrop:sound', 'off')
+    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [{ id: 'a1', title: 'x', waiting: 1 }] : {}))
     shell()
     await act(async () => {})
-    expect(fetch).not.toHaveBeenCalledWith('/api/active', expect.anything())
+    expect(document.title).toBe('(1) specdrop')
     localStorage.clear()
+  })
+
+  it('tab title and desktop notifications: questions, and tasks that leave the list done or failed', async () => {
+    vi.useFakeTimers()
+    const shown: { title: string; opts: NotificationOptions; onclick?: () => void }[] = []
+    vi.stubGlobal('Notification', class { static permission = 'granted'; constructor(title: string, opts: NotificationOptions) { shown.push(Object.assign(this, { title, opts })) } })
+    localStorage.setItem('specdrop:notify', 'on')
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    let active: { id: string; title: string; waiting?: number }[] = [{ id: 'a1', title: 'Build', waiting: 0 }, { id: 'a2', title: 'Deploy', waiting: 0 }, { id: 'a3', title: 'Idle' }]
+    const status: Record<string, string> = { a1: 'done', a2: 'failed', a3: 'in_progress' } // a3 went stale: no alert
+    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? active
+      : url.startsWith('/api/tasks/') ? { task: { title: `T ${url.slice(11)}`, status: status[url.slice(11)] } } : {}))
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    shell()
+    await act(async () => {})
+    expect(document.title).toBe('specdrop')
+    active = [{ id: 'a1', title: 'Build', waiting: 1 }]
+    await poll()
+    expect(document.title).toBe('(1) ✗ specdrop')
+    expect(shown.map((n) => [n.title, n.opts.body, n.opts.tag])).toEqual([['an agent asks you', 'Build', 'a1:asks'], ['✗ failed', 'T a2', 'a2:failed']])
+    shown[0].onclick!()
+    expect(loc.href).toBe('/t/a1')
+    act(() => { dispatchEvent(new Event('focus')) }) // seen
+    expect(document.title).toBe('(1) specdrop')
+    active = []
+    await poll()
+    expect(document.title).toBe('✓ specdrop')
+    expect(shown.at(-1)).toMatchObject({ title: '✓ done', opts: { body: 'T a1' } })
+    focused.mockReturnValue(true) // looking at the tab: the mark goes with the next poll, and no notifications
+    await poll()
+    expect(document.title).toBe('specdrop')
+    active = [{ id: 'a5', title: 'Seen here', waiting: 1 }]
+    await poll()
+    expect(shown).toHaveLength(3)
+    focused.mockReturnValue(false)
+    localStorage.setItem('specdrop:notify', 'off')
+    active = [{ id: 'a4', title: '', waiting: 1 }]
+    await poll()
+    expect(shown).toHaveLength(3) // off in the profile
+    expect(document.title).toBe('(1) specdrop')
+    localStorage.clear()
+    document.title = 'specdrop'
+    focused.mockRestore()
   })
 
   it('quick access bar: empty state; no bar when logged out', async () => {

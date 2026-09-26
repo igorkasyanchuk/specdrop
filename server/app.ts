@@ -350,11 +350,29 @@ app.post('/api/projects', auth, async (c) => {
   return c.json({ id: createProject(me(c).id, String(body.title ?? ''), String(body.description ?? '')) })
 })
 
+// [checked, all] checklist items in a spec, nested ones too; null when it has none
+function checklist(input: string) {
+  let done = 0, all = 0
+  const walk = (bs: unknown): void => {
+    if (Array.isArray(bs)) for (const b of bs) {
+      if (b?.type === 'checkListItem') { all++; if (b.props?.checked) done++ }
+      walk(b?.children)
+    }
+  }
+  try { walk(JSON.parse(input)) } catch {}
+  return all ? [done, all] : null
+}
+
+// each row also carries its last run (summary, cost, times) and the spec's checklist progress
+// ponytail: parses every spec on each load (≤ MAX_PROJECT_TASKS); store the counts on save if this gets slow
 app.get('/api/projects/:id', auth, (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
   const q = `%${c.req.query('q') ?? ''}%`
-  const tasks = db.prepare(`select id, title, status, brainstorm, created_at, updated_at from tasks
-    where project_id = ? and title like ? order by created_at desc`).all(p.id, q)
+  const tasks = (db.prepare(`select t.id, t.title, t.status, t.brainstorm, t.created_at, t.updated_at, t.input,
+      r.summary, r.cost, r.created_at as run_at, r.finished_at
+    from tasks t left join runs r on r.id = (select id from runs where task_id = t.id order by created_at desc limit 1)
+    where t.project_id = ? and t.title like ? order by t.created_at desc, t.rowid desc`).all(p.id, q) as { input: string }[])
+    .map(({ input, ...t }) => ({ ...t, checks: checklist(input) }))
   return c.json({ project: p, tasks })
 })
 
@@ -530,13 +548,23 @@ const task = async (c: Context) => {
 const childTasks = (id: string) =>
   db.prepare('select id, title, status from tasks where parent_id = ? order by created_at').all(id) as { id: string; title: string; status: string }[]
 
+// ← / → in the owner's task header: the project's drafts and in-progress tasks and brainstorms, in the project page's
+// order, wrapping around; this task counts for its place whatever its status
+function neighbours(id: string, projectId: string) {
+  const ts = db.prepare(`select id, title from tasks where project_id = ? and (status in ('draft', 'in_progress') or id = ?)
+    order by created_at desc, rowid desc`).all(projectId, id) as { id: string; title: string }[]
+  const i = ts.findIndex((t) => t.id === id), n = ts.length
+  return n < 2 ? null : { prev: ts[(i - 1 + n) % n], next: ts[(i + 1) % n] }
+}
+
 app.get('/api/tasks/:id', async (c) => {
   const t = await task(c)
   const owner = !!t.user_id && t.user_id === (await currentUser(c))?.id
   const project = owner && t.project_id ? db.prepare('select id, title from projects where id = ?').get(t.project_id) : null
-  // other tasks' ids are write keys: the created tasks go to the owner only
+  // other tasks' ids are write keys: the created tasks and the neighbours go to the owner only
   const { user_id, project_id, parent_id, ...pub } = t
-  return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [] })
+  return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [],
+    nav: owner && t.project_id ? neighbours(t.id, t.project_id) : null })
 })
 
 // Read-only share. A task id grants writes, so none may reach a share viewer: this task's id becomes the share id

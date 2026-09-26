@@ -6,7 +6,7 @@ import { InputEditor } from './editor.tsx'
 import { DiagramView, DiagramViewer } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 import { api, aiPrompt, copy, duration, fmtDate, fmtTime, shareLink } from './api.ts'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, SaveState, Status, TASK_ARCHIVE, getDebug, useAutosave, useLightbox, useVoice } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 import { MindmapItem, Picks } from './mindmap.tsx'
 import type { Pick } from './mindmap.tsx'
@@ -21,8 +21,8 @@ type Task = {
   id: string; title: string; status: string; input: unknown[]; share_id?: string; snippet?: number | boolean; brainstorm?: number; makes_tasks?: number | boolean
 }
 type Child = { id: string; title: string; status: string }
+type Nav = { prev: { id: string; title: string }; next: { id: string; title: string } } | null
 
-const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 // an agent is on it, finished, or the task is archived: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
 const LOCKED = ['in_progress', 'done', 'archived']
 // input | output side by side, remembered per task with the input's share of the width (drag the line between them);
@@ -45,6 +45,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [owner, setOwner] = useState(false)
   const [project, setProject] = useState<{ id: string; title: string } | null>(null)
   const [children, setChildren] = useState<Child[]>([]) // tasks created from this one (owner only)
+  const [nav, setNav] = useState<Nav>(null) // ← / →: the project's drafts and in-progress tasks (owner only)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
@@ -68,7 +69,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
 
   useEffect(() => {
     let alive = true
-    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project; children?: Child[] }>(share ? `/api/share/${id}` : `/api/tasks/${id}`).then((d) => {
+    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project; children?: Child[]; nav?: Nav }>(share ? `/api/share/${id}` : `/api/tasks/${id}`).then((d) => {
       if (!alive) return
       loaded.current = true
       // unchanged output keeps its objects: no re-render (diagram layout, Markdown) every poll
@@ -76,6 +77,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       setOwner(d.owner)
       setProject(d.project)
       setChildren(Array.isArray(d.children) ? d.children : [])
+      setNav(d.nav ?? null)
       // keep local edits; only status comes from the server after first load
       setTask((t) => (t ? { ...t, status: d.task.status } : d.task))
     }).catch((e) => { if (alive && !loaded.current) setError(e) }) // later poll failures: keep showing the page
@@ -131,6 +133,12 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         {editable
           ? <input className="title-input" placeholder={`Untitled ${noun}`} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
           : <h1>{title}</h1>}
+        {nav && <span className="task-nav">
+          {(['prev', 'next'] as const).map((k) => (
+            <a key={k} className="btn" href={`/t/${nav[k].id}`} aria-label={`${k === 'prev' ? 'previous' : 'next'}: ${nav[k].title || 'Untitled'}`}
+              title={`${k === 'prev' ? 'previous' : 'next'} draft or in-progress: ${nav[k].title || 'Untitled'}`}>{k === 'prev' ? '←' : '→'}</a>
+          ))}
+        </span>}
         {lockable && (
           <button className={`lock${unlocked ? ' on' : ''}`} aria-pressed={unlocked} onClick={() => setUnlockedFor(unlocked ? null : task.status)}
             title={unlocked ? 'Lock the spec again' : `Spec is locked while the task is ${task.status.replace('_', ' ')}. Click to edit`}>

@@ -187,6 +187,19 @@ describe('TaskPage owner', () => {
     expect(container.querySelectorAll('.crumbs li')).toHaveLength(0)
   })
 
+  it('← / → go to the project’s other drafts and in-progress tasks; none without neighbours', async () => {
+    payload.nav = { prev: { id: 't0', title: 'Newer' }, next: { id: 't2', title: '' } }
+    const r = await open()
+    const prev = screen.getByRole('link', { name: 'previous: Newer' })
+    expect(prev.getAttribute('href')).toBe('/t/t0')
+    expect(prev.getAttribute('title')).toBe('previous draft or in-progress: Newer')
+    expect(screen.getByRole('link', { name: 'next: Untitled' }).getAttribute('href')).toBe('/t/t2')
+    r.unmount()
+    payload.nav = null
+    await open()
+    expect(screen.queryByRole('link', { name: /^(previous|next):/ })).toBeNull()
+  })
+
   it('share link in the top bar, prompt by the status, plain empty output', async () => {
     payload.task = { ...task, status: 'draft' }
     const { container } = await open()

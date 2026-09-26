@@ -1124,3 +1124,38 @@ test('brainstorms: mind maps, the owner edits and deletes output, picks become a
   expect(t3.input.filter((x: any) => x.content?.[0]?.text === 'x')).toHaveLength(1) // under the node's heading
   expect(t3.input.find((x: any) => x.content?.[0]?.text === 'Magic link').children).toEqual([para('x'), expect.objectContaining({ content: [expect.objectContaining({ text: 'Expiry' })] })])
 })
+
+test('project rows: last run and checklist progress; ←/→ in the task header', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'rows' } })).body.id
+  const mk = async (status: string) => {
+    const id = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim })).body.id
+    await j('PUT', `/api/tasks/${id}`, { cookie: kim, body: { status } })
+    return id as string
+  }
+  const a = await mk('draft'), b = await mk('done'), c = await mk('in_progress'), d = await mk('draft')
+  const check = (checked: boolean, children: unknown[] = []) => ({ type: 'checkListItem', props: { checked }, content: [], children })
+  await j('PUT', `/api/tasks/${a}`, { cookie: kim, body: { input: [check(true, [check(false)]), { type: 'paragraph', content: [], children: [] }, check(true)] } })
+  const r1 = (await j('POST', `/api/tasks/${b}/runs`, { body: {} })).body.id
+  await j('PATCH', `/api/tasks/${b}/runs/${r1}`, { body: { status: 'failed', summary: 'first' } })
+  const r2 = (await j('POST', `/api/tasks/${b}/runs`, { body: {} })).body.id
+  db.prepare(`update runs set created_at = '2000-01-01T00:00:00.000Z' where id = ?`).run(r1) // r2 is the last run even within one ms
+  await j('PATCH', `/api/tasks/${b}/runs/${r2}`, { body: { status: 'done', summary: 'PR #7', cost: 1.25 } })
+  const rows = (await j('GET', `/api/projects/${p}`, { cookie: kim })).body.tasks
+  expect(rows.map((r: any) => r.id)).toEqual([d, c, b, a])
+  expect(rows[0]).not.toHaveProperty('input')
+  expect(rows.find((r: any) => r.id === a)).toMatchObject({ checks: [2, 3], summary: null, run_at: null })
+  expect(rows.find((r: any) => r.id === b)).toMatchObject({ checks: null, summary: 'PR #7', cost: 1.25, run_at: expect.any(String), finished_at: expect.any(String) })
+  db.prepare(`update tasks set input = 'nope' where id = ?`).run(d) // a broken spec still lists
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.tasks[0]).toMatchObject({ id: d, checks: null })
+  db.prepare(`update tasks set input = '[]' where id = ?`).run(d)
+
+  // drafts and in-progress ones, newest first, wrapping; a done task keeps its place; owner only
+  const nav = async (id: string, cookie = kim) => (await j('GET', `/api/tasks/${id}`, { cookie })).body.nav
+  expect(await nav(c)).toEqual({ prev: { id: d, title: '' }, next: { id: a, title: '' } })
+  expect(await nav(d)).toMatchObject({ prev: { id: a }, next: { id: c } })
+  expect(await nav(b)).toMatchObject({ prev: { id: c }, next: { id: a } })
+  expect(await nav(a, root)).toBeNull()
+  expect(await nav(a, '')).toBeNull()
+  for (const id of [c, d]) await j('PUT', `/api/tasks/${id}`, { cookie: kim, body: { status: 'done' } })
+  expect(await nav(a)).toBeNull() // nothing else to go to
+})

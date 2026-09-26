@@ -4,12 +4,17 @@ import { DATE_FORMATS, api, createTask, duration, fmtDate, getDateFormat, instal
 import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import {
-  ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, ProfileDialog, ProfileForm, SaveState, Status, THEMES, TokenPanel,
-  TASK_ARCHIVE, chime, fullName, getDebug, getQuick, getSound, getTheme, getWidth, setDebug, setQuick, setSound, setTheme, setWidth, useAutosave,
+  ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
+  TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getNotify, getQuick, getSound, getTheme, getWidth, notifyWorks, setDebug, setNotify, setQuick, setSound, setTheme,
+  setWidth, useAutosave,
 } from './ui.tsx'
 import type { Theme, Width } from './ui.tsx'
 
-type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number; snippet?: number; brainstorm?: number }
+type Row = {
+  id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number; snippet?: number; brainstorm?: number
+  // project page: the last run and the spec's checklist ([checked, all])
+  summary?: string | null; cost?: number | null; run_at?: string | null; finished_at?: string | null; checks?: [number, number] | null
+}
 
 // Debounced list loader with `q` search; `undefined` while loading, `null` when missing/forbidden.
 function useList<T>(url: (q: string) => string, q: string) {
@@ -30,8 +35,8 @@ function Search({ q, setQ, noun }: { q: string; setQ: (q: string) => void; noun:
   )
 }
 
-function Rows({ rows, noun, href, meta, actions }: {
-  rows: Row[]; noun: string; href: (r: Row) => string; meta?: (r: Row) => ReactNode; actions: (r: Row) => ReactNode
+function Rows({ rows, noun, href, sub, meta, actions }: {
+  rows: Row[]; noun: string; href: (r: Row) => string; sub?: (r: Row) => ReactNode; meta?: (r: Row) => ReactNode; actions: (r: Row) => ReactNode
 }) {
   return (
     <ul className="task-list">
@@ -40,6 +45,7 @@ function Rows({ rows, noun, href, meta, actions }: {
           <a href={href(r)} className="task-title">
             {r.title || <span className="muted">Untitled {noun}</span>}
             {r.description && <span className="row-sub">{r.description}</span>}
+            {sub?.(r)}
           </a>
           {meta?.(r)}
           <span className="mono muted when">{fmtDate(r.updated_at)}</span>
@@ -128,11 +134,25 @@ type ProjectData = { project: { id: string; title: string; description: string; 
 type RunStats = { runs: number; failed: number | null; avg_seconds: number | null; avg_tokens: number | null; cost: number | null }
 type ProjectStats = RunStats & { done_week: number; agents: (RunStats & { agent: string; model: string })[] }
 
-// archived tasks stay out of the list until "archived (n)" is on. Tabs: tasks | brainstorms (#brainstorms, so back and a
-// brainstorm's breadcrumb land on it)
+// one muted line under a task: checklist progress, the last run's cost and duration, then its summary (clipped by .row-sub)
+function RunLine({ r }: { r: Row }) {
+  const line = [
+    r.checks && `☑ ${r.checks[0]}/${r.checks[1]}`,
+    r.cost != null && money(r.cost),
+    r.run_at && r.finished_at && duration(Date.parse(r.finished_at) - Date.parse(r.run_at)),
+    r.summary,
+  ].filter(Boolean).join(' · ')
+  return line ? <span className="row-sub" title={r.summary || undefined}>{line}</span> : null
+}
+
+// status chips above the list, remembered per project; "all" leaves archived ones out, which have a chip of their own.
+// Tabs: tasks | brainstorms (#brainstorms, so back and a brainstorm's breadcrumb land on it)
+const FILTER = (id: string) => `specdrop:filter:${id}`
+const CHIPS = ['all', ...STATUSES]
 export function ProjectPage({ id }: { id: string }) {
   const [q, setQ] = useState('')
-  const [showArchived, setShowArchived] = useState(false)
+  const [filter, setFilter] = useState(() => { try { return localStorage.getItem(FILTER(id)) ?? 'all' } catch { return 'all' } })
+  const pick = (f: string) => { setFilter(f); try { localStorage.setItem(FILTER(id), f) } catch {} }
   const [newTask, setNewTask] = useState(false)
   const [ideas, setIdeas] = useState(() => location.hash === '#brainstorms')
   const noun = ideas ? 'brainstorm' : 'task'
@@ -156,8 +176,9 @@ export function ProjectPage({ id }: { id: string }) {
   if (!data) return <Shell><p className="muted">Loading…</p></Shell>
   const { project } = data
   const mine = data.tasks.filter((t) => !!t.brainstorm === ideas)
-  const archivedCount = mine.filter((t) => t.status === 'archived').length
-  const tasks = mine.filter((t) => showArchived || t.status !== 'archived')
+  const shows = (f: string) => (t: Row) => (f === 'all' ? t.status !== 'archived' : t.status === f)
+  const count = (f: string) => mine.filter(shows(f)).length
+  const tasks = mine.filter(shows(filter))
   const live = (on: boolean) => data.tasks.filter((t) => !!t.brainstorm === on && t.status !== 'archived').length
 
   return (
@@ -181,13 +202,18 @@ export function ProjectPage({ id }: { id: string }) {
       </div>
       <div className="list-tools">
         <Search q={q} setQ={setQ} noun={`${noun}s`} />
-        {(!!archivedCount || showArchived) && <button className={`lock${showArchived ? ' on' : ''}`} aria-pressed={showArchived}
-          onClick={() => setShowArchived(!showArchived)} title={`Show archived ${noun}s in the list`}>archived ({archivedCount})</button>}
       </div>
-      {!tasks.length ? <p className="empty">{q ? 'nothing matches.' : archivedCount ? `every ${noun} here is archived.` : ideas
+      {!!mine.length && <div className="chips" role="group" aria-label="Filter by status">
+        {CHIPS.filter((f) => f === 'all' || f === filter || count(f)).map((f) => (
+          <button key={f} className={`lock${filter === f ? ' on' : ''}`} aria-pressed={filter === f} onClick={() => pick(f)}>
+            {f.replace('_', ' ')} <span className="muted">{count(f)}</span>
+          </button>
+        ))}
+      </div>}
+      {!tasks.length ? <p className="empty">{q || (mine.length && filter !== 'all') ? 'nothing matches.' : count('archived') ? `every ${noun} here is archived.` : ideas
         ? 'no brainstorms yet — start one to explore an idea with your agent (options, mockups, mind maps), then turn what you like into tasks.'
         : 'no tasks yet — hit “new task” to start blank or from a template.'}</p> : (
-        <Rows rows={tasks} noun={noun} href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
+        <Rows rows={tasks} noun={noun} href={(r) => `/t/${r.id}`} sub={(r) => <RunLine r={r} />} meta={(r) => <Status value={r.status!} />}
           actions={(r) => <>
             <CopyButton label="copy link" text={taskLink(r.id)} />
             {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
@@ -334,10 +360,11 @@ export function Docs() {
           <kbd>/snippet</kbd> inserts blocks you reuse: tick <b>snippet</b> on a template, then pick one or several.</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
-        <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar
-          and a chime plays in any open specdrop tab; answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too).</li>
+        <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar,
+          the tab title counts the questions and a chime plays in any open specdrop tab (a desktop notification too, if you turn it on in your profile); answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too).</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.
-          A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).</li>
+          A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).
+          <b>←</b> / <b>→</b> next to the title step through the project's drafts and in-progress tasks and brainstorms.</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
         <li><b>brainstorm</b> before you build: the <b>brainstorms</b> tab of a project holds specs for ideas. Your agent posts options, mockups and a
           <b> mind map</b>; click a node to read its notes, then rename, add or delete nodes and items. Tick <b>pick</b> on what you like
@@ -348,11 +375,11 @@ export function Docs() {
           Review them, then hand each to an agent. Run it again and it sees what it already made.</li>
         <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent token</b>, put the <code>export SPECDROP_TOKEN=…</code> line in your shell profile (or the project’s gitignored <code>.env</code>),
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. The token can only list projects and add tasks.</li>
-        <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you turn on <b>archived</b>;
-          an archived project moves to <b>projects → archived</b>. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
+        <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick its <b>archived</b> chip;
+          an archived project moves to <b>projects → archived</b>. The chips above a project's list filter it by status. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
       </ol>
       <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent token and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header), the chime and <b>debug mode</b> (a <b>prompt</b> button on tasks shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
+        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent token and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (a <b>prompt</b> button on tasks shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
     </Shell>
   )
@@ -367,6 +394,8 @@ export function ProfilePage() {
   const [quick, pickQuick] = useState(getQuick)
   const [sound, pickSound] = useState(getSound)
   const [debug, pickDebug] = useState(getDebug)
+  const [notifyOn, pickNotify] = useState(getNotify)
+  const [blocked, setBlocked] = useState(false)
   const [passwordSaved, setPasswordSaved] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const sample = new Date().toISOString()
@@ -408,6 +437,15 @@ export function ProfilePage() {
             <input id="pref-sound" type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); pickSound(e.target.checked) }} />
           </span>
         </div>
+        <label className="pref">desktop notification when a task is done or failed or an agent asks you (while a specdrop tab is open)
+          <input type="checkbox" checked={notifyOn} disabled={!canNotify()} onChange={async (e) => {
+            const want = e.target.checked
+            const on = want && (await Notification.requestPermission()) === 'granted' && notifyWorks()
+            setNotify(on); pickNotify(on); setBlocked(want && !on)
+          }} />
+        </label>
+        {!canNotify() && <p className="hint">this browser has no desktop notifications</p>}
+        {blocked && <p className="hint">this browser didn’t allow notifications from this site (or shows them only on desktop): allow them in its site settings, then tick the box again</p>}
         <label className="pref">debug mode (a prompt button on tasks shows what the agent receives)
           <input type="checkbox" checked={debug} onChange={(e) => { setDebug(e.target.checked); pickDebug(e.target.checked) }} />
         </label>

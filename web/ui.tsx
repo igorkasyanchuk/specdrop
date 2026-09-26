@@ -7,6 +7,7 @@ export function Logo({ href }: { href?: string }) {
   return href ? <a href={href} className="logo">{inner}</a> : <span className="logo">{inner}</span>
 }
 
+export const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 export function Status({ value }: { value: string }) {
   return <span className={`status status-${value}`}>{value.replace('_', ' ')}</span>
 }
@@ -116,7 +117,7 @@ export function useLightbox(selector: string) {
   return [onClick, open && <Lightbox {...open} onClose={() => setOpen(null)} />] as const
 }
 
-export const TASK_ARCHIVE = 'It leaves the project’s list (turn on “archived” to see it) and its spec locks. Runs, files and links are kept.'
+export const TASK_ARCHIVE = 'It leaves the project’s list (its “archived” chip shows it) and its spec locks. Runs, files and links are kept.'
 
 // In-page confirm: window.confirm() is silently suppressed in some embedded browsers (returns false, no dialog).
 // plain: nothing is lost (archive, run again), so no red
@@ -354,6 +355,26 @@ export const useColorScheme = () => useSyncExternalStore(onTheme, () => (documen
 const SOUND = 'specdrop:sound'
 export function getSound() { try { return localStorage.getItem(SOUND) !== 'off' } catch { return true } }
 export function setSound(on: boolean) { try { localStorage.setItem(SOUND, on ? 'on' : 'off') } catch {} }
+// Desktop notifications (done, failed, asks you), per browser; off by default: the browser has to allow them first.
+// ponytail: `new Notification` only, no service worker (no-SW decision), so desktop browsers while a specdrop tab is open
+const NOTIFY = 'specdrop:notify'
+export const canNotify = () => typeof Notification !== 'undefined'
+export function getNotify() { try { return localStorage.getItem(NOTIFY) === 'on' && Notification.permission === 'granted' } catch { return false } }
+export function setNotify(on: boolean) { try { localStorage.setItem(NOTIFY, on ? 'on' : 'off') } catch {} }
+// not while you look at a specdrop tab (the title and chime cover it, and it may be your own click). One tag per task and
+// event: every open tab posts the same one and the browser shows it once, while a finish doesn't silently replace a question
+// ponytail: a second question on the same task replaces the first one's notification without alerting if it's still unread
+export function notify(title: string, body: string, taskId: string, event: string) {
+  if (!getNotify() || document.hasFocus()) return
+  try {
+    const n = new Notification(title, { body: body || 'Untitled task', tag: `${taskId}:${event}`, icon: '/icon-192.png' })
+    n.onclick = () => { focus(); location.href = `/t/${taskId}` }
+  } catch {} // Android Chrome: only through a service worker
+}
+// a first one when you turn them on: shows they work (Android Chrome allows them, then throws here)
+export function notifyWorks() {
+  try { new Notification('notifications are on', { body: 'specdrop tells you when a task finishes or an agent asks you', tag: 'specdrop:on', icon: '/icon-192.png' }); return true } catch { return false }
+}
 // Debug mode, per browser; off by default: a "prompt" button on tasks shows what the agent reads.
 const DEBUG = 'specdrop:debug'
 export function getDebug() { try { return localStorage.getItem(DEBUG) === 'on' } catch { return false } }

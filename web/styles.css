@@ -225,6 +225,9 @@ input, textarea { font: inherit; color: inherit; }
 .list-tools { display: flex; align-items: flex-end; gap: 8px; }
 .list-tools .search-wrap { flex: 1; }
 .list-tools > button { margin-bottom: 4px; padding: 9px 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.chips button { padding: 4px 10px; font-size: 12px; }
+.task-nav { display: inline-flex; gap: 6px; }
 .search-wrap::before { content: '>'; position: absolute; left: 12px; top: 38px; font: 600 13px var(--mono); color: var(--accent); }
 .search:focus { border-color: var(--accent); }
 .task-list { list-style: none; margin: 0; padding: 0; counter-reset: task; }
@@ -335,7 +338,7 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 .settings p.hint { margin: 0; }
 .pref .row-actions { flex-wrap: nowrap; }
 .pref { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); font: 13px var(--mono); color: var(--muted); }
-.pref input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
+.pref input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
 .pref select { max-width: 60%; }
 .template-tag .check { margin-left: 12px; }
 dialog.snippets .choices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 50vh; overflow-y: auto; }

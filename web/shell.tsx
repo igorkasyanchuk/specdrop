@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api.ts'
-import { Logo, Popover, chime, fullName, getQuick, getSound } from './ui.tsx'
+import { Logo, Popover, chime, fullName, getQuick, notify } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number; token?: number } | null
 export const MeContext = createContext<Me>(null)
@@ -12,7 +12,7 @@ export type Crumb = { label: string; href?: string }
 export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; actions?: ReactNode; children: ReactNode }) {
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
-  const active = useActive(!!me && (getQuick() || getSound()))
+  const active = useActive(!!me)
 
   useEffect(() => {
     if (!me) return
@@ -64,25 +64,52 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
 }
 
 type Active = { id: string; title: string; waiting?: number }
-// every task an agent is working on (for the quick access bar), and a chime when one starts asking you something
-// polled in background tabs too: the chime is for when you're looking elsewhere
-// the tasks already waiting outlive the page (sessionStorage): every link is a page load, and a question asked in between still chimes
-const ASKED = 'specdrop:asked'
+// every task an agent is working on (for the quick access bar). A chime and a desktop notification when one starts asking you
+// something, a notification when one leaves the list done or failed, and the tab title shows it: `(2) specdrop` while two
+// agents ask, `✓` / `✗` for a finish until the tab gets focus. Polled in background tabs too: it's for when you look elsewhere.
+// Each list outlives the page (sessionStorage): every link is a page load, and a change in between still counts.
+const ASKED = 'specdrop:asked', BUSY = 'specdrop:busy'
+// the ids this tab saw last time; undefined on its first poll, which never alerts
+function lastSeen(key: string, now: string[]) {
+  let was: unknown
+  try { was = JSON.parse(sessionStorage.getItem(key) ?? 'null'); sessionStorage.setItem(key, JSON.stringify(now)) } catch {}
+  return Array.isArray(was) ? (was as string[]) : undefined
+}
+type Ended = 'done' | 'failed' | null
 function useActive(on: boolean) {
   const [tasks, setTasks] = useState<Active[]>([])
+  const [ended, setEnded] = useState<Ended>(null)
   useEffect(() => {
     if (!on) return
     const load = () => api<Active[]>('/api/active').then((ts) => {
-      const now = ts.filter((t) => t.waiting).map((t) => t.id)
-      let asked: string[] | undefined // undefined: first load in this tab, which never chimes
-      try { asked = JSON.parse(sessionStorage.getItem(ASKED) ?? 'null') ?? undefined; sessionStorage.setItem(ASKED, JSON.stringify(now)) } catch {}
-      if (Array.isArray(asked) && now.some((id) => !asked.includes(id))) chime()
+      if (document.hasFocus()) setEnded(null)
+      const asking = ts.filter((t) => t.waiting)
+      const asked = lastSeen(ASKED, asking.map((t) => t.id))
+      const fresh = asked ? asking.filter((t) => !asked.includes(t.id)) : []
+      if (fresh.length) chime()
+      for (const t of fresh) notify('an agent asks you', t.title, t.id, 'asks')
+      // gone from the list: finished, or went stale / archived (still in progress / archived: no alert)
+      for (const id of lastSeen(BUSY, ts.map((t) => t.id))?.filter((id) => !ts.some((t) => t.id === id)) ?? []) {
+        api<{ task: { title: string; status: string } }>(`/api/tasks/${id}`).then(({ task }) => {
+          if (task.status !== 'done' && task.status !== 'failed') return
+          setEnded((e) => (e === 'failed' ? e : task.status as Ended))
+          notify(task.status === 'done' ? '✓ done' : '✗ failed', task.title, id, task.status)
+        }).catch(() => {})
+      }
       setTasks(ts)
     }).catch(() => {})
     load()
     const t = setInterval(load, 15000) // agents start, ask and finish while a page stays open
-    return () => clearInterval(t)
+    const seen = () => setEnded(null)
+    addEventListener('focus', seen)
+    return () => { clearInterval(t); removeEventListener('focus', seen) }
   }, [on])
+  useEffect(() => {
+    if (!on) return
+    const asking = tasks.filter((t) => t.waiting).length
+    const mark = [asking ? `(${asking})` : '', ended === 'failed' ? '✗' : ended ? '✓' : ''].filter(Boolean).join(' ')
+    document.title = mark ? `${mark} specdrop` : 'specdrop'
+  }, [on, tasks, ended])
   return tasks
 }
 
