@@ -121,12 +121,15 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   return (
     <Shell crumbs={crumbs} keys={owner && !template && !share ? { c: () => copy(aiPrompt(id)) } : undefined} actions={<>
       {owner && <SaveState state={state} />}
-      {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} onClick={() => saveSplit(-split || 50)}
-        title={cols ? 'Input above output' : 'Input and output side by side (this task)'}>columns</button>}
-      {!template && !share && getDebug() && <button className="lock" title="Debug mode (profile): what the agent receives" onClick={() => setConfirm('prompt')}>prompt</button>}
+      {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} aria-label="columns" onClick={() => saveSplit(-split || 50)}
+        title={cols ? 'Columns: input above output' : 'Columns: input and output side by side (this task)'}><ColumnsIcon /></button>}
       {!share && <Popover label="⋯" title="More">
         <a href={`/api/tasks/${id}/md?plain=1`} download={mdFile} title="The spec alone, for repo docs or other tools">download .md</a>
         {owner && !template && <button disabled={copying} onClick={duplicate} title="A new draft with this spec and its files, without the runs">duplicate</button>}
+        {owner && !task.brainstorm && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
+          <input type="checkbox" checked={makesTasks} disabled={!editable} onChange={(e) => patch({ makes_tasks: e.target.checked }, 0)} /> creates tasks
+        </label>}
+        {!template && getDebug() && <button className="menu-sep" title="Debug mode (profile): what the agent receives" onClick={() => setConfirm('prompt')}>prompt</button>}
       </Popover>}
       {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
@@ -160,9 +163,6 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
             </select>
           : <Status value={task.status} />)}
-        {owner && !task.brainstorm && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
-          <input type="checkbox" checked={makesTasks} disabled={!editable} onChange={(e) => patch({ makes_tasks: e.target.checked }, 0)} /> creates tasks
-        </label>}
         {task.status === 'draft' && !template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
         {/* the agent reads "Previous runs" in the spec and picks up from there */}
         {owner && !template && ['done', 'failed'].includes(task.status) &&
@@ -289,6 +289,11 @@ function Splitter({ value, onDone }: { value: number; onDone: (n: number) => voi
   )
 }
 
+const ColumnsIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+    <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><path d="M8 2.5v11" />
+  </svg>
+)
 const LockIcon = ({ open }: { open: boolean }) => (
   <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
     <rect x="3" y="7" width="10" height="7" rx="1.5" />
@@ -325,8 +330,10 @@ function RunView({ run, taskId, shareId, owner, rework = false, onChange }: {
         {run.stale && owner && <button disabled={busy} onClick={fail} title="No output from the agent for a while: it probably stopped">mark failed</button>}
         {running && !commenting && <button onClick={() => setCommenting(true)} title="Add something while the agent works: it gets it with its next update">comment</button>}
         <span className="grow" />
-        {md && <CopyButton label="copy md" title="Summary, links and write-ups as Markdown (for a PR description or Slack)" text={md} />}
         <span className="mono muted">{fmtDate(run.created_at)}{run.finished_at && ` → ${fmtDate(run.finished_at)}`}</span>
+        {md && <Popover label="⋯" title="Run actions">
+          <CopyButton label="copy md" title="Summary, links and write-ups as Markdown (for a PR description or Slack)" text={md} />
+        </Popover>}
       </header>
       {metrics && <p className="run-metrics">{metrics}</p>}
       <div className="run-body">
@@ -505,7 +512,7 @@ function Reply({ url, label, action, placeholder, options = [], onDone, onCancel
       <span className="row-actions">
         <button className="primary" disabled={!text.trim() || busy}>{action}</button>
         {voice && <button type="button" className={voice.on ? 'dictating' : 'dictate-btn'} aria-pressed={voice.on} onClick={voice.toggle}
-          title={`Dictate: the words go into the box, then press ${action}`}>{voice.on ? '■ stop' : '● dictate'}</button>}
+          aria-keyshortcuts="Meta+Shift+D Control+Shift+D" title={`Dictate (⌘⇧D): the words go into the box, then press ${action}`}>{voice.on ? '■ stop' : '● dictate'}</button>}
         {onCancel && <button type="button" onClick={onCancel}>cancel</button>}
         {voice?.on && <span className="hint">listening…</span>}
       </span>

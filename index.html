@@ -8,9 +8,12 @@
   <meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0c0d10" media="(prefers-color-scheme: dark)" />
   <script>
-    // theme and page width before first paint, no flash; web/ui.tsx applyTheme() / setWidth() keep them in sync
+    // theme, page width and text size before first paint, no flash; web/ui.tsx applyTheme() / setWidth() / setFontSize() keep them in sync
     var de = document.documentElement
-    try { var t = localStorage.getItem('specdrop:theme'); de.dataset.width = localStorage.getItem('specdrop:width') || 'normal' } catch (e) {}
+    try {
+      var t = localStorage.getItem('specdrop:theme'); de.dataset.width = localStorage.getItem('specdrop:width') || 'normal'
+      de.dataset.font = localStorage.getItem('specdrop:font') || 'normal'
+    } catch (e) {}
     // same as THEMES in web/ui.tsx: theme → light/dark base
     var themes = { light: 'light', dark: 'dark', 'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark',
       'catppuccin-mocha': 'dark', monokai: 'dark', 'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light',

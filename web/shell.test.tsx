@@ -84,6 +84,32 @@ describe('Shell', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('⌘⇧D / Ctrl+Shift+D clicks a dictate button, also while typing: the listening one, else the focused form\'s, else the first', async () => {
+    const click = vi.fn()
+    render(<MeContext.Provider value={me}><Shell>
+      <button aria-keyshortcuts="Meta+Shift+D" onClick={() => click('spec')}>spec</button>
+      <form><textarea aria-label="reply" /><button type="button" aria-keyshortcuts="Meta+Shift+D" aria-pressed={false} onClick={() => click('reply')}>reply</button></form>
+    </Shell></MeContext.Provider>)
+    const d = (target: Element = document.body, extra = {}) => act(async () => { fireEvent.keyDown(target, { key: 'D', shiftKey: true, metaKey: true, ...extra }) })
+    await d()
+    expect(click).toHaveBeenLastCalledWith('spec')
+    const reply = screen.getByLabelText('reply')
+    reply.focus()
+    await d(reply, { metaKey: false, ctrlKey: true })
+    expect(click).toHaveBeenLastCalledWith('reply')
+    screen.getByText('reply').setAttribute('aria-pressed', 'true')
+    reply.blur()
+    await d()
+    expect(click).toHaveBeenLastCalledWith('reply')
+    await d(document.body, { repeat: true })
+    await d(document.body, { shiftKey: false })
+    expect(click).toHaveBeenCalledTimes(3)
+    screen.getByText('reply').setAttribute('aria-pressed', 'false')
+    screen.getByText('spec').setAttribute('disabled', '') // asking for the mic: no other button starts instead
+    await d()
+    expect(click).toHaveBeenCalledTimes(3)
+  })
+
   it('j with no list does nothing; logged out, no single keys', async () => {
     const r = shell()
     await act(async () => { fireEvent.keyDown(document.body, { key: 'j' }) })

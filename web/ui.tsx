@@ -375,6 +375,16 @@ export function setWidth(w: Width) {
   try { localStorage.setItem(WIDTH, w) } catch {}
   document.documentElement.dataset.width = w
 }
+// Text size, per browser: scales every rem font size from the root.
+export type FontSize = 'small' | 'normal' | 'large'
+const FONT = 'specdrop:font'
+export function getFontSize(): FontSize {
+  try { const f = localStorage.getItem(FONT); return f === 'small' || f === 'large' ? f : 'normal' } catch { return 'normal' }
+}
+export function setFontSize(f: FontSize) {
+  try { localStorage.setItem(FONT, f) } catch {}
+  document.documentElement.dataset.font = f
+}
 // Quick access bar in the header (in-progress tasks), per browser; on by default.
 const QUICK = 'specdrop:quick'
 export function getQuick() { try { return localStorage.getItem(QUICK) !== 'off' } catch { return true } }

@@ -64,12 +64,16 @@ asks for it. Unsure how to split it? Ask (3b) first. Finish with a `markdown` it
 
 ## 3. Log progress while working
 
-Post short log lines at meaningful milestones (not every command):
+Post short log lines at meaningful milestones (not every command), each starting with how far along the whole task is:
 
 ```bash
 curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -H 'content-type: application/json' \
-  -d '{"kind":"log","text":"Implemented parser, running tests"}'
+  -d '{"kind":"log","text":"40% · Implemented parser, running tests"}'
 ```
+
+The percentage is your estimate of the time spent so far against the whole run. Plan the steps first and weigh each by
+how long it takes; every round of code review the spec asks for (e.g. `/code-review`, including its fixes) counts as 10%,
+so with two rounds the work before them ends at 80%. It only goes up; 100% is the finishing `PATCH`.
 
 A run with no item or PATCH for an hour (server `STALE_MINUTES`) shows as **stale** and its owner may mark it failed.
 During a long silent step, post a `log` item or send a heartbeat: `curl -s -X PATCH $H/api/tasks/$ID/runs/$RUN -H 'content-type: application/json' -d '{}'`.

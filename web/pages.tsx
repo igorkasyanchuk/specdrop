@@ -5,10 +5,10 @@ import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import {
   ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, Popover, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
-  TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getNotify, getQuick, getSound, getTheme, getWidth, notifyWorks, setDebug, setNotify, setQuick, setSound, setTheme,
-  setWidth, useAutosave,
+  TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getNotify, getQuick, getSound, getTheme, getWidth, getFontSize, notifyWorks, setDebug, setNotify, setQuick, setSound, setTheme,
+  setWidth, setFontSize, useAutosave,
 } from './ui.tsx'
-import type { Theme, Width } from './ui.tsx'
+import type { FontSize, Theme, Width } from './ui.tsx'
 
 type Row = {
   id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number; snippet?: number; brainstorm?: number
@@ -230,7 +230,11 @@ export function ProjectPage({ id }: { id: string }) {
         {ideas
           ? <button className="primary" disabled={busy} onClick={brainstorm}>+ new brainstorm</button>
           : <button className="primary" onClick={() => setNewTask(true)}>+ new task</button>}
-        <a className="btn" href={`/p/${id}/settings`}>settings</a>
+        <Popover label="⋯" title="Project actions">
+          <a href={`/p/${id}/settings`}>settings</a>
+          {/* the server archives every done one; while a search narrows the list its count would be short */}
+          {!q && done > 0 && <button onClick={() => setArchivingDone(true)} title={`Archive every done ${noun} in this project`}>archive done {noun}s ({done})</button>}
+        </Popover>
       </header>
       {project.description && <p className="description">{project.description}</p>}
       <ProjectLinks project={project} />
@@ -253,8 +257,6 @@ export function ProjectPage({ id }: { id: string }) {
             </button>
           ))}
         </Popover>}
-        {/* the server archives every done one; while a search narrows the list its count would be short */}
-        {!q && done > 0 && <button className="archive-done" onClick={() => setArchivingDone(true)} title={`Archive every done ${noun} in this project`}>archive done ({done})</button>}
       </div>
       {!tasks.length ? <p className="empty">{q || (mine.length && filter !== 'all') ? 'nothing matches.' : count('archived') ? `every ${noun} here is archived.` : ideas
         ? 'no brainstorms yet — start one to explore an idea with your agent (options, mockups, mind maps), then turn what you like into tasks.'
@@ -262,10 +264,12 @@ export function ProjectPage({ id }: { id: string }) {
         <Rows rows={tasks} noun={noun} href={(r) => `/t/${r.id}`} sub={(r) => <RunLine r={r} />} meta={(r) => <Status value={r.status!} />}
           actions={(r) => <>
             <CopyButton label="copy link" text={taskLink(r.id)} />
-            <button disabled={busy} onClick={() => duplicate(r)} title="A new draft with this spec and its files, without the runs">duplicate</button>
-            {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
-            <button onClick={() => (r.status === 'archived' ? setStatus(r, 'draft') : askArchive(r))}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
-            <button onClick={() => askDelete(r)}>delete</button>
+            <Popover label="⋯" title={`Actions: ${r.title || `Untitled ${noun}`}`}>
+              <button disabled={busy} onClick={() => duplicate(r)} title="A new draft with this spec and its files, without the runs">duplicate</button>
+              {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
+              <button onClick={() => (r.status === 'archived' ? setStatus(r, 'draft') : askArchive(r))}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
+              <button onClick={() => askDelete(r)}>delete</button>
+            </Popover>
           </>} />
       )}
       {dialog}
@@ -415,7 +419,7 @@ export function Docs() {
           <pre>{install}</pre>
           <SkillDirs install={install} />
           <p className="hint">Tasks on another server: <code>export SPECDROP_HOST=https://your-host</code> or put that line in the project’s <code>.env</code>. Task links always pick their own server.</p></li>
-        <li><b>make a project</b> for each app, repo or client (its <b>settings</b> hold the name, description, <b>agent context</b> that every task’s spec starts with, archive and delete), then <b>+ new task</b> in it.</li>
+        <li><b>make a project</b> for each app, repo or client (its <b>settings</b>, in the <b>⋯</b> menu, hold the name, description, <b>agent context</b> that every task’s spec starts with, archive and delete), then <b>+ new task</b> in it.</li>
         <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
           <kbd>@</kbd> links another task, paste or drop screenshots and files (big images show small: click one to see it full size),{' '}
           <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).
@@ -426,7 +430,7 @@ export function Docs() {
           the tab title counts the questions and a chime plays in any open specdrop tab (a desktop notification too, if you turn it on in your profile); answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too).</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.
           A running run shows how long it has run and when the agent last reported (amber after 15 quiet minutes); one that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died.
-          <b>copy md</b> on a run copies its summary, links and write-ups for a PR description or Slack. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).
+          <b>copy md</b> in a run's <b>⋯</b> menu copies its summary, links and write-ups for a PR description or Slack. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).
           <b>←</b> / <b>→</b> next to the title step through the project's drafts and in-progress tasks and brainstorms (done and archived ones have no arrows).</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
         <li><b>brainstorm</b> before you build: the <b>brainstorms</b> tab of a project holds specs for ideas. Your agent posts options, mockups and a
@@ -434,18 +438,18 @@ export function Docs() {
           (items, or nodes in their panel) and <b>create task</b>: a draft in the same project with that content and a link back.</li>
         <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out, with any screenshots or files the agent attached,
           and link back to the task they came from, which lists them under <b>output</b> with their status.</li>
-        <li><b>plan, then build</b>: tick <b>creates tasks</b> on a task (or a template) and its agent splits the spec into one or more draft tasks in the project instead of doing the work.
+        <li><b>plan, then build</b>: tick <b>creates tasks</b> in a task's <b>⋯</b> menu (or a template's) and its agent splits the spec into one or more draft tasks in the project instead of doing the work.
           Review them, then hand each to an agent. Run it again and it sees what it already made.</li>
         <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent tokens</b> (one per computer, named), put the <code>export SPECDROP_TOKEN=…</code> line in that computer’s shell profile (or the project’s gitignored <code>.env</code>),
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. A token can only list projects and add tasks; revoke one without touching the others.</li>
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick <b>archived</b> in its status filter;
-          <b>archive done</b> next to a project's search archives every done task at once;
+          <b>archive done</b> in a project's <b>⋯</b> menu archives every done task at once;
           an archived project moves to <b>projects → archived</b>. The funnel next to a project's search filters its list by status. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
         <li><b>duplicate</b> a task (on its page or its row) for a new draft with the same spec and files, without the runs. <b>.md</b> downloads the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
       <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (a <b>prompt</b> button on tasks shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs) and lists your last 3 visited tasks first.
-        Keys: <kbd>n</kbd> new task, <kbd>c</kbd> copy the prompt, <kbd>j</kbd> / <kbd>k</kbd> move through a list, <kbd>?</kbd> lists them.</p>
+        <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs) and lists your last 3 visited tasks first.
+        Keys: <kbd>n</kbd> new task, <kbd>c</kbd> copy the prompt, <kbd>j</kbd> / <kbd>k</kbd> move through a list, <kbd>⌘⇧D</kbd> starts / stops dictation (also while typing), <kbd>?</kbd> lists them.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
     </Shell>
   )
@@ -456,6 +460,7 @@ export function ProfilePage() {
   const me = useContext(MeContext)!
   const [theme, pickTheme] = useState(getTheme)
   const [width, pickWidth] = useState(getWidth)
+  const [fontSize, pickFontSize] = useState(getFontSize)
   const [dateFormat, pickDateFormat] = useState(getDateFormat)
   const [quick, pickQuick] = useState(getQuick)
   const [sound, pickSound] = useState(getSound)
@@ -487,6 +492,13 @@ export function ProfilePage() {
             <option value="normal">normal</option>
             <option value="wide">wide</option>
             <option value="full">full screen</option>
+          </select>
+        </label>
+        <label className="pref">text size
+          <select value={fontSize} onChange={(e) => { const f = e.target.value as FontSize; setFontSize(f); pickFontSize(f) }}>
+            <option value="small">small</option>
+            <option value="normal">normal</option>
+            <option value="large">large</option>
           </select>
         </label>
         <label className="pref">date &amp; time

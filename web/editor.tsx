@@ -356,7 +356,8 @@ function Dictate({ editor }: { editor: Editor }) {
   const listening = heard !== null
   return (
     <div className="dictate">
-      <button className={listening ? 'on' : ''} aria-pressed={listening} title="Speak; the text goes in at the cursor" disabled={asking}
+      <button className={listening ? 'on' : ''} aria-pressed={listening} title="Speak; the text goes in at the cursor (⌘⇧D)" disabled={asking}
+        aria-keyshortcuts="Meta+Shift+D Control+Shift+D"
         onMouseDown={(e) => e.preventDefault()} // keep the editor's cursor
         onClick={() => (listening ? stop() : start())}>{listening ? '■ stop' : asking ? '● allow the mic…' : '● dictate'}</button>
       {!listening && (

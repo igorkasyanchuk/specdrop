@@ -38,6 +38,8 @@ const mount = async (ui: ReactNode, user: Me = me) => {
   await tick()
   return r
 }
+// a task row's ⋯ (duplicate, archive, delete) on the project page
+const rowMenu = (i = 0) => fireEvent.click(screen.getAllByRole('button', { name: /^Actions: / })[i])
 const called = (key: string) => calls.filter((c) => c.key === key)
 const confirmDelete = async (action: string) => {
   const dlg = document.querySelector('dialog')!
@@ -125,10 +127,13 @@ describe('ProjectPage', () => {
 
     screen.getByText('Alpha', { selector: 'h1' })
     screen.getByText('desc', { selector: '.description' })
+    fireEvent.click(screen.getByLabelText('Project actions'))
     expect(screen.getByText('settings').getAttribute('href')).toBe('/p/p1/settings')
     expect(screen.queryByText('delete project')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Project actions'))
 
-    fireEvent.click(screen.getAllByText('delete')[0])
+    rowMenu()
+    fireEvent.click(screen.getByText('delete'))
     screen.getByText('delete “Do it”?')
     await confirmDelete('delete task')
     expect(called('DELETE /api/tasks/t1')).toHaveLength(1)
@@ -184,7 +189,8 @@ describe('ProjectPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Filter by status/ }))
     fireEvent.click(screen.getByRole('button', { name: 'archived 1' }))
     screen.getByText('Old')
-    fireEvent.click(screen.getAllByText('delete')[0])
+    rowMenu()
+    fireEvent.click(screen.getByText('delete'))
     screen.getByText('delete brainstorm')
     fireEvent.click(screen.getByText('cancel'))
     await act(async () => { fireEvent.click(screen.getByText('+ new brainstorm')) })
@@ -241,21 +247,28 @@ describe('ProjectPage', () => {
     screen.getByRole('dialog', { name: 'New task' })
     fireEvent.click(screen.getByText('cancel'))
 
-    await act(async () => { fireEvent.click(screen.getByText('archive done (2)')) })
+    const more = () => fireEvent.click(screen.getByLabelText('Project actions'))
+    more()
+    await act(async () => { fireEvent.click(screen.getByText('archive done tasks (2)')) })
     screen.getByText('archive 2 done tasks?')
     await act(async () => { fireEvent.click(within(document.querySelector('dialog')!).getByText('archive')) })
     expect(called('POST /api/projects/p1/archive-done')[0].body).toEqual({ brainstorm: false })
-    expect(screen.queryByText('archive done (2)')).toBeNull()
+    more()
+    expect(screen.queryByText(/archive done/)).toBeNull()
+    more()
     expect(screen.queryByText('d1')).toBeNull() // archived: behind their filter
 
     fireEvent.change(screen.getByPlaceholderText('grep tasks…'), { target: { value: 'zz' } })
     await tick(250)
+    more()
     expect(screen.queryByText(/archive done/)).toBeNull() // a search would undercount what the server archives
+    more()
 
     fireEvent.change(screen.getByPlaceholderText('grep tasks…'), { target: { value: '' } })
     await tick()
     fireEvent.click(screen.getByRole('tab', { name: /brainstorms/ }))
-    await act(async () => { fireEvent.click(screen.getByText('archive done (1)')) })
+    more()
+    await act(async () => { fireEvent.click(screen.getByText('archive done brainstorms (1)')) })
     screen.getByText('archive 1 done brainstorm?')
     await act(async () => { fireEvent.click(within(document.querySelector('dialog')!).getByText('archive')) })
     expect(called('POST /api/projects/p1/archive-done')[1].body).toEqual({ brainstorm: true })
@@ -269,10 +282,12 @@ describe('ProjectPage', () => {
     routes['POST /api/tasks/t2/duplicate'] = new Fail(409, 'full')
     routes['POST /api/tasks/t1/duplicate'] = { id: 'c1' }
     await mount(<ProjectPage id="p1" />)
-    await act(async () => { fireEvent.click(screen.getAllByText('duplicate')[1]) })
+    rowMenu(1)
+    await act(async () => { fireEvent.click(screen.getByText('duplicate')) })
     expect(loc.href).toBe('')
-    expect((screen.getAllByText('duplicate')[0] as HTMLButtonElement).disabled).toBe(false)
-    await act(async () => { fireEvent.click(screen.getAllByText('duplicate')[0]) })
+    rowMenu(0)
+    expect((screen.getByText('duplicate') as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => { fireEvent.click(screen.getByText('duplicate')) })
     expect(loc.href).toBe('/t/c1')
   })
 
@@ -350,14 +365,17 @@ describe('archive', () => {
     filter('archived 1')
     screen.getByText('Old task')
     expect(screen.queryByText('Live task')).toBeNull()
+    rowMenu()
     await act(async () => { fireEvent.click(screen.getByText('unarchive')) })
     expect(called('PUT /api/tasks/t2')[0].body).toEqual({ status: 'draft' })
     filter('all 2')
-    fireEvent.click(screen.getAllByText('archive', { selector: 'button' })[0])
+    rowMenu()
+    fireEvent.click(screen.getByText('archive', { selector: 'button' }))
     expect(called('PUT /api/tasks/t1')).toHaveLength(0)
     await confirmDelete('archive task')
     expect(called('PUT /api/tasks/t1')[0].body).toEqual({ status: 'archived' })
     expect(screen.queryByText('Live task')).toBeNull()
+    rowMenu()
     fireEvent.click(screen.getByText('archive', { selector: 'button' }))
     await confirmDelete('archive task')
     screen.getByText('every task here is archived.')
@@ -679,7 +697,7 @@ describe('ProfilePage', () => {
     screen.getByRole('button', { name: 'revoke laptop' })
   })
 
-  it('preferences: theme, page width, date format, quick access bar, sound, debug mode', async () => {
+  it('preferences: theme, page width, text size, date format, quick access bar, sound, debug mode', async () => {
     await mount(<ProfilePage />)
     const theme = screen.getByLabelText('theme') as HTMLSelectElement
     expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
@@ -692,9 +710,12 @@ describe('ProfilePage', () => {
     fireEvent.change(screen.getByLabelText('page width'), { target: { value: 'full' } })
     expect(document.documentElement.dataset.width).toBe('full')
     expect((screen.getByLabelText('page width') as HTMLSelectElement).value).toBe('full')
+    fireEvent.change(screen.getByLabelText('text size'), { target: { value: 'small' } })
+    expect(document.documentElement.dataset.font).toBe('small')
+    expect(localStorage.getItem('specdrop:font')).toBe('small')
     const dates = screen.getByLabelText('date & time') as HTMLSelectElement
-    expect([...dates.options].map((o) => o.value)).toEqual(['auto', '24h', '12h', 'iso'])
-    expect(dates.options[3].textContent).toMatch(/^ISO · \d{4}-\d\d-\d\d \d\d:\d\d$/) // a sample of each
+    expect([...dates.options].map((o) => o.value)).toEqual(['auto', '24h', '12h', 'eu', 'us', 'iso'])
+    expect(dates.options[5].textContent).toMatch(/^ISO · \d{4}-\d\d-\d\d \d\d:\d\d$/) // a sample of each
     fireEvent.change(dates, { target: { value: 'iso' } })
     expect(localStorage.getItem('specdrop:datefmt')).toBe('iso')
     expect(dates.value).toBe('iso')

@@ -51,6 +51,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); writeText.mockClear(); writeFails = false })
 
+const more = () => fireEvent.click(screen.getByRole('button', { name: 'More' }))
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const open = async (template = false) => {
   const r = render(<MeContext.Provider value={{ id: 'u1', email: 'a@x', admin: 0 }}><TaskPage id="t1" template={template} /></MeContext.Provider>)
@@ -344,6 +345,7 @@ describe('debug mode', () => {
 
   it('off by default: no prompt button', async () => {
     await open()
+    more()
     expect(screen.queryByText('prompt')).toBeNull()
   })
 
@@ -351,6 +353,7 @@ describe('debug mode', () => {
     localStorage.setItem('specdrop:debug', 'on')
     md = '# Fix bug\n\n## Input'
     await open()
+    more()
     fireEvent.click(screen.getByText('prompt'))
     await tick()
     screen.getByText('what the agent receives')
@@ -369,6 +372,7 @@ describe('debug mode', () => {
     md = 'saved spec'
     await open()
     fireEvent.click(screen.getByText('edit input'))
+    more()
     fireEvent.click(screen.getByText('prompt'))
     await tick()
     expect(document.querySelector('.prompt-md')!.textContent).toBe('loading…')
@@ -382,6 +386,7 @@ describe('debug mode', () => {
     localStorage.setItem('specdrop:debug', 'on')
     md = new Error('')
     await open()
+    more()
     fireEvent.click(screen.getByText('prompt'))
     await tick()
     screen.getByText('request failed (500)')
@@ -391,12 +396,14 @@ describe('debug mode', () => {
     localStorage.setItem('specdrop:debug', 'on')
     md = new Error('Server Error')
     await open()
+    more()
     fireEvent.click(screen.getByText('prompt'))
     await tick()
     screen.getByText('Server Error')
     expect(screen.queryByText('copy markdown')).toBeNull()
     cleanup()
     await open(true)
+    more()
     expect(screen.queryByText('prompt')).toBeNull()
     cleanup()
     url = '/api/share/s1'
@@ -839,6 +846,7 @@ describe('creates tasks', () => {
   it('the owner switches it on; tasks created from this one list with their status', async () => {
     payload.children = [{ id: 'c1', title: 'Add login', status: 'draft' }, { id: 'c2', title: '', status: 'done' }]
     await open()
+    more()
     const box = screen.getByLabelText(/creates tasks/) as HTMLInputElement
     expect(box.checked).toBe(false)
     expect(screen.queryByText(/^creates tasks ·/)).toBeNull()
@@ -856,8 +864,9 @@ describe('creates tasks', () => {
   it('the switch follows the spec lock', async () => {
     payload.task = { ...task, status: 'in_progress', makes_tasks: 1 }
     await open()
+    more()
     expect((screen.getByLabelText(/creates tasks/) as HTMLInputElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'locked' }))
+    fireEvent.click(screen.getByRole('button', { name: 'locked' })) // a click, not a pointerdown: the menu stays open
     expect((screen.getByLabelText(/creates tasks/) as HTMLInputElement).disabled).toBe(false)
   })
 
@@ -867,10 +876,12 @@ describe('creates tasks', () => {
     payload.children = [{ id: 'c1', title: 'Add login', status: 'draft' }] // the server sends none to viewers anyway
     const r = await open()
     screen.getByText(/^creates tasks ·/)
+    more()
     expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
     r.unmount()
     payload = { ...payload, owner: true, children: 'bad', task: { ...task, brainstorm: 1, makes_tasks: 1 } }
     const b = await open()
+    more()
     expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
     expect(screen.queryByText(/^creates tasks ·/)).toBeNull()
     expect(b.container.querySelector('.made-tasks')).toBeNull()
@@ -909,7 +920,8 @@ describe('run clock, copy md, duplicate, .md, c', () => {
       it(4, 'link', { url: 'https://github.com/o/r/pull/1', title: 'PR' }), it(5, 'file', { url: '/files/t1/c/out.zip', name: 'out.zip', size: 10 }),
       it(6, 'html', { html: '<p>x', title: 'mock' }), it(7, 'link', { url: 'https://x.dev/' })] }), run({ id: 'run0002', items: [it(8, 'log', { text: 'only logs' })] })]
     await open()
-    expect(screen.getAllByText('copy md')).toHaveLength(1) // a run with only logs has nothing to copy
+    expect(screen.getAllByRole('button', { name: 'Run actions' })).toHaveLength(1) // a run with only logs has nothing to copy
+    fireEvent.click(screen.getByRole('button', { name: 'Run actions' }))
     await act(async () => { fireEvent.click(screen.getByText('copy md')) })
     const o = location.origin
     expect(writeText).toHaveBeenLastCalledWith(`Added CSV export\n\n- [PR](https://github.com/o/r/pull/1)\n- [https://x.dev/](https://x.dev/)\n\n` +
@@ -950,6 +962,7 @@ describe('run clock, copy md, duplicate, .md, c', () => {
     const s = render(<TaskPage id="s1" share />)
     await tick()
     expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+    screen.getByRole('button', { name: 'columns' })
     s.unmount()
     url = '/api/tasks/t1'
     payload = { task: { ...task, title: '' }, runs: [], owner: true, project: null }

@@ -22,6 +22,7 @@ export function Shell({ crumbs = [], actions, keys, children }: { crumbs?: Crumb
     if (!me) return
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setSearch((s) => !s); return }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'd' && !e.repeat) { if (dictate()) { e.preventDefault(); e.stopPropagation() } return }
       // single keys: not while typing (fields, the editor) or with a dialog open
       const el = e.target as HTMLElement
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || document.querySelector('dialog[open]')) return
@@ -75,6 +76,15 @@ export function Shell({ crumbs = [], actions, keys, children }: { crumbs?: Crumb
   )
 }
 
+// ⌘⇧D, also while typing: the dictate button that is listening, else the one in the focused form (a reply), else the page's first
+function dictate() {
+  if (document.querySelector('dialog[open]')) return false
+  const q = (el?: Element | null) => el?.querySelector<HTMLButtonElement>('button[aria-keyshortcuts]') // a disabled one (asking for the mic) takes the key and does nothing
+  const b = document.querySelector<HTMLButtonElement>('button[aria-keyshortcuts][aria-pressed="true"]') ?? q(document.activeElement?.closest('form')) ?? q(document.body)
+  b?.click()
+  return !!b
+}
+
 // j / k: focus the next / previous row of the page's list (Enter opens it), from the row that has the focus
 function stepRow(by: number) {
   const rows = [...document.querySelectorAll<HTMLElement>('.task-list a.task-title')]
@@ -83,6 +93,7 @@ function stepRow(by: number) {
 }
 
 const SHORTCUTS = [['⌘K', 'search'], ['n', 'new task (project page)'], ['c', 'copy prompt for ai (task page)'],
+  ['⌘⇧D', 'start / stop dictation, also while typing'],
   ['j / k', 'next / previous row in a list, ↵ opens it'], ['?', 'this list']] as const
 function Shortcuts({ onClose }: { onClose: () => void }) {
   return (

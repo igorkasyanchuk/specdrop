@@ -260,7 +260,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     `# 1. start a run (sets task to in_progress), returns {"id": "<run>"}`,
     `curl -s -X POST ${api}/runs -H 'content-type: application/json' -d '{}'`,
     `# 2. add output items while working`,
-    `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"log","text":"Cloned repo"}'`,
+    `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"log","text":"10% · Cloned repo"}'`,
     `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"markdown","text":"## Result\\n..."}'`,
     `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"link","url":"https://github.com/o/r/pull/1","title":"PR"}'`,
     `curl -s -X POST ${api}/runs/<run>/items -F file=@screenshot.png`,
@@ -269,7 +269,8 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     `curl -s -X PATCH ${api}/runs/<run> -H 'content-type: application/json' -d '{"status":"done","summary":"One line summary","agent":"claude-code","model":"<model id>","input_tokens":100000,"output_tokens":20000,"cost":1.25}'`,
     '```',
     '',
-    `A run with no item or PATCH for ${STALE_MINUTES} minutes shows as stale; during a long silent step, post a \`log\` item or \`PATCH\` the run with \`{}\`.`,
+    `A run with no item or PATCH for ${STALE_MINUTES} minutes shows as stale; during a long silent step, post a \`log\` item or \`PATCH\` the run with \`{}\`. ` +
+    'Start each log line with your estimate of how far along the task is (`40% · …`); each round of code review counts as 10%.',
     '',
     'Blocked on a question only the author can answer? Post `{"kind":"question","text":"..."}`: the run shows as `waiting` and the author answers on the task page. ' +
     `Poll \`curl -s ${api}/runs/<run>\` (every 30 s or so) until that item's \`data.answer\` is set, then continue. ` +

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Lightbox, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, TokenPanel, applyTheme, chime, getSound, primeAudio, setSound, useVoice, fullName, getTheme, getWidth, setTheme, setWidth, useAutosave, useColorScheme } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Lightbox, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, TokenPanel, applyTheme, chime, getSound, primeAudio, setSound, useVoice, fullName, getTheme, getFontSize, getWidth, setTheme, setFontSize, setWidth, useAutosave, useColorScheme } from './ui.tsx'
 
 const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
 
@@ -322,6 +322,18 @@ describe('page width', () => {
     expect(getWidth()).toBe('full')
     localStorage.setItem('specdrop:width', 'huge')
     expect(getWidth()).toBe('normal')
+    localStorage.clear()
+  })
+})
+
+describe('text size', () => {
+  it('stores the choice on <html>, defaults to normal', () => {
+    expect(getFontSize()).toBe('normal')
+    setFontSize('large')
+    expect(getFontSize()).toBe('large')
+    expect(document.documentElement.dataset.font).toBe('large')
+    localStorage.setItem('specdrop:font', 'huge')
+    expect(getFontSize()).toBe('normal')
     localStorage.clear()
   })
 })
