@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Position, NodeResizer, BaseEdge,
   EdgeLabelRenderer, ConnectionMode, MarkerType, SelectionMode, addEdge, getSmoothStepPath, useNodesState, useEdgesState,
@@ -399,6 +399,35 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
       </ReactFlow>
       </Spawn.Provider>
     </div>
+  )
+}
+
+// Read mode: the whole screen, drag to pan, scroll or pinch to zoom, Esc closes.
+export function DiagramViewer({ value, onClose }: { value: Diagram; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  const { nodes, edges } = useMemo(() => toFlow(layout(value)), [value])
+  return (
+    <dialog ref={ref} className="sd-modal" aria-label="Diagram" onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <div className="sd-toolbar">
+        <span className="eyebrow">{KINDS[value.kind]?.title ?? 'Diagram'}</span>
+        <span className="hint">drag to pan · scroll or pinch to zoom · <kbd>Esc</kbd> closes</span>
+        <span className="grow" />
+        <button onClick={onClose}>Close</button>
+      </div>
+      <ReadOnly.Provider value={true}>
+        <ReactFlowProvider>
+          <ReactFlow
+            nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
+            fitView fitViewOptions={{ maxZoom: 1.5 }} minZoom={0.1} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+            zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={22} size={1} />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </ReactFlowProvider>
+      </ReadOnly.Provider>
+    </dialog>
   )
 }
 

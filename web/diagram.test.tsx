@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { Node, Edge } from '@xyflow/react'
 import { toPng } from 'html-to-image'
-import { DiagramEditor, DiagramView, layout, straightened, toFlow } from './diagram.tsx'
+import { DiagramEditor, DiagramView, DiagramViewer, layout, straightened, toFlow } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 
 vi.mock('html-to-image', () => ({ toPng: vi.fn(async () => 'data:image/png;base64,AA==') }))
@@ -118,6 +118,28 @@ describe('DiagramView', () => {
   test('tall diagrams cap the height', () => {
     const { container } = render(<DiagramView value={{ kind: 'x', nodes: [{ id: 'a', shape: 'lane', label: 'L', x: 0, y: 0, h: 900 }], edges: [] }} />)
     expect((container.firstChild as HTMLElement).style.height).toBe('520px')
+  })
+})
+
+describe('DiagramViewer', () => {
+  test('read mode: full screen, no editing; Close and Esc close it', () => {
+    const onClose = vi.fn()
+    render(<DiagramViewer value={sample} onClose={onClose} />)
+    const dialog = screen.getByRole('dialog', { name: 'Diagram' }) as HTMLDialogElement
+    expect(dialog.open).toBe(true)
+    screen.getByText('Flowchart')
+    expect(dialog.querySelectorAll('.react-flow__node')).toHaveLength(3)
+    fireEvent.doubleClick(screen.getByText('Start'))
+    expect(dialog.querySelector('input')).toBeNull()
+    expect(dialog.querySelector('.react-flow__controls')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  test('unknown kind: a plain title', () => {
+    render(<DiagramViewer value={{ kind: 'x', nodes: [], edges: [] }} onClose={() => {}} />)
+    screen.getByText('Diagram', { selector: '.eyebrow' })
   })
 })
 

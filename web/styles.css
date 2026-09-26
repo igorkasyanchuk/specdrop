@@ -442,6 +442,10 @@ dialog.lightbox::backdrop { background: transparent; }
 .sk-view { display: block; width: 100%; padding: 8px; }
 
 .sd-modal { position: fixed; inset: 0; z-index: 1000; background: var(--paper); display: flex; flex-direction: column; }
+dialog.sd-modal { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: none; color: var(--ink); }
+dialog.sd-modal:not([open]) { display: none; }
+html:has(dialog.sd-modal[open]) { overflow: hidden; }
+.out-diagram { cursor: zoom-in; }
 .sd-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .sd-toolbar .eyebrow { margin-right: 8px; color: var(--ink); font-weight: 600; }
 .sd-toolbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }

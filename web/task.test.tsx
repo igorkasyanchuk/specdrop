@@ -16,6 +16,9 @@ vi.mock('./diagram.tsx', () => ({
     if (value.nodes?.includes(null)) throw new Error('bad node') // like the real layout() on a null node
     return <p>diagram {value.kind}</p>
   },
+  DiagramViewer: ({ value, onClose }: { value: { kind: string }; onClose: () => void }) => (
+    <div role="dialog">viewer {value.kind}<button onClick={onClose}>Close</button></div>
+  ),
 }))
 
 const when = '2026-01-02T03:04:00Z'
@@ -365,6 +368,15 @@ describe('output', () => {
     screen.getByText('4 KB')
     expect(screen.getByText(/g\.zip/).getAttribute('download')).toBe('g.zip')
     screen.getByText('diagram state')
+    // a click (or Enter) opens it in read mode; closing doesn't reopen it
+    fireEvent.click(screen.getByTitle('Open in read mode'))
+    screen.getByText('viewer state')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByText('viewer state')).toBeNull()
+    fireEvent.keyDown(screen.getByTitle('Open in read mode'), { key: 'Tab' })
+    expect(screen.queryByText('viewer state')).toBeNull()
+    fireEvent.keyDown(screen.getByTitle('Open in read mode'), { key: 'Enter' })
+    screen.getByText('viewer state')
     const frames = container.querySelectorAll('iframe')
     expect(frames).toHaveLength(2)
     frames.forEach((f) => expect(f.getAttribute('sandbox')).toBe('allow-scripts allow-popups'))
@@ -471,6 +483,15 @@ describe('runs: stale, metrics, questions, run again', () => {
     payload.runs = [run({ status: 'done', finished_at: '2026-01-02T04:07:05Z', agent: 'claude-code', model: 'opus', tokens: 12000, cost: 1.5 })]
     await open()
     expect(document.querySelector('.run-metrics')!.textContent).toBe(`claude-code · opus · 1h 3m · ${(12000).toLocaleString()} tokens · $1.50`)
+    payload.runs = [run({ tokens: 12000, input_tokens: 9000, output_tokens: 3000 })]
+    await tick(5000)
+    expect(document.querySelector('.run-metrics')!.textContent).toBe(`${(12000).toLocaleString()} tokens (${(9000).toLocaleString()} in / ${(3000).toLocaleString()} out)`)
+    payload.runs = [run({ input_tokens: 9000, output_tokens: 3000, cost: 0.2 })] // no total: their sum
+    await tick(5000)
+    expect(document.querySelector('.run-metrics')!.textContent).toBe(`${(12000).toLocaleString()} tokens (${(9000).toLocaleString()} in / ${(3000).toLocaleString()} out) · $0.20`)
+    payload.runs = [run({ output_tokens: 3000, cost: '1' })] // only one of them; a malformed cost is skipped
+    await tick(5000)
+    expect(document.querySelector('.run-metrics')!.textContent).toBe(`${(3000).toLocaleString()} out`)
     payload.runs = [run({})]
     await tick(5000)
     expect(document.querySelector('.run-metrics')).toBeNull()

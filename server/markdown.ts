@@ -35,7 +35,8 @@ export function normalizeDiagram(d: any): Diagram | null {
 export type Item = { id: number; kind: string; data: any; created_at: string }
 export type Run = {
   id: string; status: string; summary: string; created_at: string; finished_at: string | null; last_activity_at?: string; stale?: boolean
-  agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null; items: Item[]
+  agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
+  input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
 export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; created_at: string; updated_at: string }
 
@@ -198,8 +199,8 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     `curl -s -X POST ${api}/runs/<run>/items -H 'content-type: application/json' -d '{"kind":"link","url":"https://github.com/o/r/pull/1","title":"PR"}'`,
     `curl -s -X POST ${api}/runs/<run>/items -F file=@screenshot.png`,
     `curl -s -X POST ${api}/runs/<run>/items -F file=@demo.mp4 -F caption="Screen recording"   # video/* plays inline`,
-    `# 3. finish: status done | failed; agent, model, tokens, cost are optional (also accepted when starting the run)`,
-    `curl -s -X PATCH ${api}/runs/<run> -H 'content-type: application/json' -d '{"status":"done","summary":"One line summary","agent":"claude-code","model":"<model id>","tokens":120000,"cost":1.25}'`,
+    `# 3. finish: status done | failed; agent, model, tokens (or input_tokens + output_tokens), cost are optional (also accepted when starting the run)`,
+    `curl -s -X PATCH ${api}/runs/<run> -H 'content-type: application/json' -d '{"status":"done","summary":"One line summary","agent":"claude-code","model":"<model id>","input_tokens":100000,"output_tokens":20000,"cost":1.25}'`,
     '```',
     '',
     `A run with no item or PATCH for ${STALE_MINUTES} minutes shows as stale; during a long silent step, post a \`log\` item or \`PATCH\` the run with \`{}\`.`,
@@ -211,7 +212,9 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
     '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
-    '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project and returns \`{"id","url"}\`.`,
+    '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project and returns \`{"id","url"}\`. ` +
+      `Attach a screenshot or file to that draft: \`curl -s -X POST ${base}/api/tasks/<new id>/attachments -F file=@shot.png -F caption="..."\` ` +
+      '(or JSON `{"url":"https://...","caption":"..."}` to link a file hosted elsewhere).',
     '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB, videos up to 50 MB; `413` = too large, `409` = task has too many runs or items.',
   )
   return lines.join('\n') + '\n'

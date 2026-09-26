@@ -20,13 +20,13 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - The spec locks while an agent works on it, when it is done and when it is archived; click **locked** to edit anyway
 - **Columns** puts input and output side by side per task, with a draggable divider
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
-- Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web
+- Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web, and attach screenshots and files to a draft's spec (`POST /api/tasks/<id>/attachments`)
 - With an **agent token** (account menu) an agent adds tasks without a task link: *"add a specdrop task: …"*. It lists your projects and asks which one when you didn't say
 - ⌘K search: status dots for tasks, a folder for projects and a dashed page for templates
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - A run with no activity for `STALE_MINUTES` shows as **stale** (and leaves the quick access bar); the owner can mark it failed
 - Agents can ask a question (`question` item): the run turns `waiting`, the task lights up in the quick access bar and you answer on the task page
-- Runs can report `agent`, `model`, `tokens` and `cost`; the project page shows tasks done this week, average run time, failure share and a per-agent/model comparison. **Run again** re-copies the prompt for a done or failed task
+- Runs can report `agent`, `model`, `tokens` (and/or `input_tokens` / `output_tokens`) and `cost`, shown on each run in the output; the project page shows tasks done this week, average run time, failure share and a per-agent/model comparison. **Run again** re-copies the prompt for a done or failed task
 - Project settings hold an **agent context** (repo, stack, commands, rules), sent as `## Project context` at the top of every task's Markdown
 - Templates: reusable specs (blocks + files); start a task from one in the + new task dialog
 - Installable as an app (PWA)
@@ -99,10 +99,11 @@ Public (anyone with the task id):
 | `GET /api/tasks/:id/md` | task as Markdown, with API instructions |
 | `GET /api/tasks/:id` | task + runs as JSON |
 | `POST /api/tasks/:id/runs` | start run → `{id}` |
-| `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary, agent, model, tokens, cost}` (all optional; any PATCH, even `{}`, is a heartbeat). `POST …/runs` takes the same metrics |
+| `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary, agent, model, tokens, input_tokens, output_tokens, cost}` (all optional; any PATCH, even `{}`, is a heartbeat). `POST …/runs` takes the same metrics |
 | `GET /api/tasks/:id/runs/:run` | one run with its items; agents poll it for the answer to a `question` |
 | `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html \| question, ...}` or multipart `file=@x` (becomes `image`, `video` (plays inline) or `file`); `link` items show at the top of their run; a `question` sets the run to `waiting` |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
+| `POST /api/tasks/:id/attachments` | draft tasks only: multipart `file=@x` (`caption` optional) or JSON `{url, name?, caption?, kind?}` (an `http(s)` URL, linked, not downloaded) → appends an image / video / audio / file block to the spec → `{kind, url, name, caption}` |
 | `POST /api/tasks/:id/tasks` | `{title, text}` (Markdown) → new draft task in the same project, same owner → `{id, url}` |
 | `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text, no run agent/model/tokens/cost) |
 

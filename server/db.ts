@@ -53,7 +53,7 @@ if (!runCols.includes('last_activity_at')) {
   db.exec('alter table runs add column last_activity_at text')
   db.exec(`update runs set last_activity_at = coalesce((select max(created_at) from items where run_id = runs.id), created_at)`)
 }
-for (const [col, type] of [['agent', 'text'], ['model', 'text'], ['tokens', 'integer'], ['cost', 'real']])
+for (const [col, type] of [['agent', 'text'], ['model', 'text'], ['tokens', 'integer'], ['cost', 'real'], ['input_tokens', 'integer'], ['output_tokens', 'integer']])
   if (!runCols.includes(col)) db.exec(`alter table runs add column ${col} ${type}`)
 // one row per login: logout and "log out everywhere" delete rows, so a copied cookie stops working
 db.exec(`create table if not exists sessions (

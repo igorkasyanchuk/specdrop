@@ -3,7 +3,8 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
-import { DiagramView } from './diagram.tsx'
+import { DiagramView, DiagramViewer } from './diagram.tsx'
+import type { Diagram } from './diagram.tsx'
 import { api, aiPrompt, duration, fmtDate, shareLink } from './api.ts'
 import { CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, useAutosave, useLightbox } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
@@ -11,7 +12,8 @@ import { Shell, visitTask } from './shell.tsx'
 type Item = { id: number; kind: string; data: any; created_at: string }
 type Run = {
   id: string; status: string; summary: string; created_at: string; finished_at: string | null; stale?: boolean
-  agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null; items: Item[]
+  agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
+  input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
 type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string }
 
@@ -52,7 +54,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
     const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project }>(share ? `/api/share/${id}` : `/api/tasks/${id}`).then((d) => {
       if (!alive) return
       loaded.current = true
-      setRuns(d.runs)
+      // unchanged output keeps its objects: no re-render (diagram layout, Markdown) every poll
+      setRuns((old) => (JSON.stringify(old) === JSON.stringify(d.runs) ? old : d.runs))
       setOwner(d.owner)
       setProject(d.project)
       // keep local edits; only status comes from the server after first load
@@ -199,9 +202,12 @@ function RunView({ run, taskId, owner, onChange }: { run: Run; taskId: string; o
     api(`/api/tasks/${taskId}/runs/${run.id}`, { method: 'PATCH', body: { status: 'failed', summary: run.summary || 'No activity from the agent: marked failed' } })
       .then(onChange, () => {}).finally(() => setBusy(false)) // failed: the button comes back, try again
   }
+  const tin = num(run.input_tokens), tout = num(run.output_tokens), cost = num(run.cost)
+  const tokens = num(run.tokens) ?? (tin != null && tout != null ? tin + tout : null)
+  const split = [tin != null && `${tin.toLocaleString()} in`, tout != null && `${tout.toLocaleString()} out`].filter(Boolean).join(' / ')
   const metrics = [
     str(run.agent), str(run.model), run.finished_at && duration(Date.parse(run.finished_at) - Date.parse(run.created_at)),
-    typeof run.tokens === 'number' && `${run.tokens.toLocaleString()} tokens`, typeof run.cost === 'number' && `$${run.cost.toFixed(2)}`,
+    tokens != null ? `${tokens.toLocaleString()} tokens${split && ` (${split})`}` : split, cost != null && `$${cost.toFixed(2)}`,
   ].filter(Boolean).join(' · ')
   return (
     <article className="run">
@@ -271,6 +277,21 @@ function Question({ item: { data }, url, owner, onChange }: { item: Item; url: s
 
 // untrusted JSON: an object where text belongs would crash the whole page
 const str = (v: unknown) => (v == null ? '' : String(v))
+const num = (v: unknown) => (typeof v === 'number' ? v : null)
+
+// click (or Enter) opens the diagram in read mode; the viewer is a sibling so its clicks can't reopen it
+function OutputDiagram({ value }: { value: Diagram }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <div className="out-diagram" role="button" tabIndex={0} title="Open in read mode" onClick={() => setOpen(true)}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true) } }}>
+        <DiagramView value={value} />
+      </div>
+      {open && <DiagramViewer value={value} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
 
 function OutputItem({ item: { kind, data, created_at } }: { item: Item }) {
   switch (kind) {
@@ -297,7 +318,7 @@ function OutputItem({ item: { kind, data, created_at } }: { item: Item }) {
     case 'file':
       return <a className="out-file" href={data.url} download={str(data.name)}>⤓ {str(data.name)} <span className="muted">{data.size < 1024 ? `${data.size} B` : `${Math.round(data.size / 1024)} KB`}</span></a>
     case 'diagram':
-      return <div className="out-diagram"><DiagramView value={data.diagram} /></div>
+      return <OutputDiagram value={data.diagram} />
     case 'html':
       return (
         <details className="out-html" open>

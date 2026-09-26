@@ -80,6 +80,8 @@ async function saveFile(taskId: string, file: File) {
   fs.writeFileSync(path.join(dir, id, name), Buffer.from(await file.arrayBuffer()))
   return { url: `/files/${taskId}/${id}/${name}`, name: file.name || name, size: file.size, mime }
 }
+// an upload whose row was then refused (item or block cap)
+const dropFile = (url: string) => fs.rmSync(path.dirname(path.join(UPLOADS, url.slice('/files/'.length))), { recursive: true, force: true })
 
 const baseUrl = (c: Context) => {
   if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '')
@@ -156,8 +158,8 @@ app.onError((err, c) => {
 
 // No CORP: HTML output runs in a sandboxed iframe with an opaque origin and must still load /files images.
 app.use('*', secureHeaders({ xFrameOptions: 'DENY', crossOriginResourcePolicy: false }))
-// Multipart uploads to the two file routes may carry a file; every other API body is small JSON.
-const UPLOAD_ROUTE = /^\/api\/tasks\/[^/]+\/(files|runs\/[^/]+\/items)$/
+// Multipart uploads to the file routes may carry a file; every other API body is small JSON.
+const UPLOAD_ROUTE = /^\/api\/tasks\/[^/]+\/(files|attachments|runs\/[^/]+\/items)$/
 const tooLarge = (c: Context) => c.json({ error: 'Request body too large' }, 413)
 const fileBody = bodyLimit({ maxSize: Math.max(MAX_FILE, MAX_VIDEO) + 64 * 1024, onError: tooLarge })
 const jsonBody = bodyLimit({ maxSize: MAX_BODY, onError: tooLarge })
@@ -370,7 +372,7 @@ app.get('/api/projects/:id/stats', auth, (c) => {
   const week = new Date(Date.now() - 7 * 864e5).toISOString()
   const finished = `from runs r join tasks t on t.id = r.task_id where t.project_id = ? and r.status in ('done', 'failed')`
   const cols = `count(*) as runs, sum(r.status = 'failed') as failed,
-    avg((julianday(r.finished_at) - julianday(r.created_at)) * 86400) as avg_seconds, avg(r.tokens) as avg_tokens, sum(r.cost) as cost`
+    avg((julianday(r.finished_at) - julianday(r.created_at)) * 86400) as avg_seconds, avg(coalesce(r.tokens, r.input_tokens + r.output_tokens)) as avg_tokens, sum(r.cost) as cost`
   return c.json({
     done_week: (db.prepare(`select count(distinct t.id) as n ${finished} and r.status = 'done' and r.finished_at >= ?`).get(p.id, week) as { n: number }).n,
     ...db.prepare(`select ${cols} ${finished}`).get(p.id) as object,
@@ -518,7 +520,7 @@ app.get('/api/share/:sid', (c) => {
     return { type: 'text', text: `@${v.props?.title ?? ''}`, styles: {} }
   })
   // what each run cost and which agent/model ran it is the owner's business
-  const runs = getRuns(t.id).map(({ agent, model, tokens, cost, ...r }) => r)
+  const runs = getRuns(t.id).map(({ agent, model, tokens, cost, input_tokens, output_tokens, ...r }) => r)
   let body = JSON.stringify({ task: pub, runs, owner: false, project: null })
     .replaceAll(`/t/${t.id}`, `/s/${share_id}`).replaceAll(t.id, share_id!).replace(TASK_LINK, '$1hidden')
   for (const m of mentioned) body = body.replaceAll(m, 'hidden')
@@ -540,11 +542,49 @@ app.post('/api/tasks/:id/files', async (c) => {
   return c.json(await saveFile(t.id, file))
 })
 
+// An agent adds a file to a draft's spec: multipart {file, caption?}, or JSON {url, name?, caption?, kind?} for a file
+// hosted elsewhere. The URL is linked, not downloaded: a server-side fetch would let anyone with a task link make this
+// server call internal hosts. Drafts only: once a task is ready, only its owner changes the spec.
+// ponytail: appended in SQL, so an editor already open on the draft doesn't see it and its next save drops the block
+const MEDIA = ['image', 'video', 'audio']
+const guessKind = (ext: string) =>
+  VIDEO_EXT[ext] ? 'video' : /^(png|jpe?g|gif|webp|avif|svg)$/.test(ext) ? 'image' : /^(mp3|m4a|wav|ogg)$/.test(ext) ? 'audio' : 'file'
+const clip = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '')
+app.post('/api/tasks/:id/attachments', async (c) => {
+  const t = await task(c)
+  if (t.status !== 'draft') return c.json({ error: 'Only draft tasks take attachments' }, 409)
+  let kind: string, props: { url: string; name: string; caption: string }
+  const uploaded = (c.req.header('content-type') ?? '').startsWith('multipart/')
+  if (uploaded) {
+    const body = await c.req.parseBody()
+    if (!(body.file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
+    const f = await saveFile(t.id, body.file)
+    kind = MEDIA.find((k) => f.mime.startsWith(`${k}/`)) ?? 'file'
+    props = { url: f.url, name: f.name, caption: clip(body.caption, 500) }
+  } else {
+    const b = await json<{ url?: unknown; name?: unknown; caption?: unknown; kind?: unknown }>(c)
+    if (typeof b.url !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.url)) return c.json({ error: 'url must be http(s)' }, 400)
+    const last = b.url.split(/[?#]/)[0].split('/').pop()!
+    const file = (() => { try { return decodeURIComponent(last) } catch { return last } })()
+    kind = [...MEDIA, 'file'].includes(String(b.kind)) ? String(b.kind) : guessKind(file.split('.').pop()!.toLowerCase())
+    props = { url: b.url, name: clip(b.name, 200) || file.slice(0, 200) || 'file', caption: clip(b.caption, 500) }
+  }
+  const info = db.prepare(`update tasks set input = json_insert(input, '$[#]', json(?)), updated_at = ?
+    where id = ? and status = 'draft' and json_array_length(input) < ?`).run(JSON.stringify({ type: kind, props, children: [] }), now(), t.id, MAX_TASK_BLOCKS)
+  if (!info.changes) {
+    if (uploaded) dropFile(props.url)
+    return getTask(t.id)?.status === 'draft'
+      ? c.json({ error: `Spec too long (${MAX_TASK_BLOCKS} blocks max)` }, 413)
+      : c.json({ error: 'Only draft tasks take attachments' }, 409)
+  }
+  return c.json({ kind, ...props })
+})
+
 // a run with a question nobody answered yet stays `waiting`; for a runs row
 const OPEN_QUESTION = `exists(select 1 from items where run_id = runs.id and kind = 'question' and json_extract(data, '$.answer') is null)`
 
 // Optional run metrics from the agent: who ran it and what it cost. Duration comes from created_at → finished_at.
-type RunBody = { status?: string; summary?: string; agent?: unknown; model?: unknown; tokens?: unknown; cost?: unknown }
+type RunBody = { status?: string; summary?: string; agent?: unknown; model?: unknown; tokens?: unknown; cost?: unknown; input_tokens?: unknown; output_tokens?: unknown }
 function runMetrics(b: RunBody) {
   const name = (v: unknown) => {
     if (v == null) return null
@@ -556,7 +596,8 @@ function runMetrics(b: RunBody) {
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (int && !Number.isSafeInteger(v))) throw new HttpError(400, 'tokens and cost are non-negative numbers')
     return v
   }
-  return { agent: name(b.agent), model: name(b.model), tokens: count(b.tokens, true), cost: count(b.cost, false) }
+  return { agent: name(b.agent), model: name(b.model), tokens: count(b.tokens, true), cost: count(b.cost, false),
+    input_tokens: count(b.input_tokens, true), output_tokens: count(b.output_tokens, true) }
 }
 
 app.post('/api/tasks/:id/runs', async (c) => {
@@ -567,8 +608,9 @@ app.post('/api/tasks/:id/runs', async (c) => {
   const { n } = db.prepare('select count(*) n from runs where task_id = ?').get(t.id) as { n: number }
   if (n >= MAX_RUNS) return c.json({ error: `Run limit reached (${MAX_RUNS} per task)` }, 409)
   const id = randomUUID()
-  db.prepare('insert into runs (id, task_id, summary, created_at, last_activity_at, agent, model, tokens, cost) values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, t.id, String(body.summary ?? ''), now(), now(), m.agent, m.model, m.tokens, m.cost)
+  db.prepare(`insert into runs (id, task_id, summary, created_at, last_activity_at, agent, model, tokens, cost, input_tokens, output_tokens)
+    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, t.id, String(body.summary ?? ''), now(), now(), m.agent, m.model, m.tokens, m.cost, m.input_tokens, m.output_tokens)
   setTaskStatus(t.id, 'in_progress')
   return c.json({ id })
 })
@@ -603,8 +645,10 @@ app.patch('/api/tasks/:id/runs/:runId', async (c) => {
   db.prepare(`update runs set status = case when status = 'waiting' and ? = 'in_progress' and ${OPEN_QUESTION} then status else coalesce(?, status) end,
     summary = coalesce(?, summary),
     finished_at = case when ? is null then finished_at when ? = 'in_progress' then null else coalesce(finished_at, ?) end,
-    agent = coalesce(?, agent), model = coalesce(?, model), tokens = coalesce(?, tokens), cost = coalesce(?, cost), last_activity_at = ? where id = ?`)
-    .run(status, status, body.summary == null ? null : String(body.summary), status, status, now(), m.agent, m.model, m.tokens, m.cost, now(), r.id)
+    agent = coalesce(?, agent), model = coalesce(?, model), tokens = coalesce(?, tokens), cost = coalesce(?, cost),
+    input_tokens = coalesce(?, input_tokens), output_tokens = coalesce(?, output_tokens), last_activity_at = ? where id = ?`)
+    .run(status, status, body.summary == null ? null : String(body.summary), status, status, now(), m.agent, m.model, m.tokens, m.cost,
+      m.input_tokens, m.output_tokens, now(), r.id)
   if (body.status) setTaskStatus(t.id, body.status)
   return c.json({ ok: true })
 })
@@ -664,7 +708,7 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
     where (select count(*) from items join runs on runs.id = run_id where task_id = ?) < ?`)
     .run(r.id, kind, JSON.stringify(data), now(), t.id, MAX_ITEMS)
   if (!info.changes) {
-    if (uploaded) fs.rmSync(path.dirname(path.join(UPLOADS, String(data.url).slice('/files/'.length))), { recursive: true, force: true })
+    if (uploaded) dropFile(String(data.url))
     return c.json({ error: `Output limit reached (${MAX_ITEMS} items per task)` }, 409)
   }
   db.prepare(`update runs set last_activity_at = ?, status = case when ? and status = 'in_progress' then 'waiting' else status end where id = ?`)

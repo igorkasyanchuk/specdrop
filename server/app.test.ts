@@ -750,7 +750,7 @@ test('run metrics, heartbeat, stale runs, questions and answers, project stats, 
   const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'metrics' } })).body.id
   const t = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim })).body.id
   await j('PUT', `/api/tasks/${t}`, { cookie: kim, body: { title: 'Measured' } })
-  for (const body of [{ agent: 5 }, { model: 'x'.repeat(101) }, { tokens: -1 }, { tokens: 1.5 }, { cost: 'a' }, { cost: -0.1 }])
+  for (const body of [{ agent: 5 }, { model: 'x'.repeat(101) }, { tokens: -1 }, { tokens: 1.5 }, { cost: 'a' }, { cost: -0.1 }, { input_tokens: -1 }, { output_tokens: '5' }])
     expect((await j('POST', `/api/tasks/${t}/runs`, { body })).status).toBe(400)
   const r = (await j('POST', `/api/tasks/${t}/runs`, { body: { agent: ' claude-code ', model: 'opus' } })).body.id
   const blank = await j('POST', `/api/tasks/${t}/runs`, { body: 'null' }) // a `null` body is no body, not a 500
@@ -811,16 +811,22 @@ test('run metrics, heartbeat, stale runs, questions and answers, project stats, 
   await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { status: 'done' } })
   expect(finish()).not.toBeNull()
   const r2 = (await j('POST', `/api/tasks/${t}/runs`, { body: {} })).body.id
-  await j('PATCH', `/api/tasks/${t}/runs/${r2}`, { body: { status: 'failed', agent: 'codex' } })
+  // input/output only: the total is their sum
+  await j('PATCH', `/api/tasks/${t}/runs/${r2}`, { body: { status: 'failed', agent: 'codex', input_tokens: 300, output_tokens: 100 } })
+  expect((await j('GET', `/api/tasks/${t}/runs/${r2}`)).body).toMatchObject({ tokens: null, input_tokens: 300, output_tokens: 100 })
+  await j('PATCH', `/api/tasks/${t}/runs/${r2}`, { body: { output_tokens: 200 } }) // one of them later keeps the other
+  expect((await j('GET', `/api/tasks/${t}/runs/${r2}`)).body).toMatchObject({ input_tokens: 300, output_tokens: 200 })
   expect((await j('GET', `/api/projects/${p}/stats`, { cookie: root })).status).toBe(404)
   const s = (await j('GET', `/api/projects/${p}/stats`, { cookie: kim })).body
-  expect(s).toMatchObject({ done_week: 2, runs: 3, failed: 1, cost: 0.5, avg_tokens: 1000 })
+  expect(s).toMatchObject({ done_week: 2, runs: 3, failed: 1, cost: 0.5, avg_tokens: 750 })
   expect(s.avg_seconds).toBeGreaterThanOrEqual(0)
   // share viewers don't see what runs cost or which agent ran them
   const sid = (db.prepare('select share_id from tasks where id = ?').get(t) as { share_id: string }).share_id
   const shared = (await j('GET', `/api/share/${sid}`)).body.runs
   expect(shared[0]).not.toHaveProperty('cost')
   expect(shared[0]).not.toHaveProperty('agent')
+  expect(shared.find((x: any) => x.status === 'failed')).not.toHaveProperty('input_tokens')
+  expect(shared.find((x: any) => x.status === 'failed')).not.toHaveProperty('output_tokens')
   expect(s.agents).toEqual(expect.arrayContaining([
     expect.objectContaining({ agent: 'claude-code', model: 'opus', runs: 1, failed: 0 }),
     expect.objectContaining({ agent: 'codex', model: '', runs: 1, failed: 1 }),
@@ -834,4 +840,51 @@ test('run metrics, heartbeat, stale runs, questions and answers, project stats, 
   const text = await md()
   expect(text).toContain('## Project context\n\nRepo: github.com/o/r\nTests: npm test\n\n## Input')
   expect(await (await call('GET', `/api/tasks/${t}/md`)).text()).toContain('## Project context')
+})
+
+test('agents attach files and URLs to draft specs', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'attach' } })).body.id
+  const t = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim })).body.id
+  const url = `/api/tasks/${t}/attachments`
+  const shot = await j('POST', url, { body: form('shot.png', 10, 'image/png', 'Login page') })
+  expect(shot).toEqual({ status: 200, body: { kind: 'image', name: 'shot.png', caption: 'Login page', url: expect.stringMatching(`^/files/${t}/.+/shot.png$`) } })
+  expect((await call('GET', shot.body.url)).status).toBe(200)
+  expect((await j('POST', url, { body: form('clip.mp4', 10) })).body.kind).toBe('video')
+  // a URL is linked as it is, never fetched by the server
+  expect((await j('POST', url, { body: { url: 'https://x.io/a/diagram.svg?v=2', caption: 'arch' } })).body)
+    .toEqual({ kind: 'image', url: 'https://x.io/a/diagram.svg?v=2', name: 'diagram.svg', caption: 'arch' })
+  expect((await j('POST', url, { body: { url: 'https://x.io/report.png', name: 'Report', kind: 'file' } })).body).toMatchObject({ kind: 'file', name: 'Report' })
+  expect((await j('POST', url, { body: { url: 'https://x.io/my%20talk.MP3' } })).body).toMatchObject({ kind: 'audio', name: 'my talk.MP3' })
+  for (const body of [{ url: 'javascript:alert(1)' }, { url: '/files/x' }, { url: 'https://x.io/a b' }, {}, new FormData()])
+    expect((await j('POST', url, { body })).status).toBe(400)
+  const input = () => JSON.parse((db.prepare('select input from tasks where id = ?').get(t) as { input: string }).input)
+  expect(input().map((b: any) => b.type)).toEqual(['image', 'video', 'image', 'file', 'audio'])
+  const md = await (await call('GET', `/api/tasks/${t}/md`, { headers: { host: 'a.dev' } })).text()
+  expect(md).toContain(`![Login page](http://a.dev/files/${t}/`)
+  expect(md).toContain('![arch](https://x.io/a/diagram.svg?v=2)')
+  expect(md).toContain('Attachment: [Report](https://x.io/report.png)')
+  // block cap (MAX_TASK_BLOCKS 5): a refused upload leaves no file behind
+  expect((await j('POST', `/api/tasks/${(await j('POST', `/api/projects/${p}/tasks`, { cookie: kim })).body.id}/attachments`,
+    { body: { url: 'https://x.io/%E0', kind: 'bogus' } })).body).toMatchObject({ kind: 'file', name: '%E0' }) // not decodable: kept
+  const files = () => fs.readdirSync(path.join(DATA_DIR, 'uploads', t)).length
+  const before = files()
+  expect(await j('POST', url, { body: form('six.png', 10, 'image/png') })).toEqual({ status: 413, body: { error: 'Spec too long (5 blocks max)' } })
+  expect(files()).toBe(before)
+  // drafts only: a ready task's spec is the owner's
+  db.prepare(`update tasks set input = '[]' where id = ?`).run(t)
+  await j('PUT', `/api/tasks/${t}`, { cookie: kim, body: { status: 'ready' } })
+  expect(await j('POST', url, { body: { url: 'https://x.io/a.png' } })).toEqual({ status: 409, body: { error: 'Only draft tasks take attachments' } })
+  // made ready between the check and the insert: still refused, and the upload is removed
+  await j('PUT', `/api/tasks/${t}`, { cookie: kim, body: { status: 'draft' } })
+  const prepare = db.prepare.bind(db)
+  const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+    if (sql.includes('json_insert')) prepare(`update tasks set status = 'ready' where id = ?`).run(t)
+    return prepare(sql)
+  })
+  const n = files()
+  const late = await j('POST', url, { body: form('late.png', 10, 'image/png') }).finally(() => spy.mockRestore())
+  expect(late).toEqual({ status: 409, body: { error: 'Only draft tasks take attachments' } })
+  expect(files()).toBe(n)
+  expect(input()).toEqual([])
+  expect((await j('POST', '/api/tasks/missing/attachments', { body: { url: 'https://x.io/a.png' } })).status).toBe(404)
 })

@@ -112,11 +112,12 @@ jq -n --rawfile t result.md '{kind:"markdown",text:$t}' | curl -s -X POST $H/api
 
 ```bash
 curl -s -X PATCH $H/api/tasks/$ID/runs/$RUN -H 'content-type: application/json' \
-  -d '{"status":"done","summary":"Added CSV export, PR #42","agent":"claude-code","model":"<model id>","tokens":184000,"cost":2.1}'
+  -d '{"status":"done","summary":"Added CSV export, PR #42","agent":"claude-code","model":"<model id>","input_tokens":150000,"output_tokens":34000,"cost":2.1}'
 ```
 
-`agent` (your tool, e.g. `claude-code`, `codex`, `cursor`), `model`, `tokens` (integer) and `cost` (USD) are optional;
-send what you know. The project page compares agents and models by them; duration is measured by the server.
+`agent` (your tool, e.g. `claude-code`, `codex`, `cursor`), `model`, `input_tokens` / `output_tokens` (integers; or just
+`tokens` when you only know the total) and `cost` (USD) are optional; send what you know. Each run shows them in the
+task's output, the project page compares agents and models by them; duration is measured by the server.
 
 Use `"status":"failed"` with a summary of what blocked you if you could not complete it. Never leave a run `in_progress`.
 
@@ -134,6 +135,22 @@ jq -n --arg title "Add CSV import" --rawfile text spec.md '{title:$title,text:$t
 
 The new task is a `draft` owned by the project's owner, who edits it on the web. Give the user its `url`, and post it
 as a `link` item if you have a run open. Don't start working on it unless asked. `409` = the project is full, `413` = the spec is too long (over 2000 blocks by default).
+
+### Attach screenshots and files
+
+A draft (one you just created, either way) takes attachments: each call appends an image, video, audio or file block
+to the end of its spec. Send a local file, or link one that is already hosted (the server links the URL, it doesn't
+download it; to keep a copy on the server, download it yourself and send the file).
+
+```bash
+NEW=<new task id>
+curl -s -X POST $H/api/tasks/$NEW/attachments -F file=@screenshot.png -F caption="Login page"
+curl -s -X POST $H/api/tasks/$NEW/attachments -H 'content-type: application/json' \
+  -d '{"url":"https://example.com/mockup.png","caption":"Mockup"}'   # optional: "name", "kind": image|video|audio|file
+# → {"kind":"image","url":"…","name":"…","caption":"…"}
+```
+
+`409` = the task is not a draft any more (its spec is the owner's now), `413` = file too large or spec too long.
 
 ## Add a task without a task link
 
@@ -162,7 +179,8 @@ jq -n --arg title "Fix login redirect" --rawfile text spec.md '{title:$title,tex
 # → {"id":"<new id>","url":"$H/t/<new id>"}
 ```
 
-The task is a `draft` the user edits on the web. Give them its `url`; don't start working on it unless asked.
+The task is a `draft` the user edits on the web. Screenshots or files the user gave you: attach them (see
+"Attach screenshots and files" above). Give them its `url`; don't start working on it unless asked.
 `404` = no such project of theirs, `409` = the project is full, `413` = the spec is too long.
 
 ## Diagram format
