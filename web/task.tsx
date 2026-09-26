@@ -6,7 +6,7 @@ import { InputEditor } from './editor.tsx'
 import { DiagramView, DiagramViewer } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 import { api, aiPrompt, copy, duration, fmtDate, fmtTime, shareLink } from './api.ts'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, TASK_ARCHIVE, useAutosave, useLightbox, useVoice } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, SaveState, Status, TASK_ARCHIVE, getDebug, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
@@ -43,7 +43,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
   const [refresh, setRefresh] = useState(0) // bumped after an answer or "mark failed" to reload at once
-  const [confirm, setConfirm] = useState<'archive' | 'rerun' | null>(null)
+  const [confirm, setConfirm] = useState<'archive' | 'rerun' | 'prompt' | null>(null)
   const cols = split > 0
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
@@ -95,6 +95,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       {owner && <SaveState state={state} />}
       {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} onClick={() => saveSplit(-split || 50)}
         title={cols ? 'Input above output' : 'Input and output side by side (this task)'}>columns</button>}
+      {!template && !share && getDebug() && <button className="lock" title="Debug mode (profile): what the agent receives" onClick={() => setConfirm('prompt')}>prompt</button>}
       {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
       {template && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project
@@ -129,6 +130,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         body="Copies the prompt for your agent again and sets the task back to ready. The agent reads the previous runs and picks up from there."
         onConfirm={async () => { if (await copy(aiPrompt(id))) patch({ status: 'ready' }, 0) }} onClose={() => setConfirm(null)} />}
 
+      {confirm === 'prompt' && <PromptDialog id={id} saved={state !== 'saving'} onClose={() => setConfirm(null)} />}
+
       <div className={sideBySide ? 'task-cols' : undefined} style={sideBySide ? { gridTemplateColumns: gridColumns(split) } : undefined}>
       <section>
         <p className="eyebrow section-label">input</p>
@@ -150,6 +153,34 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       </section>}
       </div>
     </Shell>
+  )
+}
+
+// debug mode: the prompt the owner copies and the Markdown the skill then fetches, once pending edits are saved
+function PromptDialog({ id, saved, onClose }: { id: string; saved: boolean; onClose: () => void }) {
+  const [md, setMd] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const url = `${location.origin}/api/tasks/${id}/md`
+  useEffect(() => {
+    if (!saved) return
+    let alive = true
+    fetch(url)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.statusText || `request failed (${r.status})`)))) // HTTP/2 has no statusText
+      .then((t) => { if (alive) { setMd(t); setError('') } }, (e) => { if (alive) setError(e.message) })
+    return () => { alive = false }
+  }, [url, saved])
+  return (
+    <Modal className="confirm prompt-debug" label="What the agent receives" onClose={onClose}>
+      <p className="confirm-title plain">what the agent receives</p>
+      <p className="confirm-body">1. the prompt you copy; it loads the <a href="/skill/SKILL.md" target="_blank" rel="noopener noreferrer">specdrop skill</a></p>
+      <pre>{aiPrompt(id)}</pre>
+      <p className="confirm-body">2. the skill reads the task from <code>{url}</code></p>
+      {error ? <p className="error">{error}</p> : <pre className="prompt-md">{md ?? 'loading…'}</pre>}
+      <div className="confirm-actions">
+        {md && <CopyButton label="copy markdown" text={md} />}
+        <button className="primary" autoFocus onClick={onClose}>close</button>
+      </div>
+    </Modal>
   )
 }
 

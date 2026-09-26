@@ -309,6 +309,9 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 .template-tag .check { margin-left: 12px; }
 dialog.snippets .choices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 50vh; overflow-y: auto; }
 dialog.snippets .check { font-size: 13px; color: var(--ink); }
+dialog.confirm.prompt-debug { width: min(900px, calc(100vw - 32px)); }
+dialog.prompt-debug pre { margin: 8px 0 14px; word-break: normal; overflow-wrap: anywhere; }
+dialog.prompt-debug .prompt-md { max-height: 55vh; overflow-y: auto; }
 p.description { white-space: pre-wrap; }
 .docs { padding-left: 20px; display: flex; flex-direction: column; gap: 14px; }
 .docs b { font-family: var(--mono); font-weight: 600; }

@@ -540,7 +540,7 @@ describe('ProfilePage', () => {
     screen.getByText('You have a token. A new one replaces it.')
   })
 
-  it('preferences: theme, page width, date format, quick access bar, sound', async () => {
+  it('preferences: theme, page width, date format, quick access bar, sound, debug mode', async () => {
     await mount(<ProfilePage />)
     const theme = screen.getByLabelText('theme') as HTMLSelectElement
     expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
@@ -567,6 +567,11 @@ describe('ProfilePage', () => {
     fireEvent.click(sound)
     expect(localStorage.getItem('specdrop:sound')).toBe('off')
     expect(sound.checked).toBe(false)
+    const debug = screen.getByLabelText(/debug mode/) as HTMLInputElement // a prompt button on tasks
+    expect(debug.checked).toBe(false)
+    fireEvent.click(debug)
+    expect(localStorage.getItem('specdrop:debug')).toBe('on')
+    expect(debug.checked).toBe(true)
     fireEvent.click(screen.getByText('▶ play')) // no AudioContext in jsdom: nothing happens, nothing breaks
   })
 

@@ -5,7 +5,7 @@ import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import {
   ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, ProfileDialog, ProfileForm, SaveState, Status, THEMES, TokenPanel,
-  TASK_ARCHIVE, chime, fullName, getQuick, getSound, getTheme, getWidth, setQuick, setSound, setTheme, setWidth, useAutosave,
+  TASK_ARCHIVE, chime, fullName, getDebug, getQuick, getSound, getTheme, getWidth, setDebug, setQuick, setSound, setTheme, setWidth, useAutosave,
 } from './ui.tsx'
 import type { Theme, Width } from './ui.tsx'
 
@@ -323,7 +323,7 @@ export function Docs() {
           an archived project moves to <b>projects → archived</b>. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
       </ol>
       <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent token and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header) and the chime live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
+        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent token and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header), the chime and <b>debug mode</b> (a <b>prompt</b> button on tasks shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
     </Shell>
   )
@@ -337,6 +337,7 @@ export function ProfilePage() {
   const [dateFormat, pickDateFormat] = useState(getDateFormat)
   const [quick, pickQuick] = useState(getQuick)
   const [sound, pickSound] = useState(getSound)
+  const [debug, pickDebug] = useState(getDebug)
   const [passwordSaved, setPasswordSaved] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const sample = new Date().toISOString()
@@ -378,6 +379,9 @@ export function ProfilePage() {
             <input id="pref-sound" type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); pickSound(e.target.checked) }} />
           </span>
         </div>
+        <label className="pref">debug mode (a prompt button on tasks shows what the agent receives)
+          <input type="checkbox" checked={debug} onChange={(e) => { setDebug(e.target.checked); pickDebug(e.target.checked) }} />
+        </label>
         <p className="eyebrow section-label">sessions</p>
         <p className="hint">Ends every session of your account on all devices and browsers, this one too, and revokes the agent token.
           Use it when a device or the token may have leaked.</p>

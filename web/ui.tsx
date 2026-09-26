@@ -342,6 +342,10 @@ export const useColorScheme = () => useSyncExternalStore(onTheme, () => (documen
 const SOUND = 'specdrop:sound'
 export function getSound() { try { return localStorage.getItem(SOUND) !== 'off' } catch { return true } }
 export function setSound(on: boolean) { try { localStorage.setItem(SOUND, on ? 'on' : 'off') } catch {} }
+// Debug mode, per browser; off by default: a "prompt" button on tasks shows what the agent reads.
+const DEBUG = 'specdrop:debug'
+export function getDebug() { try { return localStorage.getItem(DEBUG) === 'on' } catch { return false } }
+export function setDebug(on: boolean) { try { localStorage.setItem(DEBUG, on ? 'on' : 'off') } catch {} }
 let audio: AudioContext | undefined
 export function primeAudio() {
   try { audio ??= new AudioContext(); void audio.resume() } catch {}

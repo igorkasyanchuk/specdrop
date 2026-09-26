@@ -27,6 +27,7 @@ let payload: any
 let url = '/api/tasks/t1'
 let fetch: ReturnType<typeof vi.fn>
 let writeFails = false
+let md: string | Error = ''
 const writeText = vi.fn(async () => {})
 
 beforeEach(() => {
@@ -38,6 +39,7 @@ beforeEach(() => {
     if (init?.method === 'PATCH' || init?.method === 'POST')
       return writeFails ? { ok: false, status: 400, statusText: 'x', json: async () => ({ error: 'text required' }) } : { ok: true, status: 200, json: async () => ({ ok: true }) }
     if (u === '/api/active') return { ok: true, status: 200, json: async () => [] }
+    if (u.endsWith('/md')) return md instanceof Error ? { ok: false, status: 500, statusText: md.message } : { ok: true, status: 200, text: async () => md }
     if (payload instanceof Error) return { ok: false, status: (payload as any).status, statusText: payload.message, json: async () => ({}) }
     expect(u).toBe(url)
     return { ok: true, status: 200, json: async () => structuredClone(payload) }
@@ -316,6 +318,74 @@ describe('TaskPage viewer and template', () => {
     await tick()
     expect(puts()).toEqual([{ snippet: true }])
     expect(snippet.checked).toBe(true)
+  })
+})
+
+describe('debug mode', () => {
+  afterEach(() => localStorage.clear())
+
+  it('off by default: no prompt button', async () => {
+    await open()
+    expect(screen.queryByText('prompt')).toBeNull()
+  })
+
+  it('shows the copied prompt and the Markdown the agent fetches', async () => {
+    localStorage.setItem('specdrop:debug', 'on')
+    md = '# Fix bug\n\n## Input'
+    await open()
+    fireEvent.click(screen.getByText('prompt'))
+    await tick()
+    screen.getByText('what the agent receives')
+    screen.getByText(/^Use the specdrop skill .*\/t\/t1$/)
+    screen.getByText(`${location.origin}/api/tasks/t1/md`)
+    expect(document.querySelector('.prompt-md')!.textContent).toBe(md)
+    fireEvent.click(screen.getByText('copy markdown'))
+    await tick()
+    expect(writeText).toHaveBeenCalledWith(md)
+    fireEvent.click(screen.getByText('close'))
+    expect(screen.queryByText('what the agent receives')).toBeNull()
+  })
+
+  it('waits for a pending save, so the Markdown has the latest edits', async () => {
+    localStorage.setItem('specdrop:debug', 'on')
+    md = 'saved spec'
+    await open()
+    fireEvent.click(screen.getByText('edit input'))
+    fireEvent.click(screen.getByText('prompt'))
+    await tick()
+    expect(document.querySelector('.prompt-md')!.textContent).toBe('loading…')
+    expect(fetch.mock.calls.some(([u]) => u.endsWith('/md'))).toBe(false)
+    await tick(700)
+    expect(puts()).toHaveLength(1)
+    expect(document.querySelector('.prompt-md')!.textContent).toBe('saved spec')
+  })
+
+  it('an error without a status text (HTTP/2) still shows', async () => {
+    localStorage.setItem('specdrop:debug', 'on')
+    md = new Error('')
+    await open()
+    fireEvent.click(screen.getByText('prompt'))
+    await tick()
+    screen.getByText('request failed (500)')
+  })
+
+  it('a failed fetch shows the error; share and template pages have no button', async () => {
+    localStorage.setItem('specdrop:debug', 'on')
+    md = new Error('Server Error')
+    await open()
+    fireEvent.click(screen.getByText('prompt'))
+    await tick()
+    screen.getByText('Server Error')
+    expect(screen.queryByText('copy markdown')).toBeNull()
+    cleanup()
+    await open(true)
+    expect(screen.queryByText('prompt')).toBeNull()
+    cleanup()
+    url = '/api/share/s1'
+    payload = { task: { ...task, id: 's1', share_id: undefined }, runs: [], owner: false, project: null }
+    render(<TaskPage id="s1" share />)
+    await tick()
+    expect(screen.queryByText('prompt')).toBeNull()
   })
 })
 
