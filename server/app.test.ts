@@ -388,9 +388,19 @@ test('agents create follow-up tasks in the task’s project', async () => {
   expect(made.body.url).toBe(`http://a.dev/t/${made.body.id}`)
   const t = db.prepare('select * from tasks where id = ?').get(made.body.id) as any
   expect(t).toMatchObject({ project_id: p, user_id: bobId, title: 'Follow up', status: 'draft', template: 0 })
-  expect(JSON.parse(t.input).map((b: any) => b.type)).toEqual(['heading', 'checkListItem'])
+  expect(JSON.parse(t.input).map((b: any) => b.type)).toEqual(['paragraph', 'heading', 'checkListItem'])
+  expect(JSON.parse(t.input)[0].content[1]).toEqual({ type: 'mention', props: { id: src, title: 'Untitled task' } })
+  expect(t.parent_id).toBe(src)
   expect(t.share_id).toMatch(/^[0-9a-f]{32}$/)
   expect((await j('GET', `/api/projects/${p}`, { cookie: bob })).body.tasks).toHaveLength(2)
+  // the source lists it for its owner; its Markdown names it without the link (a write key)
+  expect((await j('GET', `/api/tasks/${src}`, { cookie: bob })).body.children).toEqual([{ id: made.body.id, title: 'Follow up', status: 'draft' }])
+  expect((await j('GET', `/api/tasks/${src}`)).body.children).toEqual([])
+  const md = await (await call('GET', `/api/tasks/${src}/md`)).text()
+  expect(md).toContain('## Tasks created from this one\n\nAlready in the project: don’t add them again.\n\n- Follow up (draft)\n')
+  expect(md).not.toContain(made.body.id)
+  expect((await j('GET', `/api/tasks/${made.body.id}`)).body.task.parent_id).toBeUndefined()
+  expect(await (await call('GET', `/api/share/${t.share_id}`)).text()).not.toContain(src)
   expect((await j('POST', `/api/tasks/${src}/tasks`, { body: { title: 1 } })).status).toBe(400)
   expect((await j('POST', `/api/tasks/${src}/tasks`, { body: [] })).status).toBe(400)
   expect(await j('POST', `/api/tasks/${src}/tasks`, { body: { text: 'a\nb\nc\nd\ne\nf' } })).toEqual({ status: 413, body: { error: 'Spec too long (5 blocks max)' } })
@@ -399,6 +409,27 @@ test('agents create follow-up tasks in the task’s project', async () => {
   expect((await j('POST', '/api/tasks/missing/tasks', { body: {} })).status).toBe(404)
   for (let n = 2; n < 12; n++) expect((await j('POST', `/api/tasks/${src}/tasks`, { body: {} })).status).toBe(200)
   expect(await j('POST', `/api/tasks/${src}/tasks`, { body: {} })).toEqual({ status: 409, body: { error: 'Task limit reached (12 per project)' } })
+})
+
+test('a task whose outcome is tasks: the owner’s switch, a section for the agent, templates pass it on', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: bob, body: { title: 'planner' } })).body.id
+  const t = (await j('POST', `/api/projects/${p}/tasks`, { cookie: bob })).body.id
+  const md = async () => (await call('GET', `/api/tasks/${t}/md`)).text()
+  expect(await md()).not.toContain('Outcome: tasks')
+  expect((await j('PUT', `/api/tasks/${t}`, { cookie: bob, body: { makes_tasks: 'yes' } })).body.error).toBe('makes_tasks must be true or false')
+  expect((await j('PUT', `/api/tasks/${t}`, { body: { makes_tasks: true } })).status).toBe(401)
+  await j('PUT', `/api/tasks/${t}`, { cookie: bob, body: { makes_tasks: true } })
+  expect(await md()).toContain('Status: draft  \nOutcome: tasks  \n')
+  expect(await md()).toContain(`## Outcome: tasks\n\nThe author wants tasks, not the work itself`)
+  expect(await md()).toContain(`/api/tasks/${t}/tasks -H 'content-type: application/json'`)
+  await j('PUT', `/api/tasks/${t}`, { cookie: bob, body: { title: 'kept', makes_tasks: false } })
+  expect(await md()).not.toContain('Outcome: tasks')
+  // a template carries it to the tasks made from it
+  const tpl = (await j('POST', '/api/templates', { cookie: bob })).body.id
+  await j('PUT', `/api/tasks/${tpl}`, { cookie: bob, body: { makes_tasks: true } })
+  const made = (await j('POST', `/api/projects/${p}/tasks`, { cookie: bob, body: { template: tpl } })).body.id
+  expect((await j('GET', `/api/tasks/${made}`)).body.task.makes_tasks).toBe(1)
+  await j('DELETE', `/api/tasks/${tpl}`, { cookie: bob }) // admin stats count templates
 })
 
 test('agent token: lists projects and adds tasks, nothing else', async () => {
@@ -1057,6 +1088,10 @@ test('brainstorms: mind maps, the owner edits and deletes output, picks become a
   const nt = (await j('GET', `/api/tasks/${made.id}`, { cookie: kim })).body
   expect(nt.project.id).toBe(p)
   expect(nt.task).toMatchObject({ title: 'Magic link', status: 'draft', brainstorm: 0 })
+  const fromAgent = (await j('POST', `/api/tasks/${b}/tasks`, { body: { title: 'agent follow-up' } })).body.id
+  expect((await j('GET', `/api/tasks/${fromAgent}`)).body.task.input[0].content[0].text).toBe('From brainstorm ')
+  await j('DELETE', `/api/tasks/${fromAgent}`, { cookie: kim })
+  expect((await j('GET', `/api/tasks/${b}`, { cookie: kim })).body.children).toEqual([{ id: made.id, title: 'Magic link', status: 'draft' }])
   const input = nt.task.input
   expect(input.map((x: any) => x.type)).toEqual(['paragraph', 'heading', 'paragraph', 'heading', 'bulletListItem', 'bulletListItem', 'file', 'image', 'paragraph'])
   expect(input[0].content[1]).toEqual({ type: 'mention', props: { id: b, title: 'Login page' } })

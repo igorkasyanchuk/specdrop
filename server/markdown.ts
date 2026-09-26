@@ -70,7 +70,10 @@ export type Run = {
   agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
-export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; snippet?: number; brainstorm?: number; created_at: string; updated_at: string }
+export type Task = {
+  id: string; title: string; status: string; input: Block[]; template?: number; snippet?: number; brainstorm?: number; makes_tasks?: number
+  created_at: string; updated_at: string
+}
 
 function inline(content: Inline[] | undefined, base: string): string {
   if (!Array.isArray(content)) return ''
@@ -201,14 +204,15 @@ export function markdownToBlocks(md: string): Block[] {
 export const STALE_MINUTES = Number(process.env.STALE_MINUTES) > 0 ? Number(process.env.STALE_MINUTES) : 60
 
 // context: the project's "agent context" (repo, stack, commands, rules), put in front of every spec of the project
-export function taskToMarkdown(task: Task, runs: Run[], base: string, context = ''): string {
+// children: tasks created from this one, by title only (their ids are write keys)
+export function taskToMarkdown(task: Task, runs: Run[], base: string, context = '', children: { title: string; status: string }[] = []): string {
   const api = `${base}/api/tasks/${task.id}`
   const lines = [
     `# ${task.title || 'Untitled task'}`,
     '',
     `Task ID: ${task.id}  `,
     `Status: ${task.status}  `,
-    ...(task.brainstorm ? ['Type: brainstorm  '] : []),
+    ...(task.brainstorm ? ['Type: brainstorm  '] : task.makes_tasks ? ['Outcome: tasks  '] : []),
     `Page: ${base}/t/${task.id}`,
     ...(context.trim() ? ['', '## Project context', '', context.trim()] : []),
     ...(task.brainstorm ? ['', '## Brainstorm', '',
@@ -218,6 +222,14 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
       '  `{"kind":"mindmap","title":"Login page","root":{"label":"Login page","children":[{"label":"Magic link","content":"## How it works\\n...","children":[]}]}}`',
       '- Ask the author when the direction depends on them (audience, constraints, which option to take further): post a `question`, with `options` for quick answers they tap, and keep exploring while you wait.',
       '- The author edits the results (adds and removes nodes, deletes items) and turns the parts they like into tasks.'] : []),
+    ...(task.makes_tasks && !task.brainstorm ? ['', '## Outcome: tasks', '',
+      'The author wants tasks, not the work itself: split the input into one or more tasks and add each to this project as a draft. ' +
+      'Don’t change code or open PRs unless the input asks for it.',
+      `- Add each one: \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` → \`{"id","url"}\`. ` +
+      'It opens with a link back to this task, and this task lists it.',
+      '- Write every spec so an agent can do it on its own: goal, context, a `- [ ]` checklist, how to verify. Say when one needs another done first.',
+      '- Unsure how to split it (scope, order, what to leave out)? Ask the author with a `question` first.',
+      '- Finish with a `markdown` item: the tasks you added (title and url) and why you split it that way.'] : []),
     '',
     '## Input',
     '',
@@ -232,6 +244,10 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
       lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)
       for (const i of r.items) if (i.kind === 'comment') lines.push(`  - Author's comment: ${String(i.data?.text ?? '').replace(/\n/g, '\n    ')}`)
     }
+  }
+  if (children.length) {
+    lines.push('', '## Tasks created from this one', '', 'Already in the project: don’t add them again.', '')
+    for (const k of children) lines.push(`- ${k.title || 'Untitled task'} (${k.status.replace('_', ' ')})`)
   }
   // the owner edits brainstorm output: a rerun continues from the maps as they are now
   if (task.brainstorm && maps.length) {
@@ -266,7 +282,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     '`{"kind":"mindmap","title":"...","root":{"label":"Idea","content":"Markdown notes (optional)","children":[{"label":"Branch","children":[]}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
     '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
-    '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project and returns \`{"id","url"}\`. ` +
+    '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project, linked to this task, and returns \`{"id","url"}\`. ` +
       `Attach a screenshot or file to that draft: \`curl -s -X POST ${base}/api/tasks/<new id>/attachments -F file=@shot.png -F caption="..."\` ` +
       '(or JSON `{"url":"https://...","caption":"..."}` to link a file hosted elsewhere).',
     '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB, videos up to 50 MB; `413` = too large, `409` = task has too many runs or items.',

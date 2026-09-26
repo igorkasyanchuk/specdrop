@@ -105,7 +105,7 @@ export function MindmapItem({ id, data, url, taskId, owner }: { id: number; data
           // picks in the deleted branch would fail the create
           for (const n of subtree(hit.node)) if (picks?.has(pickKey(n))) picks.toggle(pickKey(n), { item: id, label: '' })
           change(hit.node.id, () => null)
-          openNode(hit.path.at(-1)!.id)
+          openNode(null)
         } : undefined} />}
     </div>
   )
@@ -131,7 +131,7 @@ function NodePanel({ node, path, taskId, owner, fresh, picked, onPick, onOpen, o
   const select = useRef(fresh) // once: a later click in the label places the cursor
   const branches = subtree(node).length - 1
   return (
-    <Modal className="side-panel" label={`Mind map node: ${node.label}`} onClose={onClose}>
+    <Modal className="side-panel" label={`Mind map node: ${node.label}`} onClose={onClose} outside>
       <div className="side-panel-head">
         {!!path.length && <nav className="node-path">{path.map((p) => (
           <button key={p.id} className="linkish" onClick={() => onOpen(p.id)}>{p.label || 'untitled'}</button>

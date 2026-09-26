@@ -113,14 +113,13 @@ describe('MindmapItem', () => {
     fireEvent.click(node('new idea'))
     expect(document.activeElement).not.toBe(screen.getByLabelText('Node label'))
 
-    // deleting a leaf needs no confirmation, drops its pick and goes to the parent
+    // deleting a leaf needs no confirmation, drops its pick and closes the panel
     fireEvent.click(screen.getByText('delete'))
     expect(picks.size).toBe(0)
-    screen.getByRole('dialog', { name: 'Mind map node: Single sign-on' })
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('button', { name: 'node new idea' })).toBeNull()
 
     // a node with branches asks first; the root can't be deleted
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     fireEvent.click(node('Magic link'))
     fireEvent.click(screen.getByLabelText('pick for a task')) // a pick in the branch about to go
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
@@ -130,10 +129,26 @@ describe('MindmapItem', () => {
     await act(async () => { fireEvent.click(screen.getByText('delete', { selector: '.confirm-actions button' })) })
     expect(screen.queryByRole('button', { name: 'node Magic link' })).toBeNull()
     expect(picks.size).toBe(0)
-    screen.getByRole('dialog', { name: 'Mind map node: Login' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(node('Login'))
     expect(screen.queryByText('delete')).toBeNull()
     await act(async () => { await vi.advanceTimersByTimeAsync(700) })
     expect(saved().at(-1)![2].root.children.map((c: MindNode) => c.label)).toEqual(['Password', 'Single sign-on'])
+  })
+
+  it('a click on the backdrop closes the panel; clicks inside it (padding too) and drags that end outside don\'t', () => {
+    mount()
+    fireEvent.click(node('SSO'))
+    const panel = screen.getByRole('dialog', { name: 'Mind map node: SSO' })
+    // jsdom boxes are 0×0 at 0,0: (0, 0) is inside, (5, 5) outside
+    fireEvent.mouseDown(panel, { clientX: 0, clientY: 0 })
+    fireEvent.click(panel, { clientX: 0, clientY: 0 })
+    fireEvent.mouseDown(within(panel).getByLabelText('Node label'), { clientX: 5, clientY: 5 })
+    fireEvent.click(panel, { clientX: 5, clientY: 5 })
+    screen.getByRole('dialog', { name: 'Mind map node: SSO' })
+    fireEvent.mouseDown(panel, { clientX: 5, clientY: 5 })
+    fireEvent.click(panel, { clientX: 5, clientY: 5 })
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('a leaf with notes asks too', () => {

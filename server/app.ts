@@ -391,20 +391,25 @@ app.delete('/api/projects/:id', auth, (c) => {
 })
 
 // New task row; the count check sits inside the insert so parallel posts can't pass the cap.
-function insertTask(id: string, userId: string, projectId: string, title: string, input: string, brainstorm = false) {
-  const info = db.prepare(`insert into tasks (id, user_id, project_id, title, input, brainstorm, share_id, created_at, updated_at)
-    select ?, ?, ?, ?, ?, ?, ?, ?, ? where (select count(*) from tasks where project_id = ?) < ?`)
-    .run(id, userId, projectId, title, input, Number(brainstorm), randomUUID().replaceAll('-', ''), now(), now(), projectId, MAX_PROJECT_TASKS)
+type Extra = { brainstorm?: boolean; makes_tasks?: boolean; parent?: string }
+function insertTask(id: string, userId: string, projectId: string, title: string, input: string, x: Extra = {}) {
+  const info = db.prepare(`insert into tasks (id, user_id, project_id, title, input, brainstorm, makes_tasks, parent_id, share_id, created_at, updated_at)
+    select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? where (select count(*) from tasks where project_id = ?) < ?`)
+    .run(id, userId, projectId, title, input, Number(!!x.brainstorm), Number(!!x.makes_tasks), x.parent ?? null, randomUUID().replaceAll('-', ''),
+      now(), now(), projectId, MAX_PROJECT_TASKS)
   if (!info.changes) throw new HttpError(409, `Task limit reached (${MAX_PROJECT_TASKS} per project)`)
   db.prepare('update projects set updated_at = ? where id = ?').run(now(), projectId)
 }
-// An agent's spec: {title, text} with text as Markdown
-function agentSpec(title: unknown, text: unknown) {
+const txt = (text: string) => [{ type: 'text', text, styles: {} }]
+const blk = (type: string, content?: unknown[], props: Record<string, unknown> = {}, children: Block[] = []) =>
+  ({ type, props, ...(content && { content }), children }) as Block
+// An agent's spec: {title, text} with text as Markdown; lead: blocks the server puts in front
+function agentSpec(title: unknown, text: unknown, lead: Block[] = []) {
   if (title != null && typeof title !== 'string' || text != null && typeof text !== 'string') throw new HttpError(400, 'title and text must be strings')
   // short lines expand ~20x into block JSON: cap blocks, not just the body size
   const blocks = markdownToBlocks(text ?? '')
   if (blocks.length > MAX_TASK_BLOCKS) throw new HttpError(413, `Spec too long (${MAX_TASK_BLOCKS} blocks max)`)
-  return { title: (title ?? '').trim().slice(0, 200), input: JSON.stringify(blocks) }
+  return { title: (title ?? '').trim().slice(0, 200), input: JSON.stringify([...lead, ...blocks]) }
 }
 
 // body.template: id of one of your templates to copy title, blocks and files from; otherwise {title, text} (agents).
@@ -423,7 +428,7 @@ app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
     title = tpl.title && `${tpl.title} · ${suffix}`
     input = JSON.stringify(tpl.input).replaceAll(`/files/${tpl.id}/`, `/files/${id}/`)
   }
-  insertTask(id, me(c).id, p.id, title, input, !body.template && body.brainstorm === true)
+  insertTask(id, me(c).id, p.id, title, input, { brainstorm: !body.template && body.brainstorm === true, makes_tasks: !!tpl?.makes_tasks })
   // files after the row: a dir without its task is swept on boot (db.ts)
   const src = tpl && path.join(UPLOADS, tpl.id)
   if (src && fs.existsSync(src)) fs.cpSync(src, path.join(UPLOADS, id), { recursive: true })
@@ -474,15 +479,17 @@ app.get('/api/active', auth, (c) => c.json(db.prepare(`select t.id, t.title,
 // ---------- task edits (owner) ----------
 app.put('/api/tasks/:id', auth, async (c) => {
   const t = owned<any>(c, 'tasks', c.req.param('id')!)
-  const body = await json<{ title?: string; input?: unknown[]; status?: string; snippet?: unknown }>(c)
+  const body = await json<{ title?: string; input?: unknown[]; status?: string; snippet?: unknown; makes_tasks?: unknown }>(c)
   if (body.status && !TASK_STATUSES.includes(body.status)) return c.json({ error: 'Bad status' }, 400)
   if (body.input !== undefined && !Array.isArray(body.input)) return c.json({ error: 'input must be an array' }, 400)
   if (body.snippet != null && !t.template) return c.json({ error: 'Only templates can be snippets' }, 400)
-  if (body.snippet != null && typeof body.snippet !== 'boolean') return c.json({ error: 'snippet must be true or false' }, 400)
-  db.prepare(`update tasks set title = coalesce(?, title), input = coalesce(?, input),
-    status = coalesce(?, status), snippet = coalesce(?, snippet), updated_at = ? where id = ?`).run(
+  const bad = (['snippet', 'makes_tasks'] as const).find((k) => body[k] != null && typeof body[k] !== 'boolean')
+  if (bad) return c.json({ error: `${bad} must be true or false` }, 400)
+  const flag = (v: unknown) => (v == null ? null : Number(v))
+  db.prepare(`update tasks set title = coalesce(?, title), input = coalesce(?, input), status = coalesce(?, status),
+    snippet = coalesce(?, snippet), makes_tasks = coalesce(?, makes_tasks), updated_at = ? where id = ?`).run(
     body.title ?? null, body.input ? JSON.stringify(body.input) : null, body.status ?? null,
-    body.snippet == null ? null : Number(body.snippet), now(), t.id)
+    flag(body.snippet), flag(body.makes_tasks), now(), t.id)
   return c.json({ ok: true })
 })
 
@@ -519,12 +526,17 @@ const task = async (c: Context) => {
   return t
 }
 
+// tasks created from this one (by its agent or from its picks), oldest first
+const childTasks = (id: string) =>
+  db.prepare('select id, title, status from tasks where parent_id = ? order by created_at').all(id) as { id: string; title: string; status: string }[]
+
 app.get('/api/tasks/:id', async (c) => {
   const t = await task(c)
   const owner = !!t.user_id && t.user_id === (await currentUser(c))?.id
   const project = owner && t.project_id ? db.prepare('select id, title from projects where id = ?').get(t.project_id) : null
-  const { user_id, project_id, ...pub } = t
-  return c.json({ task: pub, runs: getRuns(t.id), owner, project })
+  // other tasks' ids are write keys: the created tasks go to the owner only
+  const { user_id, project_id, parent_id, ...pub } = t
+  return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [] })
 })
 
 // Read-only share. A task id grants writes, so none may reach a share viewer: this task's id becomes the share id
@@ -538,7 +550,7 @@ app.get('/api/share/:sid', (c) => {
   const id = shareTaskId(c.req.param('sid')!)
   const t = id && getTask(id)
   if (!t) throw new HttpError(404, 'Task not found')
-  const { user_id, project_id, share_id, ...pub } = t
+  const { user_id, project_id, share_id, parent_id, ...pub } = t
   // what each run cost and which agent/model ran it is the owner's business
   const runs = getRuns(t.id).map(({ agent, model, tokens, cost, input_tokens, output_tokens, ...r }) => r)
   // mentions sit in the spec and in the owner's mind map notes; other item data is the agent's, shown as it is
@@ -560,7 +572,7 @@ const agentContext = (projectId: string | null) =>
   (db.prepare('select agent_context from projects where id = ?').get(projectId) as { agent_context: string } | undefined)?.agent_context ?? ''
 const markdown = (c: Context, t: NonNullable<ReturnType<typeof getTask>>) => {
   c.header('content-type', 'text/markdown; charset=utf-8')
-  return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c), agentContext(t.project_id)))
+  return c.body(taskToMarkdown(t, getRuns(t.id), baseUrl(c), agentContext(t.project_id), childTasks(t.id)))
 }
 app.get('/api/tasks/:id/md', async (c) => markdown(c, await task(c)))
 
@@ -645,13 +657,15 @@ app.post('/api/tasks/:id/runs', async (c) => {
 })
 
 // Follow-up tasks from an agent: a new draft in the same project and for the same owner, who edits it on the web.
+// It opens with an @mention of this task (context for its agent) and this task lists it (parent_id).
 app.post('/api/tasks/:id/tasks', async (c) => {
   const t = await task(c)
   if (!t.project_id) return c.json({ error: 'Templates have no project' }, 400)
   const { title, text } = await json<{ title?: unknown; text?: unknown }>(c)
-  const spec = agentSpec(title, text)
+  const noun = t.brainstorm ? 'brainstorm' : 'task'
+  const spec = agentSpec(title, text, [blk('paragraph', [...txt(`From ${noun} `), { type: 'mention', props: { id: t.id, title: t.title || `Untitled ${noun}` } }])])
   const id = randomUUID()
-  insertTask(id, t.user_id!, t.project_id, spec.title, spec.input)
+  insertTask(id, t.user_id!, t.project_id, spec.title, spec.input, { parent: t.id })
   return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
 })
 
@@ -819,9 +833,6 @@ app.delete('/api/tasks/:id/runs/:runId/items/:itemId', auth, (c) => {
   return c.json({ ok: true })
 })
 
-const txt = (text: string) => [{ type: 'text', text, styles: {} }]
-const blk = (type: string, content?: unknown[], props: Record<string, unknown> = {}, children: Block[] = []) =>
-  ({ type, props, ...(content && { content }), children }) as Block
 const branch = (n: MindNode): Block => blk('bulletListItem', txt(n.label), {}, [...(n.blocks ?? []).map(freshBlock), ...n.children.map(branch)])
 const findNode = (n: MindNode, id: string, path: string[] = []): { node: MindNode; path: string[] } | undefined =>
   n.id === id ? { node: n, path } : n.children.reduce<ReturnType<typeof findNode>>((hit, k) => hit ?? findNode(k, id, [...path, n.label]), undefined)
@@ -878,7 +889,7 @@ app.post('/api/tasks/:id/promote', auth, async (c) => {
   if (dirs.reduce((n, d) => n + dirSize(d), 0) + pages.reduce((n, p) => n + Buffer.byteLength(p.html), 0) > MAX_TASK)
     return c.json({ error: 'Task storage quota exceeded' }, 413)
   spec = spec.replaceAll(`/files/${t.id}/`, `/files/${id}/`)
-  insertTask(id, me(c).id, t.project_id, (typeof body.title === 'string' && body.title.trim().slice(0, 200)) || title.slice(0, 200) || t.title, spec)
+  insertTask(id, me(c).id, t.project_id, (typeof body.title === 'string' && body.title.trim().slice(0, 200)) || title.slice(0, 200) || t.title, spec, { parent: t.id })
   // files after the row: a dir without its task is swept on boot (db.ts)
   for (const d of dirs) fs.cpSync(d, path.join(UPLOADS, id, path.basename(d)), { recursive: true })
   for (const p of pages) {

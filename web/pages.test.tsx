@@ -585,7 +585,8 @@ describe('ProfilePage', () => {
     await mount(<ProfilePage />)
     const theme = screen.getByLabelText('theme') as HTMLSelectElement
     expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
-      'gruvbox dark', 'catppuccin mocha', 'solarized light', 'github light', 'catppuccin latte', 'rose pine dawn'])
+      'gruvbox dark', 'catppuccin mocha', 'monokai', 'solarized light', 'github light', 'catppuccin latte', 'rose pine dawn', 'one light',
+      'synthwave 84', 'sakura'])
     fireEvent.change(theme, { target: { value: 'catppuccin-latte' } })
     expect(document.documentElement.dataset).toMatchObject({ theme: 'light', palette: 'catppuccin-latte' })
     expect(localStorage.getItem('specdrop:theme')).toBe('catppuccin-latte')

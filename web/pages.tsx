@@ -342,7 +342,10 @@ export function Docs() {
         <li><b>brainstorm</b> before you build: the <b>brainstorms</b> tab of a project holds specs for ideas. Your agent posts options, mockups and a
           <b> mind map</b>; click a node to read its notes, then rename, add or delete nodes and items. Tick <b>pick</b> on what you like
           (items, or nodes in their panel) and <b>create task</b>: a draft in the same project with that content and a link back.</li>
-        <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out, with any screenshots or files the agent attached.</li>
+        <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out, with any screenshots or files the agent attached,
+          and link back to the task they came from, which lists them under <b>output</b> with their status.</li>
+        <li><b>plan, then build</b>: tick <b>creates tasks</b> on a task (or a template) and its agent splits the spec into one or more draft tasks in the project instead of doing the work.
+          Review them, then hand each to an agent. Run it again and it sees what it already made.</li>
         <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent token</b>, put the <code>export SPECDROP_TOKEN=…</code> line in your shell profile (or the project’s gitignored <code>.env</code>),
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. The token can only list projects and add tasks.</li>
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you turn on <b>archived</b>;

@@ -33,7 +33,7 @@ test('reopening a migrated DB is a no-op; tasks without a share id get one, temp
   expect(again.getTask('noshare')!.share_id).toMatch(/^[0-9a-f]{32}$/)
   expect(again.getTask('tplshare')!.share_id).toBeNull()
   again.db.exec(`delete from tasks where id in ('noshare', 'tplshare')`)
-  expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(12)
+  expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(14)
   again.db.close()
   vi.resetModules()
 })

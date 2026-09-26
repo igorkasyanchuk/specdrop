@@ -817,3 +817,45 @@ describe('brainstorm', () => {
     expect(screen.queryByText(/brainstorm ·/)).toBeNull()
   })
 })
+
+describe('creates tasks', () => {
+  it('the owner switches it on; tasks created from this one list with their status', async () => {
+    payload.children = [{ id: 'c1', title: 'Add login', status: 'draft' }, { id: 'c2', title: '', status: 'done' }]
+    await open()
+    const box = screen.getByLabelText(/creates tasks/) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect(screen.queryByText(/^creates tasks ·/)).toBeNull()
+    fireEvent.click(box)
+    await tick()
+    expect(puts()).toEqual([{ makes_tasks: true }])
+    expect(box.checked).toBe(true)
+    screen.getByText(/^creates tasks · your agent splits this spec into draft tasks/)
+    screen.getByText('created from this task · 2')
+    expect(screen.getByText('Add login').getAttribute('href')).toBe('/t/c1')
+    expect(screen.getByText('Untitled task', { selector: '.made-tasks a' }).getAttribute('href')).toBe('/t/c2')
+    screen.getByText('done', { selector: '.made-tasks .status' })
+  })
+
+  it('the switch follows the spec lock', async () => {
+    payload.task = { ...task, status: 'in_progress', makes_tasks: 1 }
+    await open()
+    expect((screen.getByLabelText(/creates tasks/) as HTMLInputElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'locked' }))
+    expect((screen.getByLabelText(/creates tasks/) as HTMLInputElement).disabled).toBe(false)
+  })
+
+  it('viewers see the note, not the switch or the list; brainstorms have neither', async () => {
+    payload.owner = false
+    payload.task = { ...task, makes_tasks: 1 }
+    payload.children = [{ id: 'c1', title: 'Add login', status: 'draft' }] // the server sends none to viewers anyway
+    const r = await open()
+    screen.getByText(/^creates tasks ·/)
+    expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
+    r.unmount()
+    payload = { ...payload, owner: true, children: 'bad', task: { ...task, brainstorm: 1, makes_tasks: 1 } }
+    const b = await open()
+    expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
+    expect(screen.queryByText(/^creates tasks ·/)).toBeNull()
+    expect(b.container.querySelector('.made-tasks')).toBeNull()
+  })
+})

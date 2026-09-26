@@ -56,6 +56,12 @@ code unless the input asks for it. When the direction depends on the author (aud
 further), ask (3b), with `options` they can tap, and keep exploring while you wait. The author deletes what they don't like
 and turns the rest into tasks. A rerun lists the mind maps as the author left them under `## Current mind maps`: build on those.
 
+`Outcome: tasks` under the title (and a `## Outcome: tasks` section) means the author wants tasks, not the work: split the
+input into one or more tasks and add each as a draft (see "Create follow-up tasks"), each spec complete enough for an agent
+to do alone (goal, context, `- [ ]` checklist, how to verify, what must be done first). Don't change code unless the input
+asks for it. Unsure how to split it? Ask (3b) first. Finish with a `markdown` item listing the tasks (title + url).
+`## Tasks created from this one` lists the tasks earlier runs added: don't add them again.
+
 ## 3. Log progress while working
 
 Post short log lines at meaningful milestones (not every command):
@@ -147,7 +153,8 @@ jq -n --arg title "Add CSV import" --rawfile text spec.md '{title:$title,text:$t
 # → {"id":"<new id>","url":"$H/t/<new id>"}
 ```
 
-The new task is a `draft` owned by the project's owner, who edits it on the web. Give the user its `url`, and post it
+The new task is a `draft` owned by the project's owner, who edits it on the web. Its spec opens with an @link back to
+this task, and this task's page lists it (with its status) for the owner. Give the user its `url`, and post it
 as a `link` item if you have a run open. Don't start working on it unless asked. `409` = the project is full, `413` = the spec is too long (over 2000 blocks by default).
 
 ### Attach screenshots and files

@@ -110,6 +110,17 @@ test('task markdown lists previous runs with the author\'s comments', () => {
   assert.match(md, /- 2026-01-01 — done: shipped\n  - Author's comment: also\n    this\n- 2026-01-02 — failed\n/)
 })
 
+test('outcome: tasks adds its section and lists the tasks made so far; a brainstorm stays a brainstorm', () => {
+  const task = { id: 'abc', title: 'Plan', status: 'ready', input: [], makes_tasks: 1, created_at: '', updated_at: '' }
+  const md = taskToMarkdown(task, [], 'https://h', '', [{ title: 'Upload', status: 'in_progress' }, { title: '', status: 'draft' }])
+  assert.match(md, /Status: ready {2}\nOutcome: tasks {2}\nPage:/)
+  assert.match(md, /## Outcome: tasks\n\nThe author wants tasks/)
+  assert.match(md, /- Upload \(in progress\)\n- Untitled task \(draft\)\n/)
+  const ideas = taskToMarkdown({ ...task, brainstorm: 1 }, [], 'https://h')
+  assert.match(ideas, /Type: brainstorm/)
+  assert.doesNotMatch(ideas, /Outcome: tasks|Tasks created from this one/)
+})
+
 test('normalizeDiagram keeps only well-typed nodes and edges', () => {
   assert.equal(normalizeDiagram({ nodes: 'x' }), null)
   assert.equal(normalizeDiagram(null), null)

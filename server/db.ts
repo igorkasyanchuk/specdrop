@@ -43,6 +43,10 @@ if (!cols.includes('share_id')) db.exec('alter table tasks add column share_id t
 if (!cols.includes('snippet')) db.exec('alter table tasks add column snippet integer not null default 0')
 // brainstorm: a task whose output is ideas (mockups, mind maps) the owner edits and turns into tasks
 if (!cols.includes('brainstorm')) db.exec('alter table tasks add column brainstorm integer not null default 0')
+// makes_tasks: the agent's outcome is new draft tasks in the project, not the work itself
+if (!cols.includes('makes_tasks')) db.exec('alter table tasks add column makes_tasks integer not null default 0')
+// parent_id: the task this one was created from (by its agent, or from a brainstorm's picks)
+if (!cols.includes('parent_id')) db.exec('alter table tasks add column parent_id text references tasks(id) on delete set null')
 const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)
 if (!userCols.includes('first_name')) db.exec(`alter table users add column first_name text not null default ''`)
 if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)
@@ -65,6 +69,7 @@ db.exec(`create table if not exists sessions (
   create index if not exists sessions_user on sessions(user_id)`)
 // share_id: read-only link (/s/:id). The task id itself is a write key for agents, so it never goes into a share.
 db.exec(`create index if not exists tasks_project on tasks(project_id); create index if not exists tasks_user on tasks(user_id);
+  create index if not exists tasks_parent on tasks(parent_id);
   create unique index if not exists tasks_share on tasks(share_id);
   update tasks set share_id = lower(hex(randomblob(16))) where share_id is null and template = 0`)
 
@@ -121,7 +126,7 @@ export function bootstrap(email: string, password: string) {
 
 export const getTask = (id: string) => {
   const row = db.prepare('select * from tasks where id = ?').get(id) as any
-  return row ? ({ ...row, input: JSON.parse(row.input) } as Task & { user_id: string | null; project_id: string | null; share_id: string | null }) : null
+  return row ? ({ ...row, input: JSON.parse(row.input) } as Task & { user_id: string | null; project_id: string | null; share_id: string | null; parent_id: string | null }) : null
 }
 
 // in_progress with no item or PATCH for STALE_MINUTES: the agent most likely died; the owner can mark it failed

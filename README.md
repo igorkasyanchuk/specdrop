@@ -20,7 +20,8 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - The spec locks while an agent works on it, when it is done and when it is archived; click **locked** to edit anyway
 - **Columns** puts input and output side by side per task, with a draggable divider
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
-- Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web, and attach screenshots and files to a draft's spec (`POST /api/tasks/<id>/attachments`)
+- Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web, and attach screenshots and files to a draft's spec (`POST /api/tasks/<id>/attachments`). A new task opens with an @link to the task it came from, and that task lists what was created from it, with status
+- **Creates tasks**: tick it on a task (or a template) and its agent splits the spec into one or more draft tasks in the same project instead of doing the work (`Outcome: tasks` in the Markdown); a rerun sees the tasks already made and doesn't repeat them
 - With an **agent token** (profile page) an agent adds tasks without a task link: *"add a specdrop task: …"*. It lists your projects and asks which one when you didn't say
 - ⌘K search: status dots for tasks, a folder for projects and a dashed page for templates
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
@@ -36,7 +37,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - **Archive** instead of delete: a task's `archived` status hides it from its project (toggle **archived (n)** to see those), an archived project moves to `/archived`. Nothing is removed and links keep working
 - Deleting a task, project or user removes its uploaded files too; on boot, files of tasks that no longer exist are cleaned up
 - **Profile & settings** page (`/profile`): name, email, password, agent token, log out everywhere, and per-browser preferences: theme, page width, date & time format (browser default, 24-hour, 12-hour am/pm, ISO), quick access bar, sound, debug mode (a **prompt** button on each task shows the prompt you copy and the exact Markdown the agent reads)
-- Themes: system, light, dark, one dark, dracula, tokyo night, nord, gruvbox dark, catppuccin mocha, solarized light, github light, catppuccin latte, rose pine dawn; page width normal, wide or full screen
+- Themes: system, light, dark, one dark, dracula, tokyo night, nord, gruvbox dark, catppuccin mocha, monokai, solarized light, github light, catppuccin latte, rose pine dawn, one light, and two creative ones: synthwave 84 (neon on a dusk grid) and sakura (cherry-blossom paper); page width normal, wide or full screen
 - **Snippets**: tick *snippet* on a template, then type `/snippet` in any spec to pick one or more and insert their blocks (and files) at the cursor
 - A chime when an agent asks you something (any open specdrop tab, also in the background; off on the profile page); answer by typing or **dictate**
 - Phones: a two-line header (crumbs, search, account; then the quick access bar and page actions); swipe left/right in the image viewer
@@ -104,14 +105,14 @@ Public (anyone with the task id):
 | | |
 |---|---|
 | `GET /api/tasks/:id/md` | task as Markdown, with API instructions |
-| `GET /api/tasks/:id` | task + runs as JSON |
+| `GET /api/tasks/:id` | task + runs as JSON; for the owner also `children`: tasks created from it (`{id, title, status}`) |
 | `POST /api/tasks/:id/runs` | start run → `{id}` |
 | `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary, agent, model, tokens, input_tokens, output_tokens, cost}` (all optional; any PATCH, even `{}`, is a heartbeat). `POST …/runs` takes the same metrics. Carries `comments: [{id, text}]` when the owner commented since the agent's last item post or PATCH and the run stays open |
 | `GET /api/tasks/:id/runs/:run` | one run with its items; agents poll it for the answer to a `question` |
 | `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html \| question \| mindmap, ...}` (`mindmap`: `{title, root: {label, content?, children}}`, `content` Markdown) or multipart `file=@x` (becomes `image`, `video` (plays inline) or `file`); `link` items show at the top of their run; a `question` (`{text, options?}`, up to 10 options) sets the run to `waiting`; the response carries `comments` like `PATCH` |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
 | `POST /api/tasks/:id/attachments` | draft tasks only: multipart `file=@x` (`caption` optional) or JSON `{url, name?, caption?, kind?}` (an `http(s)` URL, linked, not downloaded) → appends an image / video / audio / file block to the spec → `{kind, url, name, caption}` |
-| `POST /api/tasks/:id/tasks` | `{title, text}` (Markdown) → new draft task in the same project, same owner → `{id, url}` |
+| `POST /api/tasks/:id/tasks` | `{title, text}` (Markdown) → new draft task in the same project, same owner, opening with an @link back to this task (which lists it) → `{id, url}` |
 | `GET /api/share/:shareId` | read-only task + runs (task id replaced by the share id, `@mentions` as plain text, no run agent/model/tokens/cost) |
 
 `GET /healthz`: `{ok, free}` (DB answers, free bytes on `DATA_DIR`), `503` when low on disk. The Docker `HEALTHCHECK` uses it; point Coolify's health check or an uptime monitor at it too.
@@ -123,7 +124,7 @@ Agent token (`authorization: Bearer <token>`, own data only; made on the profile
 | `GET /api/projects` | your projects `[{id, title, description, archived, tasks, updated_at}]`, last updated first |
 | `POST /api/projects/:id/tasks` | `{title, text}` (Markdown) → new draft task → `{id, url}` |
 
-Signed in (cookie, own data only): `POST /api/logout`, `POST /api/logout-all` (ends every session of your account and its agent token), `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id` (`PUT {archived: true}` archives, `{agent_context}` sets the project context), `GET /api/projects/:id/stats`, `POST /api/tasks/:id/runs/:run/items/:item/answer` (`{text}`, answers a question), `POST /api/tasks/:id/runs/:run/comments` (`{text}`, a `comment` item for the agent on a run that is `in_progress` or `waiting`, else `409`), `POST /api/projects/:id/tasks` (`{template: id}` to copy one, else `{title, text}`; `{brainstorm: true}` makes a brainstorm), `PUT/DELETE /api/tasks/:id/runs/:run/items/:item` (edit an output item with the fields an agent posts, the kind stays; or delete it), `POST /api/tasks/:id/promote` (`{title?, picks: [{item, node?}]}`, up to 50 output items or mind map nodes → a new draft in the same project → `{id, url}`), `GET/POST /api/templates` (each with `snippet: 0|1`), `PUT/DELETE /api/tasks/:id` (`status`: `draft | ready | in_progress | done | failed | archived`; `{snippet: true|false}` on a template), `POST /api/tasks/:id/snippets` (`{ids}` of up to 20 of your snippet templates → `{blocks}` to insert, their files copied into this task), `GET /api/search?q=`.
+Signed in (cookie, own data only): `POST /api/logout`, `POST /api/logout-all` (ends every session of your account and its agent token), `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id` (`PUT {archived: true}` archives, `{agent_context}` sets the project context), `GET /api/projects/:id/stats`, `POST /api/tasks/:id/runs/:run/items/:item/answer` (`{text}`, answers a question), `POST /api/tasks/:id/runs/:run/comments` (`{text}`, a `comment` item for the agent on a run that is `in_progress` or `waiting`, else `409`), `POST /api/projects/:id/tasks` (`{template: id}` to copy one, else `{title, text}`; `{brainstorm: true}` makes a brainstorm), `PUT/DELETE /api/tasks/:id/runs/:run/items/:item` (edit an output item with the fields an agent posts, the kind stays; or delete it), `POST /api/tasks/:id/promote` (`{title?, picks: [{item, node?}]}`, up to 50 output items or mind map nodes → a new draft in the same project → `{id, url}`), `GET/POST /api/templates` (each with `snippet: 0|1`), `PUT/DELETE /api/tasks/:id` (`status`: `draft | ready | in_progress | done | failed | archived`; `{snippet: true|false}` on a template; `{makes_tasks: true|false}`: the agent's outcome is new tasks), `POST /api/tasks/:id/snippets` (`{ids}` of up to 20 of your snippet templates → `{blocks}` to insert, their files copied into this task), `GET /api/search?q=`.
 
 Admin: `GET/POST /api/users` (`{email, password, admin, first_name, last_name}`), `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`. Everyone can `PATCH /api/users/<own id>` with `{password, email, first_name, last_name}`.
 

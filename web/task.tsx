@@ -17,7 +17,10 @@ type Run = {
   agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
-type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string; snippet?: number | boolean; brainstorm?: number }
+type Task = {
+  id: string; title: string; status: string; input: unknown[]; share_id?: string; snippet?: number | boolean; brainstorm?: number; makes_tasks?: number | boolean
+}
+type Child = { id: string; title: string; status: string }
 
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 // an agent is on it, finished, or the task is archived: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
@@ -41,6 +44,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [runs, setRuns] = useState<Run[]>([])
   const [owner, setOwner] = useState(false)
   const [project, setProject] = useState<{ id: string; title: string } | null>(null)
+  const [children, setChildren] = useState<Child[]>([]) // tasks created from this one (owner only)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
@@ -64,13 +68,14 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
 
   useEffect(() => {
     let alive = true
-    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project }>(share ? `/api/share/${id}` : `/api/tasks/${id}`).then((d) => {
+    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project; children?: Child[] }>(share ? `/api/share/${id}` : `/api/tasks/${id}`).then((d) => {
       if (!alive) return
       loaded.current = true
       // unchanged output keeps its objects: no re-render (diagram layout, Markdown) every poll
       setRuns((old) => (JSON.stringify(old) === JSON.stringify(d.runs) ? old : d.runs))
       setOwner(d.owner)
       setProject(d.project)
+      setChildren(Array.isArray(d.children) ? d.children : [])
       // keep local edits; only status comes from the server after first load
       setTask((t) => (t ? { ...t, status: d.task.status } : d.task))
     }).catch((e) => { if (alive && !loaded.current) setError(e) }) // later poll failures: keep showing the page
@@ -99,6 +104,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   }
   const sideBySide = cols && !template
   const brainstorm = !!task.brainstorm && !template
+  const makesTasks = !!task.makes_tasks && !task.brainstorm
   // the owner reworks a brainstorm's output: edit or delete items, pick them (and mind map nodes) for a new task
   const rework = brainstorm && owner && !share
   const noun = template ? 'template' : brainstorm ? 'brainstorm' : 'task'
@@ -120,6 +126,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         </label>}</p>}
       {brainstorm && <p className="eyebrow template-tag">brainstorm · your agent posts ideas, mockups and mind maps as output{owner && !share &&
         ': edit them, delete what you don’t like, pick the rest and create tasks'}</p>}
+      {makesTasks && !template && <p className="eyebrow template-tag">creates tasks · your agent splits this spec into draft tasks in this project instead of doing the work</p>}
       <header className="task-head">
         {editable
           ? <input className="title-input" placeholder={`Untitled ${noun}`} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
@@ -136,6 +143,9 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
             </select>
           : <Status value={task.status} />)}
+        {owner && !task.brainstorm && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
+          <input type="checkbox" checked={makesTasks} disabled={!editable} onChange={(e) => patch({ makes_tasks: e.target.checked }, 0)} /> creates tasks
+        </label>}
         {task.status === 'draft' && !template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
         {/* the agent reads "Previous runs" in the spec and picks up from there */}
         {owner && !template && ['done', 'failed'].includes(task.status) &&
@@ -165,6 +175,10 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       {sideBySide && <Splitter value={split} onDone={saveSplit} />}
       {!template && <section onClick={outputPics}>
         <p className="eyebrow section-label">output</p>
+        {children.length > 0 && <div className="made-tasks">
+          <p className="eyebrow">created from this {noun} · {children.length}</p>
+          <ul>{children.map((k) => <li key={k.id}><a href={`/t/${k.id}`}>{str(k.title) || 'Untitled task'}</a><Status value={str(k.status)} /></li>)}</ul>
+        </div>}
         <Picks.Provider value={rework ? pickCtx : null}>
         {runs.length === 0
           ? <div className="empty">no runs yet{!share && task.status === 'draft' && ' — copy the prompt for ai above and give it to your agent'}</div>

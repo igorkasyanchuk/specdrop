@@ -167,10 +167,21 @@ export function Popover({ label, title, className = '', onToggle, children }: {
   )
 }
 
-export function Modal({ onClose, children, className = 'confirm', label }: { onClose: () => void; children: ReactNode; className?: string; label?: string }) {
+// outside: a click on the backdrop closes it too (a drag that only ends there doesn't)
+export function Modal({ onClose, children, className = 'confirm', label, outside }: {
+  onClose: () => void; children: ReactNode; className?: string; label?: string; outside?: boolean
+}) {
   const ref = useRef<HTMLDialogElement>(null)
+  const down = useRef(false)
   useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} className={className} aria-label={label} onCancel={(e) => { e.preventDefault(); onClose() }}>{children}</dialog>
+  // the dialog is the target for clicks on its padding and on its backdrop: only the backdrop lies outside its box
+  const backdrop = (e: MouseEvent) => {
+    const r = ref.current!.getBoundingClientRect()
+    return e.target === ref.current && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+  }
+  return <dialog ref={ref} className={className} aria-label={label} onCancel={(e) => { e.preventDefault(); onClose() }}
+    onMouseDown={outside ? (e) => { down.current = backdrop(e) } : undefined}
+    onClick={outside ? (e) => { if (down.current && backdrop(e)) onClose() } : undefined}>{children}</dialog>
 }
 
 // PATCH /api/users/:id with a form's fields
@@ -298,8 +309,9 @@ export const SaveState = ({ state }: { state: 'saved' | 'saving' | 'error' }) =>
 // ponytail: stored per browser (localStorage), not on the account; move to the users table if it should follow you across devices
 export const THEMES = {
   system: '', light: 'light', dark: 'dark',
-  'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark', 'catppuccin-mocha': 'dark',
-  'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light',
+  'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark', 'catppuccin-mocha': 'dark', monokai: 'dark',
+  'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light', 'one-light': 'light',
+  'synthwave-84': 'dark', sakura: 'light',
 } as const
 export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'
