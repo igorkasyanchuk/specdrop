@@ -12,7 +12,8 @@
     var de = document.documentElement
     try { var t = localStorage.getItem('specdrop:theme'); de.dataset.width = localStorage.getItem('specdrop:width') || 'normal' } catch (e) {}
     // same as THEMES in web/ui.tsx: theme → light/dark base
-    var themes = { light: 'light', dark: 'dark', 'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'solarized-light': 'light', 'github-light': 'light' }
+    var themes = { light: 'light', dark: 'dark', 'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark',
+      'catppuccin-mocha': 'dark', 'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light' }
     var base = Object.prototype.hasOwnProperty.call(themes, t) && themes[t]
     de.dataset.theme = base || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     if (base && base !== t) de.dataset.palette = t

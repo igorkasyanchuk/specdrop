@@ -38,7 +38,7 @@ export type Run = {
   agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
-export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; created_at: string; updated_at: string }
+export type Task = { id: string; title: string; status: string; input: Block[]; template?: number; snippet?: number; created_at: string; updated_at: string }
 
 function inline(content: Inline[] | undefined, base: string): string {
   if (!Array.isArray(content)) return ''

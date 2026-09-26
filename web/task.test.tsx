@@ -158,6 +158,18 @@ describe('TaskPage owner', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'done' } })
     await tick()
     expect(puts()[1]).toEqual({ status: 'done' })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'archived' } }) // asks first
+    screen.getByText('archive “Untitled task”?')
+    fireEvent.click(screen.getByText('cancel'))
+    await tick()
+    expect(puts()).toHaveLength(2)
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'archived' } })
+    await act(async () => { fireEvent.click(screen.getByText('archive task')) })
+    await tick()
+    expect(puts()[2]).toEqual({ status: 'archived' })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'done' } })
+    await tick()
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['draft', 'ready', 'in progress', 'done', 'failed', 'archived'])
   })
@@ -298,6 +310,12 @@ describe('TaskPage viewer and template', () => {
     expect(screen.queryByText('output')).toBeNull()
     await tick(10000)
     expect(gets()).toBe(1)
+    const snippet = screen.getByLabelText(/snippet/) as HTMLInputElement // offered under /snippet in tasks
+    expect(snippet.checked).toBe(false)
+    fireEvent.click(snippet)
+    await tick()
+    expect(puts()).toEqual([{ snippet: true }])
+    expect(snippet.checked).toBe(true)
   })
 })
 
@@ -352,6 +370,7 @@ describe('output', () => {
     expect([...container.querySelectorAll('.run-id')].map((e) => e.textContent)).toEqual(['run newer00', 'run older00'])
     screen.getByText('first try')
     screen.getByText('hello log')
+    expect(document.querySelector('.log time')!.textContent).toBe(new Date(when).toLocaleTimeString())
     screen.getByRole('heading', { name: 'Title' })
     expect(container.querySelector('.md table')).not.toBeNull()
     expect(screen.getByText('↗ X site').getAttribute('href')).toBe('https://x.io')
@@ -535,12 +554,48 @@ describe('runs: stale, metrics, questions, run again', () => {
     expect(screen.queryByLabelText('Your answer')).toBeNull()
   })
 
-  it('run again: done or failed tasks copy the prompt and go back to ready', async () => {
+  it('run again: asks first, then copies the prompt and goes back to ready', async () => {
     payload.task = { ...task, status: 'failed' }
     await open()
-    await act(async () => { fireEvent.click(screen.getByText('run again')) })
+    fireEvent.click(screen.getByText('run again'))
+    screen.getByText('run again?')
+    fireEvent.click(screen.getByText('cancel'))
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('run again'))
+    await act(async () => { fireEvent.click(screen.getByText('copy prompt, set ready')) })
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/t/t1'))
     await tick(700)
     expect(puts()).toContainEqual({ status: 'ready' })
+  })
+
+  it('run again: a failed copy leaves the status alone', async () => {
+    payload.task = { ...task, status: 'done' }
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    await open()
+    fireEvent.click(screen.getByText('run again'))
+    await act(async () => { fireEvent.click(screen.getByText('copy prompt, set ready')) })
+    await tick(700)
+    expect(puts()).toEqual([])
+  })
+
+  it('the owner answers by voice: the words go into the box', async () => {
+    let rec: any
+    vi.stubGlobal('SpeechRecognition', class { start() { rec = this } stop() { rec.onend() } abort() {} })
+    payload.runs = [run({ status: 'waiting', items: [{ id: 7, kind: 'question', data: { text: 'Which DB?' }, created_at: when }] })]
+    await open()
+    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'Use' } })
+    fireEvent.click(screen.getByText('● dictate'))
+    screen.getByText('listening…')
+    const said = (t: string) => ({ resultIndex: 0, results: [Object.assign([{ transcript: t }], { isFinal: true })] })
+    act(() => rec.onresult(said('Postgres')))
+    act(() => rec.onresult(said('please')))
+    expect((screen.getByLabelText('Your answer') as HTMLTextAreaElement).value).toBe('Use Postgres please')
+    fireEvent.click(screen.getByText('■ stop'))
+    screen.getByText('● dictate')
+    act(() => rec.onerror({ error: 'audio-capture' }))
+    screen.getByText('no microphone found')
+    fireEvent.click(screen.getByText('● dictate'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'answer' })) }) // answering stops listening
+    screen.getByText('● dictate')
   })
 })

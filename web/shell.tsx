@@ -1,21 +1,18 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api.ts'
-import { Logo, PasswordDialog, Popover, ProfileDialog, TokenDialog, fullName, getQuick, getTheme, getWidth, setQuick, setTheme, setWidth, THEMES } from './ui.tsx'
-import type { Theme, Width } from './ui.tsx'
+import { Logo, Popover, chime, fullName, getQuick, getSound } from './ui.tsx'
 
-export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
+export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number; token?: number } | null
 export const MeContext = createContext<Me>(null)
 export type Crumb = { label: string; href?: string }
 
 // Page frame: logo + breadcrumbs, page actions, account menu, ⌘K search.
+// Phones (styles.css): logo, crumbs, search and account on one line; the quick access bar and page actions on the next.
 export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; actions?: ReactNode; children: ReactNode }) {
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
-  const [dialog, setDialog] = useState<'password' | 'profile' | 'token' | null>(null)
-  const [theme, pickTheme] = useState(getTheme)
-  const [width, pickWidth] = useState(getWidth)
-  const [quick, pickQuick] = useState(getQuick)
+  const active = useActive(!!me && (getQuick() || getSound()))
 
   useEffect(() => {
     if (!me) return
@@ -39,61 +36,58 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
           ))}
         </ol>
         <span className="grow" />
-        {me && quick && <QuickAccess />}
+        {me && getQuick() && <QuickAccess tasks={active} />}
         <span className="grow" />
-        {actions}
+        {actions && <span className="topbar-actions">{actions}</span>}
         {me && (
           <>
-            <button className="search-btn" onClick={() => setSearch(true)} title="Search (⌘K)">search <kbd>⌘K</kbd></button>
+            <button className="search-btn" onClick={() => setSearch(true)} title="Search (⌘K)" aria-label="Search">
+              <svg className="search-icon" viewBox="0 0 16 16" aria-hidden><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></svg>
+              <span className="search-label">search <kbd>⌘K</kbd></span>
+            </button>
             <Popover label={(me.first_name || me.email)[0].toUpperCase()} title={me.email} className="account">
               <p className="menu-head">{fullName(me) ? `${fullName(me)} · ${me.email}` : me.email}</p>
               <a href="/">projects</a>
               <a href="/templates">templates</a>
               {!!me.admin && <a href="/admin">admin</a>}
-              <label className="menu-row">theme
-                <select value={theme} onChange={(e) => { const t = e.target.value as Theme; setTheme(t); pickTheme(t) }}>
-                  {(Object.keys(THEMES) as Theme[]).map((t) => <option key={t} value={t}>{t.replace('-', ' ')}</option>)}
-                </select>
-              </label>
-              <label className="menu-row">page width
-                <select value={width} onChange={(e) => { const w = e.target.value as Width; setWidth(w); pickWidth(w) }}>
-                  <option value="normal">normal</option>
-                  <option value="wide">wide</option>
-                  <option value="full">full screen</option>
-                </select>
-              </label>
-              <label className="menu-row">quick access bar
-                <input type="checkbox" checked={quick} onChange={(e) => { setQuick(e.target.checked); pickQuick(e.target.checked) }} />
-              </label>
-              <a href="/docs">docs · how to use specdrop</a>
-              <button onClick={() => setDialog('profile')}>profile</button>
-              <button onClick={() => setDialog('password')}>change password</button>
-              <button onClick={() => setDialog('token')}>agent token</button>
-              <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
-              <button title="End every session of your account, on all devices and browsers, and revoke its agent token"
-                onClick={() => api('/api/logout-all', { method: 'POST' }).catch(() => {}).then(() => { location.href = '/login' })}>log out everywhere</button>
+              <a href="/profile">profile &amp; settings</a>
+              <a href="/docs">docs</a>
+              <button className="menu-sep" onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
             </Popover>
           </>
         )}
       </nav>
       {children}
       {search && <SearchPalette onClose={() => setSearch(false)} />}
-      {me && dialog === 'password' && <PasswordDialog userId={me.id} title="change your password" onClose={() => setDialog(null)} />}
-      {me && dialog === 'token' && <TokenDialog onClose={() => setDialog(null)} />}
-      {me && dialog === 'profile' && <ProfileDialog user={me} title="your profile" onSaved={() => location.reload()} onClose={() => setDialog(null)} />}
     </main>
   )
 }
 
-// center of the header: one click to any task an agent is working on (account menu → quick access bar)
-function QuickAccess() {
-  const [tasks, setTasks] = useState<{ id: string; title: string; waiting?: number }[]>([])
+type Active = { id: string; title: string; waiting?: number }
+// every task an agent is working on (for the quick access bar), and a chime when one starts asking you something
+// polled in background tabs too: the chime is for when you're looking elsewhere
+// the tasks already waiting outlive the page (sessionStorage): every link is a page load, and a question asked in between still chimes
+const ASKED = 'specdrop:asked'
+function useActive(on: boolean) {
+  const [tasks, setTasks] = useState<Active[]>([])
   useEffect(() => {
-    const load = () => api<typeof tasks>('/api/active').then(setTasks).catch(() => {})
+    if (!on) return
+    const load = () => api<Active[]>('/api/active').then((ts) => {
+      const now = ts.filter((t) => t.waiting).map((t) => t.id)
+      let asked: string[] | undefined // undefined: first load in this tab, which never chimes
+      try { asked = JSON.parse(sessionStorage.getItem(ASKED) ?? 'null') ?? undefined; sessionStorage.setItem(ASKED, JSON.stringify(now)) } catch {}
+      if (Array.isArray(asked) && now.some((id) => !asked.includes(id))) chime()
+      setTasks(ts)
+    }).catch(() => {})
     load()
-    const t = setInterval(() => !document.hidden && load(), 15000) // agents start and finish while a page stays open
+    const t = setInterval(load, 15000) // agents start, ask and finish while a page stays open
     return () => clearInterval(t)
-  }, [])
+  }, [on])
+  return tasks
+}
+
+// center of the header: one click to any task an agent is working on (profile → quick access bar)
+function QuickAccess({ tasks }: { tasks: Active[] }) {
   return (
     <div className="quick" aria-label="In-progress tasks">
       {tasks.length ? tasks.map((t) => (

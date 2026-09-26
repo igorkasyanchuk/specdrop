@@ -5,8 +5,8 @@ import remarkGfm from 'remark-gfm'
 import { InputEditor } from './editor.tsx'
 import { DiagramView, DiagramViewer } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
-import { api, aiPrompt, duration, fmtDate, shareLink } from './api.ts'
-import { CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, useAutosave, useLightbox } from './ui.tsx'
+import { api, aiPrompt, copy, duration, fmtDate, fmtTime, shareLink } from './api.ts'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, SaveState, Status, TASK_ARCHIVE, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 
 type Item = { id: number; kind: string; data: any; created_at: string }
@@ -15,7 +15,7 @@ type Run = {
   agent?: string | null; model?: string | null; tokens?: number | null; cost?: number | null
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
-type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string }
+type Task = { id: string; title: string; status: string; input: unknown[]; share_id?: string; snippet?: number | boolean }
 
 const STATUSES = ['draft', 'ready', 'in_progress', 'done', 'failed', 'archived']
 // an agent is on it, finished, or the task is archived: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
@@ -43,6 +43,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [unlockedFor, setUnlockedFor] = useState<string | null>(null) // unlock holds for one status only
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
   const [refresh, setRefresh] = useState(0) // bumped after an answer or "mark failed" to reload at once
+  const [confirm, setConfirm] = useState<'archive' | 'rerun' | null>(null)
   const cols = split > 0
   const loaded = useRef(false)
   const { save, state } = useAutosave(`/api/tasks/${id}`)
@@ -92,11 +93,14 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   return (
     <Shell crumbs={crumbs} actions={<>
       {owner && <SaveState state={state} />}
-      {!template && <button className={`lock${cols ? ' on' : ''}`} aria-pressed={cols} onClick={() => saveSplit(-split || 50)}
+      {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} onClick={() => saveSplit(-split || 50)}
         title={cols ? 'Input above output' : 'Input and output side by side (this task)'}>columns</button>}
       {!template && task.share_id && <CopyButton label="share" title="Copy a read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
     </>}>
-      {template && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project</p>}
+      {template && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project
+        {owner && <label className="check" title="Also offer it under /snippet in any task, to insert its blocks where the cursor is">
+          <input type="checkbox" checked={!!task.snippet} onChange={(e) => patch({ snippet: e.target.checked }, 0)} /> snippet (insert with /snippet)
+        </label>}</p>}
       <header className="task-head">
         {editable
           ? <input className="title-input" placeholder={template ? 'Untitled template' : 'Untitled task'} value={task.title} onChange={(e) => patch({ title: e.target.value })} />
@@ -108,15 +112,22 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
           </button>
         )}
         {!template && (owner
-          ? <select className="status-select" value={task.status} onChange={(e) => patch({ status: e.target.value }, 0)}>
+          ? <select className="status-select" value={task.status}
+              onChange={(e) => (e.target.value === 'archived' ? setConfirm('archive') : patch({ status: e.target.value }, 0))}>
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
             </select>
           : <Status value={task.status} />)}
         {task.status === 'draft' && !template && !share && <CopyButton label="copy prompt for ai" text={aiPrompt(id)} primary />}
         {/* the agent reads "Previous runs" in the spec and picks up from there */}
-        {owner && !template && ['done', 'failed'].includes(task.status) && <CopyButton label="run again" text={aiPrompt(id)}
-          title="Copy the prompt for your agent again and set the task to ready" onCopy={() => patch({ status: 'ready' }, 0)} />}
+        {owner && !template && ['done', 'failed'].includes(task.status) &&
+          <button title="Copy the prompt for your agent again and set the task to ready" onClick={() => setConfirm('rerun')}>run again</button>}
       </header>
+      {confirm === 'archive' && <ConfirmDialog plain title={`archive “${title}”?`} body={TASK_ARCHIVE} action="archive task"
+        onConfirm={() => patch({ status: 'archived' }, 0)} onClose={() => setConfirm(null)} />}
+      {/* the copy runs inside the confirm click: clipboard writes need one */}
+      {confirm === 'rerun' && <ConfirmDialog plain title="run again?" action="copy prompt, set ready"
+        body="Copies the prompt for your agent again and sets the task back to ready. The agent reads the previous runs and picks up from there."
+        onConfirm={async () => { if (await copy(aiPrompt(id))) patch({ status: 'ready' }, 0) }} onClose={() => setConfirm(null)} />}
 
       <div className={sideBySide ? 'task-cols' : undefined} style={sideBySide ? { gridTemplateColumns: gridColumns(split) } : undefined}>
       <section>
@@ -252,6 +263,7 @@ function Question({ item: { data }, url, owner, onChange }: { item: Item; url: s
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const voice = useVoice((words) => setText((t) => (t && !/\s$/.test(t) ? `${t} ` : t) + words))
   const answered = data.answer != null
   return (
     <div className={`question${!answered && owner ? ' open' : ''}`}>
@@ -262,13 +274,19 @@ function Question({ item: { data }, url, owner, onChange }: { item: Item; url: s
           <form onSubmit={(e) => {
             e.preventDefault()
             if (!text.trim() || busy) return
+            if (voice?.on) voice.toggle() // the form goes away once answered: don't leave the mic open
             setBusy(true)
             api(url, { method: 'POST', body: { text } }).then(() => { setText(''); onChange() }, (err) => setError(err.message)).finally(() => setBusy(false))
           }}>
             <textarea className="field" rows={3} aria-label="Your answer" placeholder="your answer — the agent picks it up within a minute"
               value={text} onChange={(e) => setText(e.target.value)} />
-            <button className="primary" disabled={!text.trim() || busy}>answer</button>
-            {error && <span className="error">{error}</span>}
+            <span className="row-actions">
+              <button className="primary" disabled={!text.trim() || busy}>answer</button>
+              {voice && <button type="button" className={voice.on ? 'dictating' : 'dictate-btn'} aria-pressed={voice.on} onClick={voice.toggle}
+                title="Answer by voice: the words go into the box, then press answer">{voice.on ? '■ stop' : '● dictate'}</button>}
+              {voice?.on && <span className="hint">listening…</span>}
+            </span>
+            {(error || voice?.error) && <span className="error">{error || voice?.error}</span>}
           </form>
         )}
     </div>
@@ -296,7 +314,7 @@ function OutputDiagram({ value }: { value: Diagram }) {
 function OutputItem({ item: { kind, data, created_at } }: { item: Item }) {
   switch (kind) {
     case 'log':
-      return <div className="log"><time>{new Date(created_at).toLocaleTimeString()}</time>{str(data.text)}</div>
+      return <div className="log"><time>{fmtTime(created_at)}</time>{str(data.text)}</div>
     case 'markdown':
       return <div className="md"><Markdown remarkPlugins={[remarkGfm]}>{str(data.text)}</Markdown></div>
     case 'link':

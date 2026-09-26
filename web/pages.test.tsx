@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { Admin, Docs, Login, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
+import { Admin, Docs, Login, ProfilePage, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
 
@@ -202,7 +202,10 @@ describe('archive', () => {
     const r = await mount(<Projects />)
     expect(screen.queryByText('Old')).toBeNull()
     expect(screen.getByText('archived (1)').getAttribute('href')).toBe('/archived')
-    await act(async () => { fireEvent.click(screen.getByText('archive')) })
+    fireEvent.click(screen.getByText('archive'))
+    screen.getByText('archive “Live”?')
+    expect(called('PUT /api/projects/p1')).toHaveLength(0) // asks first
+    await confirmDelete('archive project')
     expect(called('PUT /api/projects/p1')[0].body).toEqual({ archived: true })
     expect(screen.queryByText('Live')).toBeNull()
     screen.getByText('archived (2)')
@@ -229,18 +232,26 @@ describe('archive', () => {
     screen.getByText('Old task')
     await act(async () => { fireEvent.click(screen.getByText('unarchive')) })
     expect(called('PUT /api/tasks/t2')[0].body).toEqual({ status: 'draft' })
-    await act(async () => { fireEvent.click(screen.getAllByText('archive', { selector: 'button' })[0]) })
+    fireEvent.click(screen.getAllByText('archive', { selector: 'button' })[0])
+    expect(called('PUT /api/tasks/t1')).toHaveLength(0)
+    await confirmDelete('archive task')
     expect(called('PUT /api/tasks/t1')[0].body).toEqual({ status: 'archived' })
     fireEvent.click(screen.getByText('archived (1)'))
     expect(screen.queryByText('Live task')).toBeNull()
-    await act(async () => { fireEvent.click(screen.getByText('archive', { selector: 'button' })) })
+    fireEvent.click(screen.getByText('archive', { selector: 'button' }))
+    await confirmDelete('archive task')
     screen.getByText('every task here is archived.')
   })
 
   it('settings archive and unarchive the project', async () => {
     routes['GET /api/projects/p1'] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 0 }, tasks: [] }
     await mount(<ProjectSettings id="p1" />)
-    await act(async () => { fireEvent.click(screen.getByText('archive project')) })
+    fireEvent.click(screen.getByText('archive project'))
+    screen.getByText('archive “Alpha”?')
+    fireEvent.click(screen.getByText('cancel'))
+    expect(called('PUT /api/projects/p1')).toHaveLength(0)
+    fireEvent.click(screen.getByText('archive project'))
+    await confirmDelete('archive project')
     expect(called('PUT /api/projects/p1')[0].body).toEqual({ archived: true })
     await act(async () => { fireEvent.click(screen.getByText('unarchive project')) })
     expect(called('PUT /api/projects/p1')[1].body).toEqual({ archived: false })
@@ -497,5 +508,76 @@ describe('Landing', () => {
     expect(container.querySelector('.api pre')!.textContent).toContain(`curl ${location.origin}/t/<id>`)
     expect([...container.querySelectorAll('a[href="/login"]')].length).toBeGreaterThan(0)
     expect(container.querySelectorAll('a[href="https://github.com/igorkasyanchuk/specdrop"]')).toHaveLength(2)
+  })
+})
+
+describe('ProfilePage', () => {
+  afterEach(() => { localStorage.clear(); delete document.documentElement.dataset.palette })
+
+  it('edits name, email and password inline', async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { ...loc, reload })
+    await mount(<ProfilePage />, { ...me!, first_name: 'Ann' })
+    expect((screen.getByLabelText('first name') as HTMLInputElement).value).toBe('Ann')
+    fireEvent.change(screen.getByLabelText('email'), { target: { value: 'ann@y.io' } })
+    await act(async () => { fireEvent.submit(screen.getByLabelText('email').closest('form')!) })
+    expect(called('PATCH /api/users/u1')[0].body).toEqual({ first_name: 'Ann', last_name: '', email: 'ann@y.io' })
+    expect(reload).toHaveBeenCalled() // the header shows the new name
+    expect(screen.queryByText('cancel')).toBeNull() // nothing to cancel on a page
+    fireEvent.change(screen.getByLabelText('new password'), { target: { value: 'secret123' } })
+    await act(async () => { fireEvent.submit(screen.getByLabelText('new password').closest('form')!) })
+    expect(called('PATCH /api/users/u1')[1].body).toEqual({ password: 'secret123' })
+    screen.getByText(/password changed/)
+    expect((screen.getByLabelText('new password') as HTMLInputElement).value).toBe('')
+    routes['PATCH /api/users/u1'] = new Fail(400, 'too short')
+    await act(async () => { fireEvent.submit(screen.getByLabelText('new password').closest('form')!) })
+    screen.getByText('too short')
+    expect(screen.queryByText(/password changed/)).toBeNull()
+  })
+
+  it('agent token panel knows whether you have one', async () => {
+    await mount(<ProfilePage />, { ...me!, token: 1 })
+    screen.getByText('You have a token. A new one replaces it.')
+  })
+
+  it('preferences: theme, page width, date format, quick access bar, sound', async () => {
+    await mount(<ProfilePage />)
+    const theme = screen.getByLabelText('theme') as HTMLSelectElement
+    expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
+      'gruvbox dark', 'catppuccin mocha', 'solarized light', 'github light', 'catppuccin latte', 'rose pine dawn'])
+    fireEvent.change(theme, { target: { value: 'catppuccin-latte' } })
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'light', palette: 'catppuccin-latte' })
+    expect(localStorage.getItem('specdrop:theme')).toBe('catppuccin-latte')
+    expect(theme.value).toBe('catppuccin-latte')
+    fireEvent.change(screen.getByLabelText('page width'), { target: { value: 'full' } })
+    expect(document.documentElement.dataset.width).toBe('full')
+    expect((screen.getByLabelText('page width') as HTMLSelectElement).value).toBe('full')
+    const dates = screen.getByLabelText('date & time') as HTMLSelectElement
+    expect([...dates.options].map((o) => o.value)).toEqual(['auto', '24h', '12h', 'iso'])
+    expect(dates.options[3].textContent).toMatch(/^ISO · \d{4}-\d\d-\d\d \d\d:\d\d$/) // a sample of each
+    fireEvent.change(dates, { target: { value: 'iso' } })
+    expect(localStorage.getItem('specdrop:datefmt')).toBe('iso')
+    expect(dates.value).toBe('iso')
+    const quick = screen.getByLabelText(/quick access bar/) as HTMLInputElement
+    expect(quick.checked).toBe(true)
+    fireEvent.click(quick)
+    expect(localStorage.getItem('specdrop:quick')).toBe('off')
+    const sound = screen.getByLabelText(/sound when an agent asks/) as HTMLInputElement
+    expect(sound.checked).toBe(true)
+    fireEvent.click(sound)
+    expect(localStorage.getItem('specdrop:sound')).toBe('off')
+    expect(sound.checked).toBe(false)
+    fireEvent.click(screen.getByText('▶ play')) // no AudioContext in jsdom: nothing happens, nothing breaks
+  })
+
+  it('log out everywhere asks first, then ends every session', async () => {
+    routes['POST /api/logout-all'] = new Fail(401, 'Unauthorized') // already signed out elsewhere: still lands on /login
+    await mount(<ProfilePage />)
+    fireEvent.click(screen.getByText('log out everywhere'))
+    screen.getByText('log out everywhere?')
+    expect(called('POST /api/logout-all')).toHaveLength(0)
+    await confirmDelete('log out everywhere')
+    expect(called('POST /api/logout-all')).toHaveLength(1)
+    expect(loc.href).toBe('/login')
   })
 })

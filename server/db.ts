@@ -39,10 +39,12 @@ if (!cols.includes('template')) db.exec('alter table tasks add column template i
 if (!cols.includes('user_id')) db.exec('alter table tasks add column user_id text references users(id) on delete cascade')
 if (!cols.includes('project_id')) db.exec('alter table tasks add column project_id text references projects(id) on delete cascade')
 if (!cols.includes('share_id')) db.exec('alter table tasks add column share_id text')
+// snippet: a template also offered under /snippet, to insert its blocks into any task
+if (!cols.includes('snippet')) db.exec('alter table tasks add column snippet integer not null default 0')
 const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)
 if (!userCols.includes('first_name')) db.exec(`alter table users add column first_name text not null default ''`)
 if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)
-// api_token: sha256 of the agent token (account menu), null = none
+// api_token: sha256 of the agent token (/profile), null = none
 if (!userCols.includes('api_token')) db.exec('alter table users add column api_token text')
 const projectCols = (db.prepare('pragma table_info(projects)').all() as { name: string }[]).map((c) => c.name)
 if (!projectCols.includes('archived')) db.exec('alter table projects add column archived integer not null default 0')
@@ -105,7 +107,7 @@ export function bootstrap(email: string, password: string) {
   if (db.prepare('select 1 from users limit 1').get()) return
   if (!password) {
     password = randomBytes(12).toString('base64url')
-    console.log(`First boot: created admin "${email}" with password ${password} — log in and change it (account menu).`)
+    console.log(`First boot: created admin "${email}" with password ${password} — log in and change it (account menu → profile & settings).`)
   }
   const admin = createUser(email, password, true)
   db.prepare('update tasks set user_id = ? where user_id is null').run(admin.id)

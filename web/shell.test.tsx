@@ -19,7 +19,7 @@ beforeEach(() => {
   fetch = vi.fn(async (url: string) => url.startsWith('/api/search') ? res(url.includes('q=zzz&') ? [] : hits) : res({}))
   vi.stubGlobal('fetch', fetch)
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
 const shell = (user: Me = me, props: Partial<Parameters<typeof Shell>[0]> = {}) =>
   render(<MeContext.Provider value={user}><Shell {...props}><p>body</p></Shell></MeContext.Provider>)
@@ -64,80 +64,26 @@ describe('Shell', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('account menu: admin link, change password, logout', async () => {
-    shell()
+  it('account menu: links, profile, logout', async () => {
+    shell({ ...me!, first_name: 'zed', last_name: 'Q' })
+    expect(screen.getByTitle('ann@x.io').textContent).toBe('Z')
     fireEvent.click(screen.getByTitle('ann@x.io'))
-    screen.getByText('admin')
-    fireEvent.click(screen.getByText('change password'))
-    screen.getByText('change your password')
-    fireEvent.click(screen.getByText('cancel'))
-    expect(screen.queryByText('change your password')).toBeNull()
-    fireEvent.click(screen.getByTitle('ann@x.io'))
-    await act(async () => { fireEvent.click(screen.getByText('agent token')) })
-    screen.getByText(/Lets your agent list your projects/)
-    fireEvent.click(screen.getByText('close'))
-    expect(screen.queryByText(/Lets your agent list your projects/)).toBeNull()
-    fireEvent.click(screen.getByTitle('ann@x.io'))
+    screen.getByText('zed Q · ann@x.io')
+    expect(screen.getByText('admin').getAttribute('href')).toBe('/admin')
+    expect(screen.getByText('profile & settings').getAttribute('href')).toBe('/profile')
+    expect(screen.getByText('docs').getAttribute('href')).toBe('/docs')
+    expect(screen.queryByText('log out everywhere')).toBeNull() // lives on /profile
+    expect(screen.queryByLabelText('theme')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByText('log out')) })
     expect(fetch).toHaveBeenCalledWith('/api/logout', expect.objectContaining({ method: 'POST' }))
     expect(loc.href).toBe('/login')
-    loc.href = ''
-    expect(screen.queryByText('log out everywhere')).toBeNull() // a menu item click closes the menu
-    fireEvent.click(screen.getByTitle('ann@x.io'))
-    await act(async () => { fireEvent.click(screen.getByText('log out everywhere')) })
-    expect(fetch).toHaveBeenCalledWith('/api/logout-all', expect.objectContaining({ method: 'POST' }))
-    expect(loc.href).toBe('/login')
-    // already signed out elsewhere (401): still lands on /login
-    loc.href = ''
-    fetch.mockImplementation(async () => res({ error: 'Unauthorized' }, 401))
-    fireEvent.click(screen.getByTitle('ann@x.io'))
-    await act(async () => { fireEvent.click(screen.getByText('log out everywhere')) })
-    expect(loc.href).toBe('/login')
+    expect(screen.queryByText('profile & settings')).toBeNull() // a menu item click closes the menu
   })
 
-  it('account menu switches the theme and keeps the menu open', () => {
-    shell()
-    fireEvent.click(screen.getByTitle('ann@x.io'))
-    const select = screen.getByLabelText('theme') as HTMLSelectElement
-    expect(select.value).toBe('system')
-    fireEvent.change(select, { target: { value: 'dark' } })
-    expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(localStorage.getItem('specdrop:theme')).toBe('dark')
-    expect((screen.getByLabelText('theme') as HTMLSelectElement).value).toBe('dark')
-    expect([...(screen.getByLabelText('theme') as HTMLSelectElement).options].map((o) => o.textContent))
-      .toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord', 'solarized light', 'github light'])
-    fireEvent.change(select, { target: { value: 'dracula' } })
-    expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', palette: 'dracula' })
-    fireEvent.change(select, { target: { value: 'light' } })
-    expect(document.documentElement.dataset.palette).toBeUndefined()
-    localStorage.clear()
-  })
-
-  it('account menu: page width, profile and the docs link', async () => {
-    const reload = vi.fn()
-    vi.stubGlobal('location', { ...loc, origin: 'http://sd', reload })
-    shell({ ...me!, first_name: 'zed', last_name: 'Q' })
-    fireEvent.click(screen.getByTitle('ann@x.io'))
-    expect(screen.getByTitle('ann@x.io').textContent).toBe('Z')
-    screen.getByText('zed Q · ann@x.io')
-    fireEvent.change(screen.getByLabelText('page width'), { target: { value: 'wide' } })
-    expect(document.documentElement.dataset.width).toBe('wide')
-    expect((screen.getByLabelText('page width') as HTMLSelectElement).value).toBe('wide')
-    fireEvent.change(screen.getByLabelText('page width'), { target: { value: 'full' } })
-    expect(document.documentElement.dataset.width).toBe('full')
-    expect(localStorage.getItem('specdrop:width')).toBe('full')
-    expect(screen.getByText('docs · how to use specdrop').getAttribute('href')).toBe('/docs')
-    fireEvent.click(screen.getByText('profile'))
-    await act(async () => { fireEvent.submit(screen.getByText('your profile').closest('form')!) })
-    expect(fetch).toHaveBeenCalledWith('/api/users/u1', expect.objectContaining({ method: 'PATCH' }))
-    expect(reload).toHaveBeenCalled()
-    localStorage.clear()
-  })
-
-  it('quick access bar: in-progress tasks in the header, toggled in the account menu', async () => {
+  it('quick access bar: in-progress tasks in the header, off from the profile page', async () => {
     fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [{ id: 'a1', title: 'Deploy' }, { id: 'a2', title: '', waiting: 1 }] : {}))
     loc.pathname = '/t/a1'
-    shell()
+    const { unmount } = shell()
     await act(async () => {})
     const bar = screen.getByLabelText('In-progress tasks')
     expect(screen.getByText('Deploy').closest('a')!.getAttribute('href')).toBe('/t/a1')
@@ -148,15 +94,55 @@ describe('Shell', () => {
     expect(asks.querySelector('.status-waiting')).not.toBeNull()
     expect(asks.textContent).toContain('asks you') // not by color alone
     expect(bar.querySelectorAll('a')).toHaveLength(2)
-    fireEvent.click(screen.getByTitle('ann@x.io'))
-    const toggle = screen.getByLabelText('quick access bar') as HTMLInputElement
-    expect(toggle.checked).toBe(true)
-    fireEvent.click(toggle)
+    unmount()
+    localStorage.setItem('specdrop:quick', 'off')
+    shell()
+    await act(async () => {})
     expect(screen.queryByLabelText('In-progress tasks')).toBeNull()
-    expect(localStorage.getItem('specdrop:quick')).toBe('off')
-    fireEvent.click(screen.getByLabelText('quick access bar'))
-    expect(localStorage.getItem('specdrop:quick')).toBe('on')
     loc.pathname = '/'
+    localStorage.clear()
+  })
+
+  it('chimes when a task starts asking, not for ones already waiting on load; muted in the profile', async () => {
+    vi.useFakeTimers()
+    const tones = vi.fn()
+    class Ctx {
+      currentTime = 0
+      destination = {}
+      resume = vi.fn(async () => {})
+      createOscillator() { tones(); return { frequency: {}, connect: (g: any) => g, start() {}, stop() {} } }
+      createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (d: any) => d } }
+    }
+    vi.stubGlobal('AudioContext', Ctx)
+    let active = [{ id: 'a1', title: 'Old question', waiting: 1 }]
+    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? active : {}))
+    const first = shell()
+    await act(async () => {})
+    expect(tones).not.toHaveBeenCalled()
+    first.unmount() // every link is a page load: what was already asking is remembered for the tab
+    active = [...active, { id: 'a0', title: 'Asked while the next page loaded', waiting: 1 }]
+    shell()
+    await act(async () => {})
+    expect(tones).toHaveBeenCalledTimes(2)
+    tones.mockClear()
+    active = [...active, { id: 'a2', title: 'New question', waiting: 1 }]
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(tones).toHaveBeenCalledTimes(2) // two notes
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) }) // still the same questions
+    expect(tones).toHaveBeenCalledTimes(2)
+    localStorage.setItem('specdrop:sound', 'off')
+    active = [...active, { id: 'a3', title: 'Third', waiting: 1 }]
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    expect(tones).toHaveBeenCalledTimes(2)
+    localStorage.clear()
+  })
+
+  it('no polling when both the quick access bar and the chime are off', async () => {
+    localStorage.setItem('specdrop:quick', 'off')
+    localStorage.setItem('specdrop:sound', 'off')
+    shell()
+    await act(async () => {})
+    expect(fetch).not.toHaveBeenCalledWith('/api/active', expect.anything())
     localStorage.clear()
   })
 

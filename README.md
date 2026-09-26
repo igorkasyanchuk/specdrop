@@ -21,7 +21,7 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - **Columns** puts input and output side by side per task, with a draggable divider
 - Agents get Markdown: `curl https://HOST/t/<id>` (or `/api/tasks/<id>/md`). Diagrams come as text (nodes + edges) and a PNG
 - Agents can add follow-up tasks to the task's project (`POST /api/tasks/<id>/tasks`), which you then edit on the web, and attach screenshots and files to a draft's spec (`POST /api/tasks/<id>/attachments`)
-- With an **agent token** (account menu) an agent adds tasks without a task link: *"add a specdrop task: …"*. It lists your projects and asks which one when you didn't say
+- With an **agent token** (profile page) an agent adds tasks without a task link: *"add a specdrop task: …"*. It lists your projects and asks which one when you didn't say
 - ⌘K search: status dots for tasks, a folder for projects and a dashed page for templates
 - Output is grouped into runs with status (`in_progress → done | failed`) and updates live
 - A run with no activity for `STALE_MINUTES` shows as **stale** (and leaves the quick access bar); the owner can mark it failed
@@ -30,10 +30,15 @@ you: write spec ──► specdrop link ──► AI agent (specdrop skill) ─�
 - Project settings hold an **agent context** (repo, stack, commands, rules), sent as `## Project context` at the top of every task's Markdown
 - Templates: reusable specs (blocks + files); start a task from one in the + new task dialog
 - Installable as an app (PWA)
-- Invite-only accounts (email + password, first/last name), projects with tasks and a settings page (name, description, archive, delete), breadcrumbs, ⌘K search with each task's status and your last 3 visited tasks on top, an optional quick access bar in the header with every in-progress task (account menu)
+- Invite-only accounts (email + password, first/last name), projects with tasks and a settings page (name, description, archive, delete), breadcrumbs, ⌘K search with each task's status and your last 3 visited tasks on top, an optional quick access bar in the header with every in-progress task (profile page)
 - **Archive** instead of delete: a task's `archived` status hides it from its project (toggle **archived (n)** to see those), an archived project moves to `/archived`. Nothing is removed and links keep working
 - Deleting a task, project or user removes its uploaded files too; on boot, files of tasks that no longer exist are cleaned up
-- Themes: system, light, dark, one dark, dracula, tokyo night, nord, solarized light, github light; page width normal, wide or full screen
+- **Profile & settings** page (`/profile`): name, email, password, agent token, log out everywhere, and per-browser preferences: theme, page width, date & time format (browser default, 24-hour, 12-hour am/pm, ISO), quick access bar, sound
+- Themes: system, light, dark, one dark, dracula, tokyo night, nord, gruvbox dark, catppuccin mocha, solarized light, github light, catppuccin latte, rose pine dawn; page width normal, wide or full screen
+- **Snippets**: tick *snippet* on a template, then type `/snippet` in any spec to pick one or more and insert their blocks (and files) at the cursor
+- A chime when an agent asks you something (any open specdrop tab, also in the background; off on the profile page); answer by typing or **dictate**
+- Phones: a two-line header (crumbs, search, account; then the quick access bar and page actions); swipe left/right in the image viewer
+- Archive and **run again** ask for confirmation first
 - Admins add users and see a stats dashboard, including disk used by uploads and by spec/output content, total and per user
 
 ## Run
@@ -109,14 +114,14 @@ Public (anyone with the task id):
 
 `GET /healthz`: `{ok, free}` (DB answers, free bytes on `DATA_DIR`), `503` when low on disk. The Docker `HEALTHCHECK` uses it; point Coolify's health check or an uptime monitor at it too.
 
-Agent token (`authorization: Bearer <token>`, own data only; made in the account menu, `POST /api/token` → `{token}` shown once, a new one replaces the old, `DELETE /api/token`, log out everywhere and a password change revoke it), on two routes only:
+Agent token (`authorization: Bearer <token>`, own data only; made on the profile page, `POST /api/token` → `{token}` shown once, a new one replaces the old, `DELETE /api/token`, log out everywhere and a password change revoke it), on two routes only:
 
 | | |
 |---|---|
 | `GET /api/projects` | your projects `[{id, title, description, archived, tasks, updated_at}]`, last updated first |
 | `POST /api/projects/:id/tasks` | `{title, text}` (Markdown) → new draft task → `{id, url}` |
 
-Signed in (cookie, own data only): `POST /api/logout`, `POST /api/logout-all` (ends every session of your account and its agent token), `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id` (`PUT {archived: true}` archives, `{agent_context}` sets the project context), `GET /api/projects/:id/stats`, `POST /api/tasks/:id/runs/:run/items/:item/answer` (`{text}`, answers a question), `POST /api/projects/:id/tasks` (`{template: id}` to copy one, else `{title, text}`), `GET/POST /api/templates`, `PUT/DELETE /api/tasks/:id` (`status`: `draft | ready | in_progress | done | failed | archived`), `GET /api/search?q=`.
+Signed in (cookie, own data only): `POST /api/logout`, `POST /api/logout-all` (ends every session of your account and its agent token), `GET/POST /api/projects`, `GET/PUT/DELETE /api/projects/:id` (`PUT {archived: true}` archives, `{agent_context}` sets the project context), `GET /api/projects/:id/stats`, `POST /api/tasks/:id/runs/:run/items/:item/answer` (`{text}`, answers a question), `POST /api/projects/:id/tasks` (`{template: id}` to copy one, else `{title, text}`), `GET/POST /api/templates` (each with `snippet: 0|1`), `PUT/DELETE /api/tasks/:id` (`status`: `draft | ready | in_progress | done | failed | archived`; `{snippet: true|false}` on a template), `POST /api/tasks/:id/snippets` (`{ids}` of up to 20 of your snippet templates → `{blocks}` to insert, their files copied into this task), `GET /api/search?q=`.
 
 Admin: `GET/POST /api/users` (`{email, password, admin, first_name, last_name}`), `PATCH/DELETE /api/users/:id`, `GET /api/admin/stats`. Everyone can `PATCH /api/users/<own id>` with `{password, email, first_name, last_name}`.
 

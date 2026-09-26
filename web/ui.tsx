@@ -64,6 +64,7 @@ export type Pic = { url: string; caption: string }
 export function Lightbox({ pics, start, onClose }: { pics: Pic[]; start: number; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [i, setI] = useState(start)
+  const touch = useRef<{ x: number; y: number } | null>(null)
   useEffect(() => { ref.current?.showModal() }, [])
   useEffect(() => { ref.current?.querySelector('.lb-strip .on')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [i])
   const go = (d: number) => setI((i + d + pics.length) % pics.length)
@@ -79,7 +80,15 @@ export function Lightbox({ pics, start, onClose }: { pics: Pic[]; start: number;
         <a href={pic.url} target="_blank" rel="noopener noreferrer">open ↗</a>
         <button aria-label="Close" onClick={onClose}>✕</button>
       </header>
-      <div className="lb-stage">
+      {/* phones: swipe left / right; two fingers are a pinch zoom, not a swipe */}
+      <div className="lb-stage"
+        onTouchStart={(e) => { const t = e.touches[0]; touch.current = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null }}
+        onTouchEnd={(e) => {
+          const from = touch.current, t = e.changedTouches[0]
+          touch.current = null
+          const dx = from ? t.clientX - from.x : 0
+          if (many && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(t.clientY - from!.y)) go(dx < 0 ? 1 : -1)
+        }}>
         {many && <button className="lb-nav" aria-label="Previous" onClick={() => go(-1)}>‹</button>}
         <img src={pic.url} alt={pic.caption} />
         {many && <button className="lb-nav" aria-label="Next" onClick={() => go(1)}>›</button>}
@@ -107,9 +116,12 @@ export function useLightbox(selector: string) {
   return [onClick, open && <Lightbox {...open} onClose={() => setOpen(null)} />] as const
 }
 
+export const TASK_ARCHIVE = 'It leaves the project’s list (turn on “archived” to see it) and its spec locks. Runs, files and links are kept.'
+
 // In-page confirm: window.confirm() is silently suppressed in some embedded browsers (returns false, no dialog).
-export function ConfirmDialog({ title, body, action, onConfirm, onClose }: {
-  title: string; body: string; action: string; onConfirm: () => Promise<void>; onClose: () => void
+// plain: nothing is lost (archive, run again), so no red
+export function ConfirmDialog({ title, body, action, plain, onConfirm, onClose }: {
+  title: string; body: string; action: string; plain?: boolean; onConfirm: () => Promise<void> | void; onClose: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [busy, setBusy] = useState(false)
@@ -122,12 +134,12 @@ export function ConfirmDialog({ title, body, action, onConfirm, onClose }: {
   return (
     <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); if (!busy) onClose() }}
       onClick={(e) => { if (e.target === ref.current && !busy) onClose() }}>
-      <p className="confirm-title">{title}</p>
+      <p className={plain ? 'confirm-title plain' : 'confirm-title'}>{title}</p>
       <p className="confirm-body">{body}</p>
       {error && <p className="error">{error}</p>}
       <div className="confirm-actions">
         <button autoFocus disabled={busy} onClick={onClose}>cancel</button>
-        <button className="danger" disabled={busy} onClick={confirm}>{busy ? 'working…' : action}</button>
+        <button className={plain ? 'primary' : 'danger'} disabled={busy} onClick={confirm}>{busy ? 'working…' : action}</button>
       </div>
     </dialog>
   )
@@ -155,80 +167,79 @@ export function Popover({ label, title, className = '', onToggle, children }: {
   )
 }
 
-export function PasswordDialog({ userId, title, onClose }: { userId: string; title: string; onClose: () => void }) {
+export function Modal({ onClose, children, className = 'confirm', label }: { onClose: () => void; children: ReactNode; className?: string; label?: string }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const [password, setPassword] = useState('')
+  useEffect(() => { ref.current?.showModal() }, [])
+  return <dialog ref={ref} className={className} aria-label={label} onCancel={(e) => { e.preventDefault(); onClose() }}>{children}</dialog>
+}
+
+// PATCH /api/users/:id with a form's fields
+function useUserPatch(userId: string, done: () => void) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => { ref.current?.showModal() }, [])
-  const submit = async (e: { preventDefault(): void }) => {
+  const submit = (body: object) => async (e: { preventDefault(): void }) => {
     e.preventDefault()
     setBusy(true)
-    try { await api(`/api/users/${userId}`, { method: 'PATCH', body: { password } }); onClose() } catch (err) { setError((err as Error).message); setBusy(false) }
+    try { await api(`/api/users/${userId}`, { method: 'PATCH', body }); setError(''); done() } catch (err) { setError((err as Error).message) }
+    setBusy(false)
   }
+  return { submit, busy, error }
+}
+
+const FormEnd = ({ error, busy, onCancel }: { error: string; busy: boolean; onCancel?: () => void }) => <>
+  {error && <p className="error">{error}</p>}
+  <div className="confirm-actions">
+    {onCancel && <button type="button" onClick={onCancel}>cancel</button>}
+    <button className="primary" disabled={busy}>{busy ? 'saving…' : 'save'}</button>
+  </div>
+</>
+
+// yourself on /profile, anyone (as an admin) from /admin
+export function PasswordForm({ userId, title, onDone, onCancel }: { userId: string; title?: string; onDone: () => void; onCancel?: () => void }) {
+  const [password, setPassword] = useState('')
+  const { submit, busy, error } = useUserPatch(userId, () => { setPassword(''); onDone() })
   return (
-    <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); onClose() }}>
-      <form onSubmit={submit}>
-        <p className="confirm-title plain">{title}</p>
-        <input className="field" type="password" autoFocus minLength={8} required placeholder="new password (8+ chars)"
-          autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        {error && <p className="error">{error}</p>}
-        <div className="confirm-actions">
-          <button type="button" onClick={onClose}>cancel</button>
-          <button className="primary" disabled={busy}>{busy ? 'saving…' : 'save'}</button>
-        </div>
-      </form>
-    </dialog>
+    <form onSubmit={submit({ password })}>
+      {title && <p className="confirm-title plain">{title}</p>}
+      <input className="field" type="password" autoFocus={!!onCancel} minLength={8} required placeholder="new password (8+ chars)" aria-label="new password"
+        autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+      <FormEnd error={error} busy={busy} onCancel={onCancel} />
+    </form>
   )
 }
+export const PasswordDialog = ({ userId, title, onClose }: { userId: string; title: string; onClose: () => void }) =>
+  <Modal onClose={onClose}><PasswordForm userId={userId} title={title} onDone={onClose} onCancel={onClose} /></Modal>
 
 export type Profile = { id: string; email: string; first_name?: string; last_name?: string }
 export const fullName = (u: Omit<Profile, 'id'>) => [u.first_name, u.last_name].filter(Boolean).join(' ')
 
-// Name + email of a user: yourself from the account menu, anyone from /admin.
-export function ProfileDialog({ user, title, onSaved, onClose }: { user: Profile; title: string; onSaved: () => void; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null)
+// Name + email of a user: yourself on /profile, anyone from /admin.
+export function ProfileForm({ user, title, onSaved, onCancel }: { user: Profile; title?: string; onSaved: () => void; onCancel?: () => void }) {
   const [form, setForm] = useState({ first_name: user.first_name ?? '', last_name: user.last_name ?? '', email: user.email })
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  useEffect(() => { ref.current?.showModal() }, [])
-  const submit = async (e: { preventDefault(): void }) => {
-    e.preventDefault()
-    setBusy(true)
-    try { await api(`/api/users/${user.id}`, { method: 'PATCH', body: form }); onSaved(); onClose() } catch (err) { setError((err as Error).message); setBusy(false) }
-  }
+  const { submit, busy, error } = useUserPatch(user.id, onSaved)
   const field = (key: keyof typeof form, placeholder: string, autoComplete: string) => (
     <input className="field" placeholder={placeholder} aria-label={placeholder} autoComplete={autoComplete} maxLength={key === 'email' ? undefined : 100}
       required={key === 'email'} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
   )
   return (
-    <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); onClose() }}>
-      <form onSubmit={submit}>
-        <p className="confirm-title plain">{title}</p>
-        {field('first_name', 'first name', 'given-name')}
-        {field('last_name', 'last name', 'family-name')}
-        {field('email', 'email', 'email')}
-        {error && <p className="error">{error}</p>}
-        <div className="confirm-actions">
-          <button type="button" onClick={onClose}>cancel</button>
-          <button className="primary" disabled={busy}>{busy ? 'saving…' : 'save'}</button>
-        </div>
-      </form>
-    </dialog>
+    <form onSubmit={submit(form)}>
+      {title && <p className="confirm-title plain">{title}</p>}
+      {field('first_name', 'first name', 'given-name')}
+      {field('last_name', 'last name', 'family-name')}
+      {field('email', 'email', 'email')}
+      <FormEnd error={error} busy={busy} onCancel={onCancel} />
+    </form>
   )
 }
+export const ProfileDialog = ({ user, title, onSaved, onClose }: { user: Profile; title: string; onSaved: () => void; onClose: () => void }) =>
+  <Modal onClose={onClose}><ProfileForm user={user} title={title} onSaved={() => { onSaved(); onClose() }} onCancel={onClose} /></Modal>
 
-// Agent token: lets an agent list your projects and add tasks to them without a task link. Shown once.
-export function TokenDialog({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const [has, setHas] = useState<boolean | null>(null)
+// Agent token (on /profile): lets an agent list your projects and add tasks to them without a task link. Shown once.
+export function TokenPanel({ has: hadToken }: { has: boolean }) {
+  const [has, setHas] = useState(hadToken)
   const [token, setToken] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    ref.current?.showModal()
-    api<{ user: { token?: number } | null }>('/api/me').then((r) => setHas(!!r.user?.token), (e) => { setHas(false); setError((e as Error).message) })
-  }, [])
   // one request at a time: two quick POSTs could leave the replaced token on screen
   const act = (method: 'POST' | 'DELETE') => {
     setBusy(true)
@@ -237,23 +248,19 @@ export function TokenDialog({ onClose }: { onClose: () => void }) {
       .finally(() => setBusy(false))
   }
   const line = `export SPECDROP_TOKEN=${token}`
-  return (
-    <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); onClose() }}>
-      <p className="confirm-title plain">agent token</p>
-      <p className="confirm-body">Lets your agent list your projects and add tasks to them (“add a specdrop task: …”) without a task link.
-        It can’t read or change anything else. Log out everywhere or a password change also revokes it.</p>
-      {token ? <>
-        <p className="hint">Shown once. Put it in your shell profile (<code>~/.zshrc</code>) or a gitignored <code>.env</code> of the project:</p>
-        <pre>{line}</pre>
-      </> : has !== null && <p className="hint">{has ? 'You have a token. A new one replaces it.' : 'No token yet.'}</p>}
-      {error && <p className="error">{error}</p>}
-      <div className="confirm-actions">
-        {has && !token && <button className="danger" disabled={busy} onClick={() => act('DELETE')}>revoke</button>}
-        <button onClick={onClose}>close</button>
-        {token ? <CopyButton label="copy" text={line} primary /> : <button className="primary" disabled={has === null || busy} onClick={() => act('POST')}>{has ? 'new token' : 'create token'}</button>}
-      </div>
-    </dialog>
-  )
+  return <>
+    <p className="hint">Lets your agent list your projects and add tasks to them (“add a specdrop task: …”) without a task link.
+      It can’t read or change anything else. Log out everywhere or a password change also revokes it.</p>
+    {token ? <>
+      <p className="hint">Shown once. Put it in your shell profile (<code>~/.zshrc</code>) or a gitignored <code>.env</code> of the project:</p>
+      <pre>{line}</pre>
+    </> : <p className="hint">{has ? 'You have a token. A new one replaces it.' : 'No token yet.'}</p>}
+    {error && <p className="error">{error}</p>}
+    <div className="row-actions">
+      {token ? <CopyButton label="copy" text={line} primary /> : <button className="primary" disabled={busy} onClick={() => act('POST')}>{has ? 'new token' : 'create token'}</button>}
+      {has && !token && <button disabled={busy} onClick={() => act('DELETE')}>revoke</button>}
+    </div>
+  </>
 }
 
 // Debounced PUT of partial fields; failed saves are kept and retried with the next change.
@@ -291,7 +298,8 @@ export const SaveState = ({ state }: { state: 'saved' | 'saving' | 'error' }) =>
 // ponytail: stored per browser (localStorage), not on the account; move to the users table if it should follow you across devices
 export const THEMES = {
   system: '', light: 'light', dark: 'dark',
-  'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'solarized-light': 'light', 'github-light': 'light',
+  'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark', 'catppuccin-mocha': 'dark',
+  'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light',
 } as const
 export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'
@@ -328,3 +336,66 @@ export function getQuick() { try { return localStorage.getItem(QUICK) !== 'off' 
 export function setQuick(on: boolean) { try { localStorage.setItem(QUICK, on ? 'on' : 'off') } catch {} }
 const onTheme = (cb: () => void) => { addEventListener('themechange', cb); return () => removeEventListener('themechange', cb) }
 export const useColorScheme = () => useSyncExternalStore(onTheme, () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'))
+
+// Chime when an agent asks you something (Web Audio, no file to ship), per browser; on by default.
+// Browsers keep audio muted until the page got a click or key press: primeAudio() runs on the first one (main.tsx).
+const SOUND = 'specdrop:sound'
+export function getSound() { try { return localStorage.getItem(SOUND) !== 'off' } catch { return true } }
+export function setSound(on: boolean) { try { localStorage.setItem(SOUND, on ? 'on' : 'off') } catch {} }
+let audio: AudioContext | undefined
+export function primeAudio() {
+  try { audio ??= new AudioContext(); void audio.resume() } catch {}
+  return audio
+}
+export function chime(force = false) {
+  const a = (force || getSound()) && primeAudio()
+  if (!a) return
+  const t = a.currentTime
+  ;[660, 990].forEach((hz, i) => {
+    const o = a.createOscillator(), g = a.createGain(), at = t + i * 0.16
+    o.frequency.value = hz
+    g.gain.setValueAtTime(0.0001, at)
+    g.gain.exponentialRampToValueAtTime(0.25, at + 0.02)
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.35)
+    o.connect(g).connect(a.destination)
+    o.start(at)
+    o.stop(at + 0.4)
+  })
+}
+
+export const LANG = 'specdrop:lang' // dictation language (editor ⚙), also used to answer by voice
+export const SPEECH_ERRORS: Record<string, string> = {
+  'not-allowed': 'microphone access was blocked: allow it from the address bar',
+  'service-not-allowed': 'speech recognition is turned off in this browser (Safari: turn on Siri & Dictation in System Settings)',
+  'audio-capture': 'no microphone found',
+  'no-speech': 'heard nothing yet: wrong microphone or language? see ⚙',
+  network: "this browser can't reach a speech service (Chrome, Edge and Safari can; Brave, Arc and in-app browsers often can't)",
+  'language-not-supported': "speech in this language isn't supported here: pick another under ⚙",
+}
+// Speech → text with the browser's recognition (Chrome, Edge, Safari), in the dictation language picked in the editor (⚙).
+// null where the browser has none (Firefox). The editor's own dictation (editor.tsx) adds a mic picker and restarts.
+export function useVoice(onText: (text: string) => void) {
+  const rec = useRef<any>(null)
+  const [on, setOn] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => () => { if (rec.current) { rec.current.onend = null; rec.current.abort() } }, [])
+  const Recognition = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
+  if (!Recognition) return null
+  const toggle = () => {
+    if (rec.current) return rec.current.stop() // words still being recognized arrive before onend
+    const r = new Recognition()
+    let lang = ''
+    try { lang = localStorage.getItem(LANG) ?? '' } catch {}
+    Object.assign(r, { lang: lang || navigator.language, continuous: true, interimResults: false })
+    r.onresult = (e: any) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) onText(e.results[i][0].transcript.trim())
+    }
+    r.onerror = (e: any) => { if (e.error !== 'aborted') setError(SPEECH_ERRORS[e.error] ?? `voice input failed: ${e.error}`) }
+    r.onend = () => { rec.current = null; setOn(false) }
+    rec.current = r
+    setError('')
+    setOn(true)
+    try { r.start() } catch (e) { rec.current = null; setOn(false); setError(`voice input failed: ${(e as Error).message}`) }
+  }
+  return { on, error, toggle }
+}

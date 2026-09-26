@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aiPrompt, api, copy, createTask, fmtDate, taskLink, toast, upload } from './api.ts'
+import { aiPrompt, api, copy, createTask, fmtDate, fmtTime, getDateFormat, setDateFormat, taskLink, toast, upload } from './api.ts'
 
 const res = (data: unknown, status = 200, statusText = 'OK') =>
   ({ ok: status < 400, status, statusText, json: async () => { if (data === undefined) throw new Error('no json'); return data } })
@@ -100,7 +100,19 @@ describe('helpers', () => {
     vi.useRealTimers()
   })
 
-  it('formats dates', () => {
-    expect(fmtDate('2026-01-02T03:04:00Z')).toMatch(/2026/)
+  it('formats dates and times as picked on /profile', () => {
+    const at = new Date(2026, 0, 2, 15, 4, 5).toISOString() // local time
+    expect(getDateFormat()).toBe('auto')
+    expect(fmtDate(at)).toMatch(/2026/)
+    expect(fmtDate(at, '24h')).toMatch(/15:04/)
+    expect(fmtDate(at, '12h')).toMatch(/3:04\s?PM/i)
+    expect(fmtTime(at, '24h')).toMatch(/^15:04:05/)
+    setDateFormat('iso')
+    expect(getDateFormat()).toBe('iso')
+    expect(fmtDate(at)).toBe('2026-01-02 15:04')
+    expect(fmtTime(at)).toBe('15:04:05')
+    localStorage.setItem('specdrop:datefmt', 'toString')
+    expect(getDateFormat()).toBe('auto')
+    localStorage.clear()
   })
 })

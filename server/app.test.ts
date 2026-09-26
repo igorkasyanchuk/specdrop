@@ -221,6 +221,54 @@ test('templates: create, list, copy into a task with files', async () => {
   expect((await j('POST', `/api/projects/${bobProject}/tasks`, { cookie: bob, body: { template: tplId } })).status).toBe(404)
 })
 
+test('snippets: templates flagged as snippets hand their blocks and files to a task or template', async () => {
+  const snip = (await j('POST', '/api/templates', { cookie: root })).body.id
+  const into = (await j('POST', '/api/templates', { cookie: root })).body.id // any of your tasks or templates; one without side effects here
+  const up = (await j('POST', `/api/tasks/${snip}/files`, { cookie: root, body: form('shot.png', 10, 'image/png') })).body
+  const mention = { type: 'mention', props: { id: taskId, title: 'T' } }
+  const input = [
+    { id: 'b1', type: 'image', props: { url: up.url }, children: [{ id: 'b2', type: 'paragraph', content: [mention] }] },
+    { id: 'b3', type: 'paragraph', content: 'plain', children: [] },
+  ]
+  await j('PUT', `/api/tasks/${snip}`, { cookie: root, body: { title: 'Checklist', input } })
+  const insert = (ids: unknown, target = into, cookie = root) => j('POST', `/api/tasks/${target}/snippets`, { cookie, body: { ids } })
+  expect((await insert([snip])).status).toBe(404) // not flagged yet
+  expect((await j('PUT', `/api/tasks/${snip}`, { cookie: root, body: { snippet: 1 } })).body.error).toBe('snippet must be true or false')
+  expect((await j('PUT', `/api/tasks/${snip}`, { cookie: root, body: { snippet: true } })).status).toBe(200)
+  expect((await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { snippet: true } })).body.error).toBe('Only templates can be snippets')
+  const listed = (await j('GET', '/api/templates', { cookie: root })).body
+  expect(listed.find((t: any) => t.id === snip).snippet).toBe(1)
+  expect(listed.find((t: any) => t.id === tplId).snippet).toBe(0)
+
+  const r = await insert([snip, snip])
+  expect(r.status).toBe(200)
+  const url = up.url.replace(snip, into)
+  // ids dropped at every level (the editor makes new ones), children always an array, mentions keep their task id
+  const once = [
+    { type: 'image', props: { url }, children: [{ type: 'paragraph', content: [mention], children: [] }] },
+    { type: 'paragraph', content: 'plain', children: [] },
+  ]
+  expect(r.body.blocks).toEqual([...once, ...once])
+  expect(await (await call('GET', url)).text()).toBe('x'.repeat(10)) // the file came along
+  expect((await insert([snip], snip)).body.blocks[0].props.url).toBe(up.url) // into itself: already there
+
+  for (const ids of [undefined, [], 'x', Array(21).fill(snip)]) expect((await insert(ids)).status).toBe(400)
+  expect((await insert(['nope'])).status).toBe(404)
+  expect((await insert([tplId])).status).toBe(404) // a template, but not a snippet
+  expect((await insert([snip], taskId, bob)).status).toBe(404) // not bob's task
+  expect((await insert([snip], taskId, '')).status).toBe(401)
+  const bobTpl = (await j('POST', '/api/templates', { cookie: bob })).body.id
+  expect((await insert([snip], bobTpl, bob)).status).toBe(404) // not bob's snippet
+  expect((await j('PUT', `/api/tasks/${bobTpl}`, { cookie: bob, body: { snippet: true } })).status).toBe(200)
+  expect((await insert([bobTpl])).status).toBe(404)
+
+  // the task's storage quota counts the copied files
+  await j('POST', `/api/tasks/${snip}/files`, { cookie: root, body: form('a.bin', 1000) })
+  for (const name of ['b.bin', 'c.bin']) await j('POST', `/api/tasks/${into}/files`, { cookie: root, body: form(name, 1000) })
+  expect((await insert([snip])).body).toEqual({ error: 'Task storage quota exceeded' })
+  for (const [id, cookie] of [[snip, root], [into, root], [bobTpl, bob]]) await j('DELETE', `/api/tasks/${id}`, { cookie })
+})
+
 test('public task view: owner flag, templates hidden', async () => {
   const anon = await j('GET', `/api/tasks/${taskId}`)
   expect(anon.body).toMatchObject({ owner: false, project: null, runs: [] })
@@ -638,6 +686,7 @@ test('skill, install script, unknown routes, SPA fallback', async () => {
       expect(await j('GET', url, { headers: { host } })).toEqual({ status: 400, body: { error: 'Bad host' } })
 
   expect(await j('GET', '/api/nope')).toEqual({ status: 404, body: { error: 'Not found' } })
+  expect((await call('GET', '/profile')).status).toBe(200)
   expect((await j('DELETE', '/api/projects')).status).toBe(404)
 
   const p = (await j('POST', '/api/projects', { cookie: root, body: {} })).body.id

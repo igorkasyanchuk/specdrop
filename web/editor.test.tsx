@@ -127,6 +127,78 @@ describe('InputEditor', () => {
     await click(button('Cancel'))
     expect(doc().some((b) => b.type === 'sketch')).toBe(true)
   })
+
+  describe('/snippet', () => {
+    const snippetBlocks = [{ type: 'paragraph', content: 'from snippet', children: [] }, { type: 'heading', content: 'second', children: [] }]
+    const mockApi = (post: () => Response = () => Response.json({ blocks: snippetBlocks })) => vi.spyOn(globalThis, 'fetch').mockImplementation(async (u) =>
+      String(u) === '/api/templates'
+        ? Response.json([{ id: 's1', title: 'Checklist', snippet: 1 }, { id: 'n1', title: 'Plain template', snippet: 0 }, { id: 's2', title: '', snippet: 1 }])
+        : post())
+    const text = (b: any) => b.content.map((c: any) => c.text).join('')
+    const openPicker = async (container: Element) => {
+      await typeChar(container, '/')
+      await click(screen.getByText('Snippet'))
+      await act(async () => {})
+      return document.querySelector('dialog.snippets') as HTMLDialogElement
+    }
+
+    test('picks snippet templates and inserts their blocks after the line, in list order', async () => {
+      const fetch = mockApi()
+      const { container, doc } = await setup([{ id: 'p', type: 'paragraph', content: 'x' }])
+      const dlg = await openPicker(container)
+      expect(dlg.open).toBe(true)
+      expect(screen.queryByText('Plain template')).toBeNull() // only templates marked as snippets
+      expect((button('insert') as HTMLButtonElement).disabled).toBe(true)
+      fireEvent.click(screen.getByLabelText('Untitled template'))
+      fireEvent.click(screen.getByLabelText('Checklist'))
+      await click(button('insert 2'))
+      const [url, init] = fetch.mock.calls.at(-1)!
+      expect(url).toBe('/api/tasks/t1/snippets')
+      expect(JSON.parse(String(init!.body))).toEqual({ ids: ['s1', 's2'] })
+      expect(document.querySelector('dialog.snippets')).toBeNull()
+      expect(doc().map((b) => [b.type, text(b)]).slice(0, 3)).toEqual([['paragraph', 'x'], ['paragraph', 'from snippet'], ['heading', 'second']])
+    })
+
+    test('an empty line is replaced; unticking, errors and cancel', async () => {
+      mockApi(() => Response.json({ error: 'Snippet not found' }, { status: 404 }))
+      const { container, doc } = await setup([{ id: 'p', type: 'paragraph', content: [] }])
+      await openPicker(container)
+      fireEvent.click(screen.getByLabelText('Checklist'))
+      fireEvent.click(screen.getByLabelText('Checklist'))
+      expect((button('insert') as HTMLButtonElement).disabled).toBe(true)
+      fireEvent.click(screen.getByLabelText('Checklist'))
+      await click(button('insert'))
+      screen.getByText('Snippet not found')
+      await click(button('cancel'))
+      expect(document.querySelector('dialog.snippets')).toBeNull()
+
+      vi.mocked(fetch).mockRestore()
+      mockApi()
+      await openPicker(container)
+      fireEvent.click(screen.getByLabelText('Checklist'))
+      await click(button('insert'))
+      expect(doc().map((b) => text(b)).slice(0, 2)).toEqual(['from snippet', 'second'])
+    })
+
+    test('no snippets yet: says how to make one; Esc closes; an empty snippet inserts nothing', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json([]))
+      const { container, unmount } = await setup([{ id: 'p', type: 'paragraph', content: 'x' }])
+      const dlg = await openPicker(container)
+      screen.getByText(/No snippets yet/)
+      fireEvent(dlg, new Event('cancel', { cancelable: true }))
+      expect(document.querySelector('dialog.snippets')).toBeNull()
+      unmount()
+
+      vi.mocked(fetch).mockRestore()
+      mockApi(() => Response.json({ blocks: [] }))
+      const { container: c2, onChange } = await setup([{ id: 'q', type: 'paragraph', content: 'y' }])
+      await openPicker(c2)
+      fireEvent.click(screen.getByLabelText('Checklist'))
+      const edits = onChange.mock.calls.length
+      await click(button('insert'))
+      expect(onChange.mock.calls.length).toBe(edits)
+    })
+  })
 })
 
 // jsdom has no DataTransfer; the handlers only read files, types and getData.

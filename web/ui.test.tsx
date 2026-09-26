@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, TokenDialog, applyTheme, fullName, getTheme, getWidth, setTheme, setWidth, useAutosave, useColorScheme } from './ui.tsx'
+import { useState } from 'react'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Lightbox, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, TokenPanel, applyTheme, chime, getSound, primeAudio, setSound, useVoice, fullName, getTheme, getWidth, setTheme, setWidth, useAutosave, useColorScheme } from './ui.tsx'
 
 const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
 
@@ -167,6 +168,12 @@ describe('ConfirmDialog', () => {
     screen.getByText('denied')
     expect(onClose).not.toHaveBeenCalled()
     expect((screen.getByText('do it') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('plain: a primary button and no warning mark for things nothing is lost by', () => {
+    render(<ConfirmDialog plain title="archive?" body="B" action="archive" onConfirm={() => {}} onClose={() => {}} />)
+    expect(screen.getByText('archive').className).toBe('primary')
+    expect(screen.getByText('archive?').className).toBe('confirm-title plain')
   })
 
   it('ignores Esc and backdrop while busy', async () => {
@@ -353,18 +360,14 @@ describe('useAutosave', () => {
   })
 })
 
-describe('TokenDialog', () => {
-  const setup = async (fetch: (url: string, init?: RequestInit) => Promise<unknown>) => {
+describe('TokenPanel', () => {
+  const setup = async (has: boolean, fetch: (url: string, init?: RequestInit) => Promise<unknown>) => {
     vi.stubGlobal('fetch', vi.fn(fetch))
-    const onClose = vi.fn()
-    const r = render(<TokenDialog onClose={onClose} />)
-    await act(async () => {})
-    return { ...r, onClose, dialog: r.container.querySelector('dialog')! }
+    return render(<TokenPanel has={has} />)
   }
 
   it('creates a token and shows it once, ready to paste', async () => {
-    const { dialog } = await setup(async (url, init) => url === '/api/me' ? res({ user: { token: 0 } }) : res(init?.method === 'POST' ? { token: 'sd_abc' } : {}))
-    expect(dialog.open).toBe(true)
+    await setup(false, async (_, init) => res(init?.method === 'POST' ? { token: 'sd_abc' } : {}))
     screen.getByText('No token yet.')
     expect(screen.queryByText('revoke')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByText('create token')) })
@@ -374,9 +377,8 @@ describe('TokenDialog', () => {
     expect(screen.queryByText('new token')).toBeNull()
   })
 
-  it('replaces or revokes an existing token; errors show; close and Esc close', async () => {
-    const { onClose, dialog } = await setup(async (url, init) => url === '/api/me' ? res({ user: { token: 1 } })
-      : init?.method === 'DELETE' ? res({ ok: true }) : res({ error: 'nope' }, 500))
+  it('replaces or revokes an existing token; errors show', async () => {
+    await setup(true, async (_, init) => init?.method === 'DELETE' ? res({ ok: true }) : res({ error: 'nope' }, 500))
     screen.getByText('You have a token. A new one replaces it.')
     await act(async () => { fireEvent.click(screen.getByText('new token')) })
     screen.getByText('nope')
@@ -384,23 +386,118 @@ describe('TokenDialog', () => {
     expect(fetch).toHaveBeenCalledWith('/api/token', expect.objectContaining({ method: 'DELETE' }))
     screen.getByText('No token yet.')
     expect(screen.queryByText('nope')).toBeNull()
-    fireEvent.click(screen.getByText('close'))
-    fireEvent(dialog, new Event('cancel', { cancelable: true }))
-    expect(onClose).toHaveBeenCalledTimes(2)
-  })
-
-  it('a failed /api/me shows the error and still allows a new token', async () => {
-    await setup(async () => res({ error: 'offline' }, 500))
-    screen.getByText('offline')
-    screen.getByText('No token yet.')
   })
 
   it('one request at a time', async () => {
     let done = (_: unknown) => {}
-    await setup((url) => url === '/api/me' ? Promise.resolve(res({ user: { token: 0 } })) : new Promise((r) => { done = r }))
+    await setup(false, () => new Promise((r) => { done = r }))
     fireEvent.click(screen.getByText('create token'))
     expect((screen.getByText('create token') as HTMLButtonElement).disabled).toBe(true)
     await act(async () => { done(res({ token: 'sd_x' })) })
     screen.getByText('export SPECDROP_TOKEN=sd_x')
+  })
+})
+
+describe('Lightbox', () => {
+  const pics = [{ url: '/a.png', caption: 'A' }, { url: '/b.png', caption: 'B' }, { url: '/c.png', caption: 'C' }]
+  const swipe = (el: Element, from: [number, number], to: [number, number], fingers = 1) => {
+    fireEvent.touchStart(el, { touches: Array.from({ length: fingers }, () => ({ clientX: from[0], clientY: from[1] })) })
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: to[0], clientY: to[1] }] })
+  }
+  const shown = () => document.querySelector('.lb-stage img')!.getAttribute('src')
+
+  it('phones swipe left for the next image, right for the previous; short, vertical and pinch moves do nothing', () => {
+    render(<Lightbox pics={pics} start={0} onClose={() => {}} />)
+    const stage = document.querySelector('.lb-stage')!
+    swipe(stage, [300, 200], [100, 210])
+    expect(shown()).toBe('/b.png')
+    swipe(stage, [100, 200], [300, 190])
+    expect(shown()).toBe('/a.png')
+    swipe(stage, [100, 200], [300, 200])
+    expect(shown()).toBe('/c.png') // wraps around
+    swipe(stage, [300, 200], [280, 200]) // too short
+    swipe(stage, [300, 100], [240, 400]) // mostly vertical: scrolling, not a swipe
+    swipe(stage, [300, 200], [100, 200], 2) // pinch zoom
+    expect(shown()).toBe('/c.png')
+    fireEvent.touchEnd(stage, { changedTouches: [{ clientX: 0, clientY: 0 }] }) // no start
+    expect(shown()).toBe('/c.png')
+  })
+
+  it('a single image ignores swipes', () => {
+    render(<Lightbox pics={pics.slice(0, 1)} start={0} onClose={() => {}} />)
+    swipe(document.querySelector('.lb-stage')!, [300, 200], [100, 200])
+    expect(shown()).toBe('/a.png')
+  })
+})
+
+describe('sound', () => {
+  it('chime plays two notes unless muted; force plays anyway; no audio support is fine', () => {
+    const tones = vi.fn()
+    vi.stubGlobal('AudioContext', class {
+      currentTime = 0
+      destination = {}
+      resume = async () => {}
+      createOscillator() { tones(); return { frequency: {}, connect: (g: any) => g, start() {}, stop() {} } }
+      createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (d: any) => d } }
+    })
+    expect(getSound()).toBe(true)
+    chime()
+    expect(tones).toHaveBeenCalledTimes(2)
+    setSound(false)
+    expect(getSound()).toBe(false)
+    chime()
+    expect(tones).toHaveBeenCalledTimes(2)
+    chime(true) // the ▶ play button on /profile
+    expect(tones).toHaveBeenCalledTimes(4)
+    expect(primeAudio()).toBeDefined()
+    localStorage.clear()
+  })
+})
+
+describe('useVoice', () => {
+  let rec: any
+  const Probe = () => {
+    const [text, setText] = useState('')
+    const voice = useVoice((w) => setText((t) => `${t}[${w}]`))
+    if (!voice) return <p>no voice</p>
+    return <><button onClick={voice.toggle}>{voice.on ? 'stop' : 'talk'}</button><p>{text}</p><p>{voice.error}</p></>
+  }
+  const results = (resultIndex: number, ...list: [string, boolean][]) =>
+    ({ resultIndex, results: list.map(([t, isFinal]) => Object.assign([{ transcript: t }], { isFinal })) })
+
+  it('is null without speech recognition', () => {
+    render(<Probe />)
+    screen.getByText('no voice')
+  })
+
+  it('adds final phrases, stops on toggle, shows errors, uses the dictation language', () => {
+    localStorage.setItem('specdrop:lang', 'uk-UA')
+    const stop = vi.fn(), abort = vi.fn()
+    vi.stubGlobal('SpeechRecognition', class { start() { rec = this } stop = stop; abort = abort })
+    const { unmount } = render(<Probe />)
+    fireEvent.click(screen.getByText('talk'))
+    expect(rec).toMatchObject({ lang: 'uk-UA', continuous: true, interimResults: false })
+    act(() => rec.onresult(results(0, [' yes please ', true], ['and', false])))
+    screen.getByText('[yes please]')
+    fireEvent.click(screen.getByText('stop'))
+    expect(stop).toHaveBeenCalled()
+    act(() => rec.onerror({ error: 'aborted' }))
+    act(() => rec.onerror({ error: 'not-allowed' }))
+    screen.getByText(/microphone access was blocked/)
+    act(() => rec.onerror({ error: 'odd' }))
+    screen.getByText('voice input failed: odd')
+    act(() => rec.onend())
+    fireEvent.click(screen.getByText('talk'))
+    unmount()
+    expect(abort).toHaveBeenCalled()
+    localStorage.clear()
+  })
+
+  it('a failing start shows why', () => {
+    vi.stubGlobal('webkitSpeechRecognition', class { start() { throw new Error('busy') } stop() {} abort() {} })
+    render(<Probe />)
+    fireEvent.click(screen.getByText('talk'))
+    screen.getByText('voice input failed: busy')
+    screen.getByText('talk')
   })
 })

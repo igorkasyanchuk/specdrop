@@ -1,10 +1,10 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TaskPage } from './task.tsx'
-import { Admin, Docs, Landing, Login, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
+import { Admin, Docs, Landing, Login, ProfilePage, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
-import { ErrorBoundary, ErrorPage, applyTheme } from './ui.tsx'
+import { ErrorBoundary, ErrorPage, applyTheme, primeAudio } from './ui.tsx'
 import { api, toast } from './api.ts'
 import './styles.css'
 
@@ -32,6 +32,7 @@ export function App() {
     if (template) return <TaskPage id={template} template />
     if (p === '/templates') return <Templates />
     if (p === '/admin') return <Admin />
+    if (p === '/profile') return <ProfilePage />
     if (p === '/') return <Projects />
     if (p === '/archived') return <Projects archived />
     return <ErrorPage code={404} />
@@ -48,6 +49,8 @@ const selected = () => {
 const root = document.getElementById('root')
 if (root) {
   applyTheme() // index.html set the theme before paint; this also syncs the theme-color meta, which needs the CSS
+  // lets a later chime play; a touch's pointerdown doesn't count as a user activation, its click does
+  for (const e of ['click', 'keydown']) addEventListener(e, primeAudio, { once: true })
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme())
   // back/forward restores a frozen page (bfcache): reload so lists show what changed meanwhile, e.g. a new draft task
   addEventListener('pageshow', (e) => { if (e.persisted) location.reload() })

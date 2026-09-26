@@ -43,7 +43,7 @@ curl -s $H/api/tasks/$ID/md
 ## 2. Start a run
 
 ```bash
-RUN=$(curl -s -X POST $H/api/tasks/$ID/runs -H 'content-type: application/json' -d '{}' | sed -E 's/.*"id":"([^"]+)".*/\1/')
+RUN=$(curl -s -X POST $H/api/tasks/$ID/runs -H 'content-type: application/json' -d '{}' | jq -er .id)
 ```
 
 This marks the task `in_progress`. Use one run per attempt. You may send `agent` and `model` here already (see Finish).
@@ -65,7 +65,8 @@ During a long silent step, post a `log` item or send a heartbeat: `curl -s -X PA
 ## 3b. Ask the author (instead of stalling)
 
 Blocked on something only the author can decide? Ask on the task instead of in your terminal. The run turns `waiting`,
-the task lights up in the author's quick access bar, and they answer on the task page (often from a phone):
+the task lights up (with a chime) in the author's quick access bar, and they answer on the task page, by typing or
+by voice (often from a phone):
 
 ```bash
 # jq -e: no id (409 item cap, 413, network) stops here instead of polling forever
@@ -98,7 +99,7 @@ Files (screenshots, screen recordings, builds, reports) — multipart upload, be
 curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -F file=@screenshot.png -F caption="Login page"
 ```
 
-Limits (server defaults): JSON bodies up to 1 MB, files up to 10 MB, 100 MB of files per task, 100 runs and 1000 items per task. `413` = too large (split it or upload as a file), `409` = task is full.
+Limits (server defaults): JSON bodies up to 1 MB, files up to 10 MB (videos 50 MB), 100 MB of files per task, 100 runs and 1000 items per task. `413` = too large (split it or upload as a file), `409` = task is full.
 
 Anything you publish or upload elsewhere for the task (an artifact, gist, deployed page, PR, hosted file): post its URL as a `link` item as soon as it exists. The page shows a run's links at the top of its output, above logs and write-ups.
 
@@ -164,7 +165,7 @@ curl -s $H/api/projects -H "authorization: Bearer $SPECDROP_TOKEN"
 # → [{"id","title","description","archived","tasks","updated_at"}], last updated first
 ```
 
-- No token, or `401`: tell the user to make one on `$H` (account menu → **agent token**) and put the
+- No token, or `401`: tell the user to make one on `$H` (account menu → **profile & settings** → agent token, or `$H/profile`) and put the
   `export SPECDROP_TOKEN=…` line it shows in their shell profile or the project's gitignored `.env`. Stop there.
 - Pick the project the user named (match titles loosely). If they named none, or the name matches no project or
   several, **ask the user which one**: list the titles of the projects that are not archived, numbered, and wait

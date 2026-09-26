@@ -51,7 +51,25 @@ export function toast(copied: string, ok = true) {
   toastTimer = setTimeout(() => el.remove(), 2200)
 }
 
-export const fmtDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+// Date/time format (profile → preferences), per browser like the theme: the locale's, forced 24h or 12h (am/pm), or ISO.
+export const DATE_FORMATS = { auto: 'browser default', '24h': '24-hour', '12h': '12-hour (am/pm)', iso: 'ISO' } as const
+export type DateFormat = keyof typeof DATE_FORMATS
+const DATEFMT = 'specdrop:datefmt'
+export function getDateFormat(): DateFormat {
+  try { const f = localStorage.getItem(DATEFMT) ?? ''; return Object.hasOwn(DATE_FORMATS, f) ? (f as DateFormat) : 'auto' } catch { return 'auto' }
+}
+export function setDateFormat(f: DateFormat) { try { localStorage.setItem(DATEFMT, f) } catch {} }
+const hours = (f: DateFormat): Intl.DateTimeFormatOptions => (f === '24h' ? { hourCycle: 'h23' } : f === '12h' ? { hour12: true } : {})
+const pad = (n: number) => String(n).padStart(2, '0')
+const hm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
+export const fmtDate = (iso: string, f = getDateFormat()) => {
+  const d = new Date(iso)
+  return f === 'iso' ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm(d)}` : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', ...hours(f) })
+}
+export const fmtTime = (iso: string, f = getDateFormat()) => {
+  const d = new Date(iso)
+  return f === 'iso' ? `${hm(d)}:${pad(d.getSeconds())}` : d.toLocaleTimeString(undefined, hours(f))
+}
 // "12m 5s", "1h 3m"
 export const duration = (ms: number) => {
   const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60)

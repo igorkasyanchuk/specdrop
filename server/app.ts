@@ -430,7 +430,7 @@ app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
 // ---------- templates ----------
 app.get('/api/templates', auth, (c) => {
   const q = `%${c.req.query('q') ?? ''}%`
-  return c.json(db.prepare(`select id, title, status, created_at, updated_at from tasks
+  return c.json(db.prepare(`select id, title, status, snippet, created_at, updated_at from tasks
     where template = 1 and user_id = ? and title like ? order by created_at desc`).all(me(c).id, q))
 })
 
@@ -470,13 +470,33 @@ app.get('/api/active', auth, (c) => c.json(db.prepare(`select t.id, t.title,
 // ---------- task edits (owner) ----------
 app.put('/api/tasks/:id', auth, async (c) => {
   const t = owned<any>(c, 'tasks', c.req.param('id')!)
-  const body = await json<{ title?: string; input?: unknown[]; status?: string }>(c)
+  const body = await json<{ title?: string; input?: unknown[]; status?: string; snippet?: unknown }>(c)
   if (body.status && !TASK_STATUSES.includes(body.status)) return c.json({ error: 'Bad status' }, 400)
   if (body.input !== undefined && !Array.isArray(body.input)) return c.json({ error: 'input must be an array' }, 400)
+  if (body.snippet != null && !t.template) return c.json({ error: 'Only templates can be snippets' }, 400)
+  if (body.snippet != null && typeof body.snippet !== 'boolean') return c.json({ error: 'snippet must be true or false' }, 400)
   db.prepare(`update tasks set title = coalesce(?, title), input = coalesce(?, input),
-    status = coalesce(?, status), updated_at = ? where id = ?`).run(
-    body.title ?? null, body.input ? JSON.stringify(body.input) : null, body.status ?? null, now(), t.id)
+    status = coalesce(?, status), snippet = coalesce(?, snippet), updated_at = ? where id = ?`).run(
+    body.title ?? null, body.input ? JSON.stringify(body.input) : null, body.status ?? null,
+    body.snippet == null ? null : Number(body.snippet), now(), t.id)
   return c.json({ ok: true })
+})
+
+// /snippet in the editor: blocks of your snippet templates, in the order asked, to insert into this task (or template).
+// Their files are copied into this task's upload dir, like a task made from a template; block ids are dropped (new ones per insert).
+app.post('/api/tasks/:id/snippets', auth, async (c) => {
+  const t = owned<any>(c, 'tasks', c.req.param('id')!)
+  const { ids } = await json<{ ids?: unknown }>(c)
+  if (!Array.isArray(ids) || !ids.length || ids.length > 20) return c.json({ error: 'ids: 1 to 20 snippet ids' }, 400)
+  const snips = ids.map((id) => getTask(String(id)))
+  if (snips.some((s) => !s?.template || !s.snippet || s.user_id !== me(c).id)) return c.json({ error: 'Snippet not found' }, 404)
+  const dirs = [...new Set(snips.map((s) => s!.id))].filter((id) => id !== t.id).map((id) => path.join(UPLOADS, id)).filter((d) => fs.existsSync(d))
+  // ponytail: counts a snippet's files again when they were copied in before (the copy overwrites them); near the quota that's a 413 too early
+  if (dirSize(path.join(UPLOADS, t.id)) + dirs.reduce((n, d) => n + dirSize(d), 0) > MAX_TASK) return c.json({ error: 'Task storage quota exceeded' }, 413)
+  for (const d of dirs) fs.cpSync(d, path.join(UPLOADS, t.id), { recursive: true })
+  const fresh = ({ id, ...b }: any): unknown => ({ ...b, children: Array.isArray(b.children) ? b.children.map(fresh) : [] })
+  const blocks = snips.flatMap((s) => JSON.parse(JSON.stringify(s!.input).replaceAll(`/files/${s!.id}/`, `/files/${t.id}/`)).map(fresh))
+  return c.json({ blocks })
 })
 
 app.delete('/api/tasks/:id', auth, (c) => {
@@ -800,7 +820,7 @@ app.get('*', (c) => {
   const exists = (kind: string, id: string) => kind === 'p'
     ? !!db.prepare('select 1 from projects where id = ?').get(id)
     : kind === 's' ? !!shareTaskId(id) : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
-  const found = ['/', '/login', '/templates', '/admin', '/docs', '/archived'].includes(p) || (m && exists(m[1], m[2]))
+  const found = ['/', '/login', '/templates', '/admin', '/docs', '/archived', '/profile'].includes(p) || (m && exists(m[1], m[2]))
   const html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html>'
   c.header('cache-control', 'no-cache')
   return c.html(html, found ? 200 : 404)

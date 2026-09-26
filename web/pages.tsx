@@ -1,8 +1,13 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { api, createTask, duration, fmtDate, installCommand, taskLink } from './api.ts'
+import { DATE_FORMATS, api, createTask, duration, fmtDate, getDateFormat, installCommand, setDateFormat, taskLink } from './api.ts'
+import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
-import { ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, ProfileDialog, SaveState, Status, fullName, useAutosave } from './ui.tsx'
+import {
+  ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, ProfileDialog, ProfileForm, SaveState, Status, THEMES, TokenPanel,
+  TASK_ARCHIVE, chime, fullName, getQuick, getSound, getTheme, getWidth, setQuick, setSound, setTheme, setWidth, useAutosave,
+} from './ui.tsx'
+import type { Theme, Width } from './ui.tsx'
 
 type Row = { id: string; title: string; status?: string; updated_at: string; description?: string; tasks?: number; archived?: number }
 
@@ -45,16 +50,19 @@ function Rows({ rows, noun, href, meta, actions }: {
   )
 }
 
-function useDelete(noun: string, body: string, remove: (r: Row) => Promise<void>) {
+// delete or archive a row after a confirmation; archiving loses nothing, so no red (unarchiving needs no confirmation)
+function useConfirmRow(verb: 'delete' | 'archive', noun: string, body: string, run: (r: Row) => Promise<void>) {
   const [row, setRow] = useState<Row | null>(null)
   const dialog = row && (
-    <ConfirmDialog title={`delete “${row.title || `Untitled ${noun}`}”?`} body={body} action={`delete ${noun}`}
-      onConfirm={() => remove(row)} onClose={() => setRow(null)} />
+    <ConfirmDialog plain={verb === 'archive'} title={`${verb} “${row.title || `Untitled ${noun}`}”?`} body={body} action={`${verb} ${noun}`}
+      onConfirm={() => run(row)} onClose={() => setRow(null)} />
   )
   return [setRow, dialog] as const
 }
 
 const archive = (id: string, archived: boolean) => api(`/api/projects/${id}`, { method: 'PUT', body: { archived } })
+
+const PROJECT_ARCHIVE = 'It moves to projects → archived. Its tasks, runs and files are kept and task links keep working.'
 
 // ---------- / : projects, /archived : archived projects ----------
 export function Projects({ archived = false }: { archived?: boolean }) {
@@ -67,6 +75,7 @@ export function Projects({ archived = false }: { archived?: boolean }) {
     location.href = `/p/${id}`
   }
   const toggle = async (r: Row) => { await archive(r.id, !archived); setRows((rs) => rs!.map((x) => (x.id === r.id ? { ...x, archived: archived ? 0 : 1 } : x))) }
+  const [askArchive, archiveDialog] = useConfirmRow('archive', 'project', PROJECT_ARCHIVE, toggle)
   return (
     <Shell crumbs={archived ? [{ label: 'archived projects' }] : []}>
       <header className="task-head">
@@ -84,10 +93,11 @@ export function Projects({ archived = false }: { archived?: boolean }) {
         <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`}
           meta={(r) => <span className="mono muted count">{r.tasks} task{r.tasks === 1 ? '' : 's'}</span>}
           actions={(r) => <>
-            <button onClick={() => toggle(r)}>{archived ? 'unarchive' : 'archive'}</button>
+            <button onClick={() => (archived ? toggle(r) : askArchive(r))}>{archived ? 'unarchive' : 'archive'}</button>
             <a className="btn" href={`/p/${r.id}/settings`}>settings</a>
           </>} />
       )}
+      {archiveDialog}
       {/* once there is a project the setup lives in the docs (account menu → docs) */}
       {!archived && rows?.length === 0 && <InstallSkill />}
     </Shell>
@@ -124,18 +134,19 @@ export function ProjectPage({ id }: { id: string }) {
   const [showArchived, setShowArchived] = useState(false)
   const [newTask, setNewTask] = useState(false)
   const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
-  const [askDelete, dialog] = useDelete('task', 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
+  const [askDelete, dialog] = useConfirmRow('delete', 'task', 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
+  const setStatus = async (r: Row, status: string) => {
+    await api(`/api/tasks/${r.id}`, { method: 'PUT', body: { status } })
+    setData((d) => d && { ...d, tasks: d.tasks.map((x) => (x.id === r.id ? { ...x, status } : x)) })
+  }
+  const [askArchive, archiveDialog] = useConfirmRow('archive', 'task', TASK_ARCHIVE, (r) => setStatus(r, 'archived'))
 
   if (data === null) return <ErrorPage code={404} detail="no such project" />
   if (!data) return <Shell><p className="muted">Loading…</p></Shell>
   const { project } = data
   const archivedCount = data.tasks.filter((t) => t.status === 'archived').length
   const tasks = data.tasks.filter((t) => showArchived || t.status !== 'archived')
-  const setStatus = async (r: Row, status: string) => {
-    await api(`/api/tasks/${r.id}`, { method: 'PUT', body: { status } })
-    setData((d) => d && { ...d, tasks: d.tasks.map((x) => (x.id === r.id ? { ...x, status } : x)) })
-  }
 
   return (
     <Shell crumbs={[{ label: project.title || 'Untitled project' }]}>
@@ -157,11 +168,12 @@ export function ProjectPage({ id }: { id: string }) {
           actions={(r) => <>
             <CopyButton label="copy link" text={taskLink(r.id)} />
             {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
-            <button onClick={() => setStatus(r, r.status === 'archived' ? 'draft' : 'archived')}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
+            <button onClick={() => (r.status === 'archived' ? setStatus(r, 'draft') : askArchive(r))}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
             <button onClick={() => askDelete(r)}>delete</button>
           </>} />
       )}
       {dialog}
+      {archiveDialog}
       {newTask && <NewTaskDialog projectId={id} onClose={() => setNewTask(false)} />}
     </Shell>
   )
@@ -205,6 +217,7 @@ export function ProjectSettings({ id }: { id: string }) {
   const [project, setProject] = useState<ProjectData['project'] | null>(null)
   const { save, state } = useAutosave(`/api/projects/${id}`)
   const [deleting, setDeleting] = useState(false)
+  const [archiving, setArchiving] = useState(false)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
   useEffect(() => { api<ProjectData>(`/api/projects/${id}`).then((d) => setProject(d.project)).catch(setError) }, [id])
 
@@ -212,6 +225,7 @@ export function ProjectSettings({ id }: { id: string }) {
   if (!project) return <Shell><p className="muted">Loading…</p></Shell>
   const edit = (patch: Partial<ProjectData['project']>) => { setProject({ ...project, ...patch }); save(patch) }
   const title = project.title || 'Untitled project'
+  const toggleArchived = async () => { await archive(id, !project.archived); setProject({ ...project, archived: project.archived ? 0 : 1 }) }
 
   return (
     <Shell crumbs={[{ label: title, href: `/p/${id}` }, { label: 'settings' }]} actions={<SaveState state={state} />}>
@@ -231,8 +245,9 @@ export function ProjectSettings({ id }: { id: string }) {
       <p className="hint">{project.archived
         ? 'Archived: listed under projects → archived. Its tasks, runs and files are all kept.'
         : 'Moves the project off the projects page (to projects → archived). Nothing is deleted; task links keep working.'}</p>
-      <button onClick={async () => { await archive(id, !project.archived); setProject({ ...project, archived: project.archived ? 0 : 1 }) }}>
-        {project.archived ? 'unarchive project' : 'archive project'}</button>
+      <button onClick={() => (project.archived ? toggleArchived() : setArchiving(true))}>{project.archived ? 'unarchive project' : 'archive project'}</button>
+      {archiving && <ConfirmDialog plain title={`archive “${title}”?`} body={PROJECT_ARCHIVE} action="archive project"
+        onConfirm={toggleArchived} onClose={() => setArchiving(false)} />}
       <section className="danger-zone">
         <p className="eyebrow section-label">danger zone</p>
         <p className="hint">Deleting removes every task, run and uploaded file in this project. Shared task links stop working.</p>
@@ -292,23 +307,86 @@ export function Docs() {
         <li><b>make a project</b> for each app, repo or client (its <b>settings</b> hold the name, description, <b>agent context</b> that every task’s spec starts with, archive and delete), then <b>+ new task</b> in it.</li>
         <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
           <kbd>@</kbd> links another task, paste or drop screenshots and files (big images show small: click one to see it full size),{' '}
-          <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).</li>
+          <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).
+          <kbd>/snippet</kbd> inserts blocks you reuse: tick <b>snippet</b> on a template, then pick one or several.</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
-        <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar;
-          answer under the question on the task page (works from your phone too).</li>
+        <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar
+          and a chime plays in any open specdrop tab; answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too).</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: click <b>locked</b> to edit anyway.
-          A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more.</li>
+          A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
         <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out, with any screenshots or files the agent attached.</li>
-        <li><b>add tasks from your agent</b> without a task link: account menu → <b>agent token</b>, put the <code>export SPECDROP_TOKEN=…</code> line in your shell profile (or the project’s gitignored <code>.env</code>),
+        <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent token</b>, put the <code>export SPECDROP_TOKEN=…</code> line in your shell profile (or the project’s gitignored <code>.env</code>),
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. The token can only list projects and add tasks.</li>
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you turn on <b>archived</b>;
           an archived project moves to <b>projects → archived</b>. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
       </ol>
       <p className="hint"><b>share</b> copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
-        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); theme, page width (up to full screen) and the quick access bar (your in-progress tasks, centered in the header) live in the account menu. <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
+        <b>columns</b> puts input and output side by side for a task (drag the line between them to resize); your name, password, agent token and <b>log out everywhere</b>, plus theme, page width (up to full screen), date &amp; time format, the quick access bar (your in-progress tasks in the header) and the chime live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything and lists your last 3 visited tasks first.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
+    </Shell>
+  )
+}
+
+// ---------- /profile: your account, and this browser's preferences ----------
+export function ProfilePage() {
+  const me = useContext(MeContext)!
+  const [theme, pickTheme] = useState(getTheme)
+  const [width, pickWidth] = useState(getWidth)
+  const [dateFormat, pickDateFormat] = useState(getDateFormat)
+  const [quick, pickQuick] = useState(getQuick)
+  const [sound, pickSound] = useState(getSound)
+  const [passwordSaved, setPasswordSaved] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const sample = new Date().toISOString()
+  return (
+    <Shell crumbs={[{ label: 'profile' }]}>
+      <header className="task-head"><h1>profile &amp; settings</h1></header>
+      <div className="settings">
+        <p className="eyebrow section-label">profile</p>
+        <ProfileForm user={me} onSaved={() => location.reload()} />
+        <p className="eyebrow section-label">password</p>
+        <div onSubmit={() => setPasswordSaved(false)}><PasswordForm userId={me.id} onDone={() => setPasswordSaved(true)} /></div>
+        {passwordSaved && <p className="hint">password changed: your other sessions and the agent token ended</p>}
+        <p className="eyebrow section-label">agent token</p>
+        <TokenPanel has={!!me.token} />
+        <p className="eyebrow section-label">preferences · this browser</p>
+        <label className="pref">theme
+          <select value={theme} onChange={(e) => { const t = e.target.value as Theme; setTheme(t); pickTheme(t) }}>
+            {(Object.keys(THEMES) as Theme[]).map((t) => <option key={t} value={t}>{t.replaceAll('-', ' ')}</option>)}
+          </select>
+        </label>
+        <label className="pref">page width
+          <select value={width} onChange={(e) => { const w = e.target.value as Width; setWidth(w); pickWidth(w) }}>
+            <option value="normal">normal</option>
+            <option value="wide">wide</option>
+            <option value="full">full screen</option>
+          </select>
+        </label>
+        <label className="pref">date &amp; time
+          <select value={dateFormat} onChange={(e) => { const f = e.target.value as DateFormat; setDateFormat(f); pickDateFormat(f) }}>
+            {(Object.keys(DATE_FORMATS) as DateFormat[]).map((f) => <option key={f} value={f}>{DATE_FORMATS[f]} · {fmtDate(sample, f)}</option>)}
+          </select>
+        </label>
+        <label className="pref">quick access bar (in-progress tasks in the header)
+          <input type="checkbox" checked={quick} onChange={(e) => { setQuick(e.target.checked); pickQuick(e.target.checked) }} />
+        </label>
+        <div className="pref"><label htmlFor="pref-sound">sound when an agent asks you something</label>
+          <span className="row-actions">
+            <button type="button" onClick={() => chime(true)}>▶ play</button>
+            <input id="pref-sound" type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); pickSound(e.target.checked) }} />
+          </span>
+        </div>
+        <p className="eyebrow section-label">sessions</p>
+        <p className="hint">Ends every session of your account on all devices and browsers, this one too, and revokes the agent token.
+          Use it when a device or the token may have leaked.</p>
+        <div className="row-actions"><button onClick={() => setLeaving(true)}>log out everywhere</button></div>
+      </div>
+      {leaving && <ConfirmDialog title="log out everywhere?" action="log out everywhere"
+        body="Every session of your account ends, this one too, and the agent token stops working."
+        onConfirm={() => api('/api/logout-all', { method: 'POST' }).catch(() => {}).then(() => { location.href = '/login' })}
+        onClose={() => setLeaving(false)} />}
     </Shell>
   )
 }
@@ -317,7 +395,7 @@ export function Docs() {
 export function Templates() {
   const [q, setQ] = useState('')
   const [rows, setRows] = useList<Row[]>((q) => `/api/templates?q=${encodeURIComponent(q)}`, q)
-  const [askDelete, dialog] = useDelete('template', 'Its blocks and uploaded files are removed for good. Tasks already created from it keep their copy.',
+  const [askDelete, dialog] = useConfirmRow('delete', 'template', 'Its blocks and uploaded files are removed for good. Tasks already created from it keep their copy.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setRows((rs) => rs!.filter((x) => x.id !== r.id)) })
   const create = async () => {
     const { id } = await api<{ id: string }>('/api/templates', { method: 'POST' })
@@ -364,7 +442,7 @@ export function Admin() {
     api<UserRow[]>('/api/users').then(setUsers).catch((e) => setError(e.message))
   }
   useEffect(() => { if (me.admin) load() }, [])
-  const [askDelete, dialog] = useDelete('user', 'Their projects, tasks, templates and files are removed for good.',
+  const [askDelete, dialog] = useConfirmRow('delete', 'user', 'Their projects, tasks, templates and files are removed for good.',
     async (r) => { await api(`/api/users/${r.id}`, { method: 'DELETE' }); load() })
 
   if (!me.admin) return <ErrorPage code={404} />

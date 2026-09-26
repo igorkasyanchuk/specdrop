@@ -10,7 +10,7 @@ import type { Diagram } from './diagram.tsx'
 import { SketchEditor, SketchView, emptySketch } from './sketch.tsx'
 import type { Sketch } from './sketch.tsx'
 import { api, upload } from './api.ts'
-import { Popover, useColorScheme } from './ui.tsx'
+import { LANG, Modal, Popover, SPEECH_ERRORS, useColorScheme } from './ui.tsx'
 
 // Blocks just inserted from the slash menu open their editor right away (not on later page loads).
 const openOnMount = new Set<string>()
@@ -111,6 +111,50 @@ const diagramItems = (editor: Editor) => Object.entries(KINDS).map(([kind, k]) =
   onItemClick: () => { openOnMount.add(insertOrUpdateBlockForSlashMenu(editor, { type: 'sketch' }).id) },
 })
 
+// /snippet: pick templates marked as snippets and insert their blocks at the cursor (an empty line is replaced)
+const snippetItem = (open: () => void) => ({
+  title: 'Snippet',
+  subtext: 'Insert blocks from your snippet templates',
+  aliases: ['snippet', 'snippets', 'template', 'insert'],
+  group: 'Snippets',
+  icon: <span className="slash-icon">⧉</span>,
+  onItemClick: open,
+})
+
+function SnippetDialog({ onInsert, onClose }: { onInsert: (ids: string[]) => Promise<void>; onClose: () => void }) {
+  const [list, setList] = useState<{ id: string; title: string }[] | null>(null)
+  const [picked, setPicked] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    api<{ id: string; title: string; snippet?: number }[]>('/api/templates').then((ts) => setList(ts.filter((t) => t.snippet)), () => setList([]))
+  }, [])
+  const ids = list?.filter((t) => picked.includes(t.id)).map((t) => t.id) ?? [] // in list order
+  const insert = async () => {
+    setBusy(true)
+    try { await onInsert(ids); onClose() } catch (e) { setError((e as Error).message); setBusy(false) }
+  }
+  return (
+    <Modal className="confirm snippets" label="Insert snippets" onClose={onClose}>
+      <p className="confirm-title plain">insert snippets</p>
+      {list === null ? <p className="menu-note">loading…</p> : !list.length
+        ? <p className="confirm-body">No snippets yet: open a template and tick <b>snippet</b> to offer it here. <a href="/templates">templates →</a></p>
+        : <div className="choices">{list.map((t) => (
+          <label key={t.id} className="check">
+            <input type="checkbox" checked={picked.includes(t.id)}
+              onChange={(e) => setPicked(e.target.checked ? [...picked, t.id] : picked.filter((x) => x !== t.id))} />
+            {t.title || 'Untitled template'}
+          </label>
+        ))}</div>}
+      {error && <p className="error">{error}</p>}
+      <div className="confirm-actions">
+        <button onClick={onClose}>cancel</button>
+        <button className="primary" disabled={!ids.length || busy} onClick={insert}>{busy ? 'inserting…' : ids.length > 1 ? `insert ${ids.length}` : 'insert'}</button>
+      </div>
+    </Modal>
+  )
+}
+
 // Files on the clipboard / in a drop become uploaded blocks. BlockNote only does this when nothing else is there,
 // but Finder copies add the filename as text and browsers add an <img> tag, which then win over the file.
 // Rich text that carries its own picture (Excel, Docs) keeps pasting as text.
@@ -146,19 +190,11 @@ async function insertFiles(editor: Editor, files: File[], at: { id: string }, pl
 // ('network': Brave, Arc, offline) Chrome 139+ can recognize on the device; that choice is remembered.
 // ponytail: no server-side fallback; a browser without either service can't dictate
 const MIC = 'specdrop:mic'
-const LANG = 'specdrop:lang'
 const LOCAL = 'specdrop:speech-local'
 const LANGS = ['en-US', 'en-GB', 'uk-UA', 'pl-PL', 'de-DE', 'fr-FR', 'es-ES', 'it-IT', 'pt-BR', 'nl-NL', 'cs-CZ', 'tr-TR', 'ja-JP', 'zh-CN']
 const names = new Intl.DisplayNames(['en'], { type: 'language' })
 const langName = (l: string) => { try { return names.of(l) ?? l } catch { return l } }
-const WHY: Record<string, string> = {
-  'not-allowed': 'microphone access was blocked: allow it from the address bar',
-  'service-not-allowed': 'speech recognition is turned off in this browser (Safari: turn on Siri & Dictation in System Settings)',
-  'audio-capture': 'no microphone found',
-  'no-speech': 'heard nothing yet: wrong microphone or language? see ⚙',
-  network: "this browser can't reach a speech service (Chrome, Edge and Safari can; Brave, Arc and in-app browsers often can't)",
-  'language-not-supported': "speech in this language isn't supported here: pick another under ⚙",
-}
+const WHY = SPEECH_ERRORS
 // the session can't recover by itself: stop instead of restarting
 const FATAL = ['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported']
 const saved = (k: string) => { try { return localStorage.getItem(k) ?? '' } catch { return '' } }
@@ -365,6 +401,15 @@ export function InputEditor({ taskId, initial, editable, onChange }: Props) {
       return true
     },
   })
+  const [snippetsAt, setSnippetsAt] = useState<{ id: string } | null>(null) // /snippet: the block the cursor was in
+  const insertSnippets = async (ids: string[]) => {
+    const { blocks } = await api<{ blocks: any[] }>(`/api/tasks/${taskId}/snippets`, { method: 'POST', body: { ids } })
+    const at = snippetsAt && editor.getBlock(snippetsAt.id)
+    if (!blocks.length) return
+    if (!at) editor.insertBlocks(blocks, editor.document.at(-1)!, 'after')
+    else if (at.type === 'paragraph' && Array.isArray(at.content) && !at.content.length) editor.replaceBlocks([at], blocks)
+    else editor.insertBlocks(blocks, at, 'after')
+  }
   // BlockNote also fires onChange on remount (e.g. unlocking): only real edits may save, or a stale tab re-saves old text
   const last = useRef<string>(undefined)
   last.current ??= JSON.stringify(editor.document)
@@ -386,10 +431,12 @@ export function InputEditor({ taskId, initial, editable, onChange }: Props) {
     <div onDropCapture={onDrop}>
     <BlockNoteView editor={editor} editable={editable} theme={useColorScheme()} slashMenu={false} onChange={changed}>
       <SuggestionMenuController triggerCharacter="/"
-        getItems={async (q) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...diagramItems(editor)], q)} />
+        getItems={async (q) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...diagramItems(editor),
+          snippetItem(() => setSnippetsAt(editor.getTextCursorPosition().block))], q)} />
       <SuggestionMenuController triggerCharacter="@" getItems={(q) => mentionItems(editor, taskId, q)} />
     </BlockNoteView>
     {editable && <Dictate editor={editor} />}
+    {snippetsAt && <SnippetDialog onInsert={insertSnippets} onClose={() => setSnippetsAt(null)} />}
     </div>
   )
 }
