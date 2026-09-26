@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, applyTheme, fullName, getTheme, getWidth, setTheme, setWidth, useAutosave, useColorScheme } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Logo, PasswordDialog, Popover, ProfileDialog, SaveState, Status, TokenDialog, applyTheme, fullName, getTheme, getWidth, setTheme, setWidth, useAutosave, useColorScheme } from './ui.tsx'
 
 const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
 
@@ -350,5 +350,57 @@ describe('useAutosave', () => {
     act(() => hook.save({ d: 4 }))
     unmount()
     expect(unload()).toBe(false)
+  })
+})
+
+describe('TokenDialog', () => {
+  const setup = async (fetch: (url: string, init?: RequestInit) => Promise<unknown>) => {
+    vi.stubGlobal('fetch', vi.fn(fetch))
+    const onClose = vi.fn()
+    const r = render(<TokenDialog onClose={onClose} />)
+    await act(async () => {})
+    return { ...r, onClose, dialog: r.container.querySelector('dialog')! }
+  }
+
+  it('creates a token and shows it once, ready to paste', async () => {
+    const { dialog } = await setup(async (url, init) => url === '/api/me' ? res({ user: { token: 0 } }) : res(init?.method === 'POST' ? { token: 'sd_abc' } : {}))
+    expect(dialog.open).toBe(true)
+    screen.getByText('No token yet.')
+    expect(screen.queryByText('revoke')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByText('create token')) })
+    expect(fetch).toHaveBeenCalledWith('/api/token', expect.objectContaining({ method: 'POST' }))
+    screen.getByText('export SPECDROP_TOKEN=sd_abc')
+    screen.getByText('copy')
+    expect(screen.queryByText('new token')).toBeNull()
+  })
+
+  it('replaces or revokes an existing token; errors show; close and Esc close', async () => {
+    const { onClose, dialog } = await setup(async (url, init) => url === '/api/me' ? res({ user: { token: 1 } })
+      : init?.method === 'DELETE' ? res({ ok: true }) : res({ error: 'nope' }, 500))
+    screen.getByText('You have a token. A new one replaces it.')
+    await act(async () => { fireEvent.click(screen.getByText('new token')) })
+    screen.getByText('nope')
+    await act(async () => { fireEvent.click(screen.getByText('revoke')) })
+    expect(fetch).toHaveBeenCalledWith('/api/token', expect.objectContaining({ method: 'DELETE' }))
+    screen.getByText('No token yet.')
+    expect(screen.queryByText('nope')).toBeNull()
+    fireEvent.click(screen.getByText('close'))
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed /api/me shows the error and still allows a new token', async () => {
+    await setup(async () => res({ error: 'offline' }, 500))
+    screen.getByText('offline')
+    screen.getByText('No token yet.')
+  })
+
+  it('one request at a time', async () => {
+    let done = (_: unknown) => {}
+    await setup((url) => url === '/api/me' ? Promise.resolve(res({ user: { token: 0 } })) : new Promise((r) => { done = r }))
+    fireEvent.click(screen.getByText('create token'))
+    expect((screen.getByText('create token') as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { done(res({ token: 'sd_x' })) })
+    screen.getByText('export SPECDROP_TOKEN=sd_x')
   })
 })

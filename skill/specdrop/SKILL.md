@@ -1,20 +1,20 @@
 ---
 name: specdrop
-description: Execute a task spec shared via a specdrop link and report results back to it. Use when the user gives a URL shaped like https://<host>/t/<uuid> (a specdrop task), a specdrop task ID, says "do this specdrop task", or asks to work on / report results to a specdrop link.
+description: Execute a task spec shared via a specdrop link and report results back to it, or add a new task to one of the user's specdrop projects. Use when the user gives a URL shaped like https://<host>/t/<uuid> (a specdrop task), a specdrop task ID, says "do this specdrop task", asks to work on / report results to a specdrop link, or asks to add / create a specdrop task.
 ---
 
 # specdrop
 
 A specdrop task is a spec (text, checklists, links, diagrams, attachments) written by a human.
 Your job: read it, do the work, and post the results back to the task's **Output** via the API.
-Everything is keyed by the task link — no token needed.
+Everything is keyed by the task link — no token needed (only adding a task *without* a link takes the user's agent token, see below).
 
 ## 0. Which server
 
 specdrop is self-hosted, so pick the server (`H`, an origin like `https://specdrop.example.com`) in this order:
 
 1. the origin of the task link the user gave (`https://<host>/t/<id>` → `https://<host>`);
-2. when the user gave only a task ID: `$SPECDROP_HOST`, else a `SPECDROP_HOST=` line in `.env` in the current project;
+2. when the user gave only a task ID, or no task at all: `$SPECDROP_HOST`, else a `SPECDROP_HOST=` line in `.env` in the current project;
 3. the server this skill was installed from: `{{DEFAULT_HOST}}` (skip this if it is not a URL, e.g. the file was copied from the repo);
 4. otherwise ask the user.
 
@@ -134,6 +134,36 @@ jq -n --arg title "Add CSV import" --rawfile text spec.md '{title:$title,text:$t
 
 The new task is a `draft` owned by the project's owner, who edits it on the web. Give the user its `url`, and post it
 as a `link` item if you have a run open. Don't start working on it unless asked. `409` = the project is full, `413` = the spec is too long (over 2000 blocks by default).
+
+## Add a task without a task link
+
+When the user asks you to add a specdrop task (“add a specdrop task: fix the login redirect”) and gave no task link,
+use their **agent token**. It can only list their projects and add tasks to them.
+
+```bash
+# env var first, then the project's .env (like SPECDROP_HOST); never print it or write it into files or commits
+SPECDROP_TOKEN=${SPECDROP_TOKEN:-$(sed -nE "s/^(export +)?SPECDROP_TOKEN=[\"']?([^\"' #]+).*/\2/p" .env 2>/dev/null | tr -d '\r' | tail -1)}
+curl -s $H/api/projects -H "authorization: Bearer $SPECDROP_TOKEN"
+# → [{"id","title","description","archived","tasks","updated_at"}], last updated first
+```
+
+- No token, or `401`: tell the user to make one on `$H` (account menu → **agent token**) and put the
+  `export SPECDROP_TOKEN=…` line it shows in their shell profile or the project's gitignored `.env`. Stop there.
+- Pick the project the user named (match titles loosely). If they named none, or the name matches no project or
+  several, **ask the user which one**: list the titles of the projects that are not archived, numbered, and wait
+  for the answer. Never pick one silently; one project whose title plainly matches the current repo is fine to
+  suggest, but still ask.
+- Then write the spec (`text` is Markdown, same rules as follow-up tasks above) and add it:
+
+```bash
+PROJECT=<id of the chosen project>
+jq -n --arg title "Fix login redirect" --rawfile text spec.md '{title:$title,text:$text}' |
+  curl -s -X POST $H/api/projects/$PROJECT/tasks -H "authorization: Bearer $SPECDROP_TOKEN" -H 'content-type: application/json' -d @-
+# → {"id":"<new id>","url":"$H/t/<new id>"}
+```
+
+The task is a `draft` the user edits on the web. Give them its `url`; don't start working on it unless asked.
+`404` = no such project of theirs, `409` = the project is full, `413` = the spec is too long.
 
 ## Diagram format
 

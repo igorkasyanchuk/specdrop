@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api.ts'
-import { Logo, PasswordDialog, Popover, ProfileDialog, fullName, getQuick, getTheme, getWidth, setQuick, setTheme, setWidth, THEMES } from './ui.tsx'
+import { Logo, PasswordDialog, Popover, ProfileDialog, TokenDialog, fullName, getQuick, getTheme, getWidth, setQuick, setTheme, setWidth, THEMES } from './ui.tsx'
 import type { Theme, Width } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
@@ -12,7 +12,7 @@ export type Crumb = { label: string; href?: string }
 export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; actions?: ReactNode; children: ReactNode }) {
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
-  const [dialog, setDialog] = useState<'password' | 'profile' | null>(null)
+  const [dialog, setDialog] = useState<'password' | 'profile' | 'token' | null>(null)
   const [theme, pickTheme] = useState(getTheme)
   const [width, pickWidth] = useState(getWidth)
   const [quick, pickQuick] = useState(getQuick)
@@ -68,8 +68,9 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
               <a href="/docs">docs · how to use specdrop</a>
               <button onClick={() => setDialog('profile')}>profile</button>
               <button onClick={() => setDialog('password')}>change password</button>
+              <button onClick={() => setDialog('token')}>agent token</button>
               <button onClick={async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login' }}>log out</button>
-              <button title="End every session of your account, on all devices and browsers"
+              <button title="End every session of your account, on all devices and browsers, and revoke its agent token"
                 onClick={() => api('/api/logout-all', { method: 'POST' }).catch(() => {}).then(() => { location.href = '/login' })}>log out everywhere</button>
             </Popover>
           </>
@@ -78,6 +79,7 @@ export function Shell({ crumbs = [], actions, children }: { crumbs?: Crumb[]; ac
       {children}
       {search && <SearchPalette onClose={() => setSearch(false)} />}
       {me && dialog === 'password' && <PasswordDialog userId={me.id} title="change your password" onClose={() => setDialog(null)} />}
+      {me && dialog === 'token' && <TokenDialog onClose={() => setDialog(null)} />}
       {me && dialog === 'profile' && <ProfileDialog user={me} title="your profile" onSaved={() => location.reload()} onClose={() => setDialog(null)} />}
     </main>
   )
@@ -118,6 +120,19 @@ export function visitTask(id: string) {
 type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template'; status?: string | null; recent?: number }
 const hitUrl = (h: Hit) => (h.type === 'project' ? `/p/${h.id}` : h.type === 'template' ? `/templates/${h.id}` : `/t/${h.id}`)
 
+// projects and templates have no status: a folder / a dashed page fills the dot column
+function HitIcon({ type, archived }: { type: 'project' | 'template'; archived: boolean }) {
+  const label = archived ? `archived ${type}` : type
+  return (
+    <svg className={archived ? 'hit-icon archived' : 'hit-icon'} viewBox="0 0 16 16" role="img" aria-label={label}>
+      <title>{label}</title>
+      {type === 'project'
+        ? <path d="M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z" />
+        : <><rect x="3" y="1.5" width="10" height="13" rx="1" strokeDasharray="2.2 1.6" /><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" /></>}
+    </svg>
+  )
+}
+
 export function SearchPalette({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [q, setQ] = useState('')
@@ -152,7 +167,9 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
           <li key={h.type + h.id} id={`hit-${i}`} role="option" aria-selected={i === active} className={i === active ? 'on' : ''}
             onMouseEnter={() => setActive(i)} onClick={() => go(h)}>
             <span className="hit-type">{h.recent ? 'recent' : h.type}</span>
-            <span className="hit-status">{h.status && <span className={`status status-${h.status}`} role="img" title={h.status.replace('_', ' ')} aria-label={h.status.replace('_', ' ')} />}</span>
+            <span className="hit-status">{h.type === 'task'
+              ? h.status && <span className={`status status-${h.status}`} role="img" title={h.status.replace('_', ' ')} aria-label={h.status.replace('_', ' ')} />
+              : <HitIcon type={h.type} archived={h.status === 'archived'} />}</span>
             <span className="hit-title">{h.title || `Untitled ${h.type}`}</span>
             {h.sub && <span className="hit-sub">{h.sub}</span>}
           </li>

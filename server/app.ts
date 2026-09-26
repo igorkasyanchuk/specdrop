@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Hono } from 'hono'
@@ -102,10 +102,17 @@ const startSession = async (c: Context, userId: string) => {
 }
 const sessionId = async (c: Context) => String(await getSignedCookie(c, SECRET, 'sid') || '')
 async function currentUser(c: Context): Promise<User | null> {
-  const row = db.prepare(`select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at from sessions s
-    join users u on u.id = s.user_id where s.id = ? and s.created_at >= ?`)
+  const row = db.prepare(`select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at, u.api_token is not null as token
+    from sessions s join users u on u.id = s.user_id where s.id = ? and s.created_at >= ?`)
     .get(await sessionId(c), sessionCutoff()) as User | undefined
   return row ?? null
+}
+// Agent token: `authorization: Bearer <token>`, only on the routes that use `agentAuth` (list projects, add a task).
+// Only its sha256 is stored: 32 random bytes need no salt or slow hash.
+const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
+const tokenUser = (c: Context) => {
+  const token = c.req.header('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
+  return token ? db.prepare('select id, email, first_name, last_name, admin, created_at from users where api_token = ?').get(tokenHash(token)) as User | undefined : undefined
 }
 const me = (c: Context) => c.get('user' as never) as User
 
@@ -206,15 +213,30 @@ app.get('/healthz', (c) => {
   c.header('cache-control', 'no-store')
   return c.json({ ok: free >= MIN_FREE, free }, free >= MIN_FREE ? 200 : 503)
 })
-const auth = async (c: Context, next: Next) => {
-  const user = await currentUser(c)
+const authWith = (bearer: boolean) => async (c: Context, next: Next) => {
+  const user = await currentUser(c) ?? (bearer ? tokenUser(c) : undefined)
   if (!user) return c.json({ error: 'Unauthorized' }, 401)
   c.set('user' as never, user as never)
   await next()
 }
+const auth = authWith(false)
+const agentAuth = authWith(true)
+// ends the agent token too: this is the "my account leaked" button
 app.post('/api/logout-all', auth, (c) => {
   db.prepare('delete from sessions where user_id = ?').run(me(c).id)
+  db.prepare('update users set api_token = null where id = ?').run(me(c).id)
   deleteCookie(c, 'sid', { path: '/' })
+  return c.json({ ok: true })
+})
+// shown once; a new one replaces the old
+// ponytail: one token per user, so a second machine's token ends the first; named tokens per agent if that bites
+app.post('/api/token', auth, (c) => {
+  const token = `sd_${randomBytes(32).toString('base64url')}`
+  db.prepare('update users set api_token = ? where id = ?').run(tokenHash(token), me(c).id)
+  return c.json({ token })
+})
+app.delete('/api/token', auth, (c) => {
+  db.prepare('update users set api_token = null where id = ?').run(me(c).id)
   return c.json({ ok: true })
 })
 const adminOnly = async (c: Context, next: Next) => {
@@ -297,8 +319,8 @@ app.patch('/api/users/:id', auth, async (c) => {
     .run(email == null ? null : String(email).trim().toLowerCase(), first_name == null ? null : String(first_name).trim(),
       last_name == null ? null : String(last_name).trim(), id)
   if (password !== undefined) {
-    db.prepare('update users set password = ? where id = ?').run(hashPassword(String(password)), id)
-    // every other session of this user ends; changing your own keeps you signed in here
+    db.prepare('update users set password = ?, api_token = null where id = ?').run(hashPassword(String(password)), id)
+    // every other session and the agent token of this user end; changing your own keeps you signed in here
     db.prepare('delete from sessions where user_id = ? and id != ?').run(id, self ? await sessionId(c) : '')
   }
   if (admin !== undefined) db.prepare('update users set admin = ? where id = ?').run(admin ? 1 : 0, id)
@@ -314,7 +336,7 @@ app.delete('/api/users/:id', auth, adminOnly, (c) => {
 })
 
 // ---------- projects ----------
-app.get('/api/projects', auth, (c) => c.json(db.prepare(`
+app.get('/api/projects', agentAuth, (c) => c.json(db.prepare(`
   select p.id, p.title, p.description, p.archived, p.updated_at, count(nullif(t.status, 'archived')) as tasks
   from projects p left join tasks t on t.project_id = p.id
   where p.user_id = ? group by p.id order by p.updated_at desc`).all(me(c).id)))
@@ -364,13 +386,31 @@ app.delete('/api/projects/:id', auth, (c) => {
   return c.json({ ok: true })
 })
 
-// body.template: id of one of your templates to copy title, blocks and files from
-app.post('/api/projects/:id/tasks', auth, async (c) => {
+// New task row; the count check sits inside the insert so parallel posts can't pass the cap.
+function insertTask(id: string, userId: string, projectId: string, title: string, input: string) {
+  const info = db.prepare(`insert into tasks (id, user_id, project_id, title, input, share_id, created_at, updated_at)
+    select ?, ?, ?, ?, ?, ?, ?, ? where (select count(*) from tasks where project_id = ?) < ?`)
+    .run(id, userId, projectId, title, input, randomUUID().replaceAll('-', ''), now(), now(), projectId, MAX_PROJECT_TASKS)
+  if (!info.changes) throw new HttpError(409, `Task limit reached (${MAX_PROJECT_TASKS} per project)`)
+  db.prepare('update projects set updated_at = ? where id = ?').run(now(), projectId)
+}
+// An agent's spec: {title, text} with text as Markdown
+function agentSpec(title: unknown, text: unknown) {
+  if (title != null && typeof title !== 'string' || text != null && typeof text !== 'string') throw new HttpError(400, 'title and text must be strings')
+  // short lines expand ~20x into block JSON: cap blocks, not just the body size
+  const blocks = markdownToBlocks(text ?? '')
+  if (blocks.length > MAX_TASK_BLOCKS) throw new HttpError(413, `Spec too long (${MAX_TASK_BLOCKS} blocks max)`)
+  return { title: (title ?? '').trim().slice(0, 200), input: JSON.stringify(blocks) }
+}
+
+// body.template: id of one of your templates to copy title, blocks and files from; otherwise {title, text} (agents)
+app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  const body = await c.req.json<{ template?: string; suffix?: string }>().catch(() => ({} as { template?: string; suffix?: string }))
+  type Body = { template?: string; suffix?: string; title?: unknown; text?: unknown }
+  const body: Body = (await c.req.json<Body>().catch(() => null)) || {}
   const id = randomUUID()
-  let title = '', input = '[]'
-  const tpl = body.template ? getTask(body.template) : null
+  let { title, input } = body.template ? { title: '', input: '[]' } : agentSpec(body.title, body.text)
+  const tpl = typeof body.template === 'string' ? getTask(body.template) : null
   if (body.template) {
     if (!tpl?.template || tpl.user_id !== me(c).id) return c.json({ error: 'Template not found' }, 404)
     // suffix: client-local date, e.g. "Bug report · Sep 23"
@@ -378,13 +418,11 @@ app.post('/api/projects/:id/tasks', auth, async (c) => {
     title = tpl.title && `${tpl.title} · ${suffix}`
     input = JSON.stringify(tpl.input).replaceAll(`/files/${tpl.id}/`, `/files/${id}/`)
   }
-  db.prepare('insert into tasks (id, user_id, project_id, title, input, share_id, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, me(c).id, p.id, title, input, randomUUID().replaceAll('-', ''), now(), now())
+  insertTask(id, me(c).id, p.id, title, input)
   // files after the row: a dir without its task is swept on boot (db.ts)
   const src = tpl && path.join(UPLOADS, tpl.id)
   if (src && fs.existsSync(src)) fs.cpSync(src, path.join(UPLOADS, id), { recursive: true })
-  db.prepare('update projects set updated_at = ? where id = ?').run(now(), p.id)
-  return c.json({ id })
+  return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
 })
 
 // ---------- templates ----------
@@ -536,22 +574,13 @@ app.post('/api/tasks/:id/runs', async (c) => {
 })
 
 // Follow-up tasks from an agent: a new draft in the same project and for the same owner, who edits it on the web.
-// The count check sits inside the insert so parallel posts can't pass the cap.
 app.post('/api/tasks/:id/tasks', async (c) => {
   const t = await task(c)
   if (!t.project_id) return c.json({ error: 'Templates have no project' }, 400)
   const { title, text } = await json<{ title?: unknown; text?: unknown }>(c)
-  if (title != null && typeof title !== 'string' || text != null && typeof text !== 'string') return c.json({ error: 'title and text must be strings' }, 400)
-  // short lines expand ~20x into block JSON: cap blocks, not just the body size
-  const blocks = markdownToBlocks(text ?? '')
-  if (blocks.length > MAX_TASK_BLOCKS) return c.json({ error: `Spec too long (${MAX_TASK_BLOCKS} blocks max)` }, 413)
+  const spec = agentSpec(title, text)
   const id = randomUUID()
-  const info = db.prepare(`insert into tasks (id, user_id, project_id, title, input, share_id, created_at, updated_at)
-    select ?, ?, ?, ?, ?, ?, ?, ? where (select count(*) from tasks where project_id = ?) < ?`)
-    .run(id, t.user_id, t.project_id, (title ?? '').trim().slice(0, 200), JSON.stringify(blocks),
-      randomUUID().replaceAll('-', ''), now(), now(), t.project_id, MAX_PROJECT_TASKS)
-  if (!info.changes) return c.json({ error: `Task limit reached (${MAX_PROJECT_TASKS} per project)` }, 409)
-  db.prepare('update projects set updated_at = ? where id = ?').run(now(), t.project_id)
+  insertTask(id, t.user_id!, t.project_id, spec.title, spec.input)
   return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
 })
 

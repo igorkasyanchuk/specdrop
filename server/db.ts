@@ -42,6 +42,8 @@ if (!cols.includes('share_id')) db.exec('alter table tasks add column share_id t
 const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)
 if (!userCols.includes('first_name')) db.exec(`alter table users add column first_name text not null default ''`)
 if (!userCols.includes('last_name')) db.exec(`alter table users add column last_name text not null default ''`)
+// api_token: sha256 of the agent token (account menu), null = none
+if (!userCols.includes('api_token')) db.exec('alter table users add column api_token text')
 const projectCols = (db.prepare('pragma table_info(projects)').all() as { name: string }[]).map((c) => c.name)
 if (!projectCols.includes('archived')) db.exec('alter table projects add column archived integer not null default 0')
 if (!projectCols.includes('agent_context')) db.exec(`alter table projects add column agent_context text not null default ''`)
@@ -71,7 +73,7 @@ export function sessionSecret() {
   return fs.readFileSync(file, 'utf8').trim()
 }
 
-export type User = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string }
+export type User = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string; token?: number }
 
 export function hashPassword(password: string) {
   const salt = randomBytes(16)

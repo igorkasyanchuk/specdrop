@@ -301,6 +301,8 @@ export function Docs() {
           A run that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died. <b>run again</b> on a done or failed task copies the prompt once more.</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
         <li><b>follow-ups</b>: an agent can add new draft tasks to the same project (say “create a specdrop task for …”). They show up in the project for you to edit and hand out.</li>
+        <li><b>add tasks from your agent</b> without a task link: account menu → <b>agent token</b>, put the <code>export SPECDROP_TOKEN=…</code> line in your shell profile (or the project’s gitignored <code>.env</code>),
+          then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. The token can only list projects and add tasks.</li>
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you turn on <b>archived</b>;
           an archived project moves to <b>projects → archived</b>. Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
       </ol>

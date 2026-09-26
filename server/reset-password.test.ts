@@ -20,8 +20,10 @@ test('resets the first admin by default, or a named user; unknown email lists us
   expect(verifyPassword('old-pass-1', hash('boss@x.dev'))).toBe(false)
   const bobId = (db.prepare('select id from users where email = ?').get('bob@x.dev') as { id: string }).id
   db.prepare(`insert into sessions (id, user_id, created_at) values ('s1', ?, ?)`).run(bobId, new Date().toISOString())
+  db.prepare(`update users set api_token = 'hash' where id = ?`).run(bobId)
   const b = resetPassword(' BOB@x.dev ')
   expect(db.prepare('select 1 from sessions where user_id = ?').get(bobId)).toBeUndefined() // a stolen cookie ends too
+  expect(db.prepare('select api_token from users where id = ?').get(bobId)).toEqual({ api_token: null }) // and the agent token
   expect(b.email).toBe('bob@x.dev')
   expect(verifyPassword(b.password, hash('bob@x.dev'))).toBe(true)
   expect(() => resetPassword('ghost')).toThrow('No such user. Users: boss@x.dev, bob@x.dev')

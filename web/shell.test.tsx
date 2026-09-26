@@ -73,6 +73,11 @@ describe('Shell', () => {
     fireEvent.click(screen.getByText('cancel'))
     expect(screen.queryByText('change your password')).toBeNull()
     fireEvent.click(screen.getByTitle('ann@x.io'))
+    await act(async () => { fireEvent.click(screen.getByText('agent token')) })
+    screen.getByText(/Lets your agent list your projects/)
+    fireEvent.click(screen.getByText('close'))
+    expect(screen.queryByText(/Lets your agent list your projects/)).toBeNull()
+    fireEvent.click(screen.getByTitle('ann@x.io'))
     await act(async () => { fireEvent.click(screen.getByText('log out')) })
     expect(fetch).toHaveBeenCalledWith('/api/logout', expect.objectContaining({ method: 'POST' }))
     expect(loc.href).toBe('/login')
@@ -188,6 +193,8 @@ describe('SearchPalette', () => {
     screen.getByText('Untitled task')
     expect(screen.getByLabelText('in progress').className).toBe('status status-in_progress') // status dot, tasks only
     expect(document.querySelectorAll('.hit-status .status')).toHaveLength(1)
+    screen.getByRole('img', { name: 'project' }) // projects and templates get an icon instead of a blank
+    screen.getByRole('img', { name: 'template' })
     fireEvent.change(input, { target: { value: 'z' } })
     fireEvent.change(input, { target: { value: 'zzz' } })
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })

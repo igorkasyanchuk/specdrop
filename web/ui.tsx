@@ -218,6 +218,44 @@ export function ProfileDialog({ user, title, onSaved, onClose }: { user: Profile
   )
 }
 
+// Agent token: lets an agent list your projects and add tasks to them without a task link. Shown once.
+export function TokenDialog({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [has, setHas] = useState<boolean | null>(null)
+  const [token, setToken] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    ref.current?.showModal()
+    api<{ user: { token?: number } | null }>('/api/me').then((r) => setHas(!!r.user?.token), (e) => { setHas(false); setError((e as Error).message) })
+  }, [])
+  // one request at a time: two quick POSTs could leave the replaced token on screen
+  const act = (method: 'POST' | 'DELETE') => {
+    setBusy(true)
+    api<{ token?: string }>('/api/token', { method })
+      .then((r) => { setToken(r.token ?? ''); setHas(method === 'POST'); setError('') }, (e) => setError((e as Error).message))
+      .finally(() => setBusy(false))
+  }
+  const line = `export SPECDROP_TOKEN=${token}`
+  return (
+    <dialog ref={ref} className="confirm" onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <p className="confirm-title plain">agent token</p>
+      <p className="confirm-body">Lets your agent list your projects and add tasks to them (“add a specdrop task: …”) without a task link.
+        It can’t read or change anything else. Log out everywhere or a password change also revokes it.</p>
+      {token ? <>
+        <p className="hint">Shown once. Put it in your shell profile (<code>~/.zshrc</code>) or a gitignored <code>.env</code> of the project:</p>
+        <pre>{line}</pre>
+      </> : has !== null && <p className="hint">{has ? 'You have a token. A new one replaces it.' : 'No token yet.'}</p>}
+      {error && <p className="error">{error}</p>}
+      <div className="confirm-actions">
+        {has && !token && <button className="danger" disabled={busy} onClick={() => act('DELETE')}>revoke</button>}
+        <button onClick={onClose}>close</button>
+        {token ? <CopyButton label="copy" text={line} primary /> : <button className="primary" disabled={has === null || busy} onClick={() => act('POST')}>{has ? 'new token' : 'create token'}</button>}
+      </div>
+    </dialog>
+  )
+}
+
 // Debounced PUT of partial fields; failed saves are kept and retried with the next change.
 export function useAutosave(url: string) {
   const [state, setState] = useState<'saved' | 'saving' | 'error'>('saved')
