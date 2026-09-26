@@ -99,14 +99,15 @@ test('every block type and edge case', () => {
   ].join('\n'))
 })
 
-test('task markdown lists previous runs', () => {
+test('task markdown lists previous runs with the author\'s comments', () => {
+  const comment = { id: 1, kind: 'comment', data: { text: 'also\nthis' }, created_at: '' }
   const md = taskToMarkdown({ id: 'abc', title: '', status: 'done', input: [], created_at: '', updated_at: '' }, [
-    { id: 'r1', status: 'done', summary: 'shipped', created_at: '2026-01-01', finished_at: null, items: [] },
+    { id: 'r1', status: 'done', summary: 'shipped', created_at: '2026-01-01', finished_at: null, items: [comment, { ...comment, kind: 'log' }] },
     { id: 'r2', status: 'failed', summary: '', created_at: '2026-01-02', finished_at: null, items: [] },
   ], 'https://h')
   assert.match(md, /^# Untitled task\n/)
   assert.match(md, /_\(empty\)_/)
-  assert.match(md, /- 2026-01-01 — done: shipped\n- 2026-01-02 — failed\n/)
+  assert.match(md, /- 2026-01-01 — done: shipped\n  - Author's comment: also\n    this\n- 2026-01-02 — failed\n/)
 })
 
 test('normalizeDiagram keeps only well-typed nodes and edges', () => {

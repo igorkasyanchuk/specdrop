@@ -679,7 +679,8 @@ app.patch('/api/tasks/:id/runs/:runId', async (c) => {
     .run(status, status, body.summary == null ? null : String(body.summary), status, status, now(), m.agent, m.model, m.tokens, m.cost,
       m.input_tokens, m.output_tokens, now(), r.id)
   if (body.status) setTaskStatus(t.id, body.status)
-  return c.json({ ok: true })
+  // a run that ends here (the agent finishing, or the owner's "mark failed") leaves them unseen: listed for the next run
+  return c.json({ ok: true, ...(LIVE.includes(body.status ?? r.status) && deliver(r.id)) })
 })
 
 // Agents poll this while waiting for an answer: question items carry `answer` once the owner replies.
@@ -721,10 +722,45 @@ function itemData(kind: string, data: Record<string, unknown>, owner = false): R
   // only the owner's answer may carry these
   if (kind === 'question') {
     if (typeof data.text !== 'string' || !data.text.trim()) throw new HttpError(400, 'question text required')
-    return { text: data.text }
+    // options: short answers the owner taps instead of typing
+    const options = [...new Set((Array.isArray(data.options) ? data.options : []).filter((o) => typeof o === 'string' && o.trim()).map((o: string) => o.trim().slice(0, 200)))].slice(0, 10)
+    return options.length ? { text: data.text, options } : { text: data.text }
   }
   return data
 }
+
+// count + insert in one statement: parallel posts can't all pass the cap. null: the task is full
+const addItem = (taskId: string, runId: string, kind: string, data: object) => {
+  const info = db.prepare(`insert into items (run_id, kind, data, created_at) select ?, ?, ?, ?
+    where (select count(*) from items join runs on runs.id = run_id where task_id = ?) < ?`)
+    .run(runId, kind, JSON.stringify(data), now(), taskId, MAX_ITEMS)
+  return info.changes ? Number(info.lastInsertRowid) : null
+}
+const FULL = `Output limit reached (${MAX_ITEMS} items per task)`
+
+// The owner's comments reach the agent in the response to its next item post or PATCH (`comments`), marked seen then.
+// ponytail: delivered once; an agent that discards that response (`-o /dev/null`) never reads them. Add a
+// `GET …/comments?since=` if agents need to re-read
+const LIVE = ['in_progress', 'waiting']
+const deliver = (runId: string) => {
+  const rows = db.prepare(`update items set data = json_set(data, '$.seen_at', ?) where run_id = ? and kind = 'comment'
+    and json_extract(data, '$.seen_at') is null returning id, data`).all(now(), runId) as { id: number; data: string }[]
+  return rows.length ? { comments: rows.sort((a, b) => a.id - b.id).map((r) => ({ id: r.id, text: JSON.parse(r.data).text })) } : {}
+}
+
+// The owner adds something while the agent works (a run that is in progress or waiting on a question)
+app.post('/api/tasks/:id/runs/:runId/comments', auth, async (c) => {
+  const t = owned<any>(c, 'tasks', c.req.param('id')!)
+  const r = run(c, t.id)
+  const { text } = await json<{ text?: unknown }>(c)
+  if (typeof text !== 'string' || !text.trim()) return c.json({ error: 'text required' }, 400)
+  if (!LIVE.includes(r.status)) return c.json({ error: 'This run is over: comments reach only a running agent' }, 409)
+  const data = { text: text.trim() }
+  const id = addItem(t.id, r.id, 'comment', data)
+  if (id == null) return c.json({ error: FULL }, 409)
+  touch(t.id)
+  return c.json({ ...data, id, kind: 'comment' })
+})
 
 app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
   const t = await task(c)
@@ -742,18 +778,15 @@ app.post('/api/tasks/:id/runs/:runId/items', async (c) => {
     ;({ kind, ...data } = await json<{ kind: string }>(c))
     data = itemData(kind, data)
   }
-  // count + insert in one statement: parallel posts can't all pass the cap
-  const info = db.prepare(`insert into items (run_id, kind, data, created_at) select ?, ?, ?, ?
-    where (select count(*) from items join runs on runs.id = run_id where task_id = ?) < ?`)
-    .run(r.id, kind, JSON.stringify(data), now(), t.id, MAX_ITEMS)
-  if (!info.changes) {
+  const id = addItem(t.id, r.id, kind, data)
+  if (id == null) {
     if (uploaded) dropFile(String(data.url))
-    return c.json({ error: `Output limit reached (${MAX_ITEMS} items per task)` }, 409)
+    return c.json({ error: FULL }, 409)
   }
   db.prepare(`update runs set last_activity_at = ?, status = case when ? and status = 'in_progress' then 'waiting' else status end where id = ?`)
     .run(now(), Number(kind === 'question'), r.id)
   touch(t.id)
-  return c.json({ ...data, id: Number(info.lastInsertRowid), kind })
+  return c.json({ ...data, id, kind, ...deliver(r.id) })
 })
 
 // ---------- brainstorms: the owner reworks the output, then turns picks into tasks ----------
@@ -768,7 +801,7 @@ const ownItem = (c: Context) => {
 // the body is the item's fields as an agent posts them; the kind stays. Questions get answers, not edits.
 app.put('/api/tasks/:id/runs/:runId/items/:itemId', auth, async (c) => {
   const { t, item } = ownItem(c)
-  if (item.kind === 'question') return c.json({ error: 'Questions are answered, not edited' }, 400)
+  if (item.kind === 'question' || item.kind === 'comment') return c.json({ error: 'Questions and comments can’t be edited' }, 400)
   const { kind: _, ...body } = await json<Record<string, unknown>>(c)
   const data = itemData(item.kind, body, true)
   db.prepare('update items set data = ? where id = ?').run(JSON.stringify(data), item.id)

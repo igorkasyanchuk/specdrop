@@ -267,6 +267,9 @@ const LockIcon = ({ open }: { open: boolean }) => (
 
 function RunView({ run, taskId, owner, rework = false, onChange }: { run: Run; taskId: string; owner: boolean; rework?: boolean; onChange: () => void }) {
   const [busy, setBusy] = useState(false)
+  const [commenting, setCommenting] = useState(false)
+  const live = ['in_progress', 'waiting'].includes(run.status)
+  const running = owner && live
   const fail = () => {
     setBusy(true)
     api(`/api/tasks/${taskId}/runs/${run.id}`, { method: 'PATCH', body: { status: 'failed', summary: run.summary || 'No activity from the agent: marked failed' } })
@@ -285,6 +288,7 @@ function RunView({ run, taskId, owner, rework = false, onChange }: { run: Run; t
         <span className="run-id">run {run.id.slice(0, 7)}</span>
         <Status value={run.stale ? 'stale' : run.status} />
         {run.stale && owner && <button disabled={busy} onClick={fail} title="No output from the agent for a while: it probably stopped">mark failed</button>}
+        {running && !commenting && <button onClick={() => setCommenting(true)} title="Add something while the agent works: it gets it with its next update">comment</button>}
         <span className="grow" />
         <span className="mono muted">{fmtDate(run.created_at)}{run.finished_at && ` → ${fmtDate(run.finished_at)}`}</span>
       </header>
@@ -299,12 +303,16 @@ function RunView({ run, taskId, owner, rework = false, onChange }: { run: Run; t
             <ErrorBoundary key={it.id} fallback={<div className="log muted">Couldn't render this {str(it.kind)} item.</div>}>
               {it.kind === 'question' ? <Question item={it} url={`${url(it)}/answer`} owner={owner && !run.finished_at} onChange={onChange} />
                 : <ItemTools item={it} url={url(it)} on={rework && it.kind !== 'log'} onChange={onChange}>
-                  {it.kind === 'mindmap' ? <MindmapItem id={it.id} data={it.data} url={url(it)} taskId={taskId} owner={rework} /> : <OutputItem item={it} />}
+                  {it.kind === 'mindmap' ? <MindmapItem id={it.id} data={it.data} url={url(it)} taskId={taskId} owner={rework} /> : <OutputItem item={it} live={live} />}
                 </ItemTools>}
             </ErrorBoundary>
           ))
           return g[0].kind === 'image' ? <div key={g[0].id} className="out-grid">{items}</div> : items
         })}
+        {/* stays if the run ends while typing: the server's 409 says so instead of dropping the text */}
+        {owner && commenting && <Reply url={`/api/tasks/${taskId}/runs/${run.id}/comments`} label="Your comment" action="send"
+          placeholder="add to the spec, change course… the agent gets it with its next update" onCancel={() => setCommenting(false)}
+          onDone={() => { setCommenting(false); onChange() }} />}
       </div>
     </article>
   )
@@ -394,36 +402,50 @@ function groupImages(items: Item[]) {
 
 // the agent asks, the task owner answers here while the run is open; the agent polls the run for data.answer
 function Question({ item: { data }, url, owner, onChange }: { item: Item; url: string; owner: boolean; onChange: () => void }) {
-  const [text, setText] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const voice = useVoice((words) => setText((t) => (t && !/\s$/.test(t) ? `${t} ` : t) + words))
   const answered = data.answer != null
+  const options = Array.isArray(data.options) ? data.options.map(str).filter(Boolean) : []
   return (
     <div className={`question${!answered && owner ? ' open' : ''}`}>
       <p className="question-q"><span className="eyebrow">agent asks</span>{str(data.text)}</p>
       {answered
         ? <p className="question-a"><span className="eyebrow">answer</span>{str(data.answer)}</p>
-        : owner && (
-          <form onSubmit={(e) => {
-            e.preventDefault()
-            if (!text.trim() || busy) return
-            if (voice?.on) voice.toggle() // the form goes away once answered: don't leave the mic open
-            setBusy(true)
-            api(url, { method: 'POST', body: { text } }).then(() => { setText(''); onChange() }, (err) => setError(err.message)).finally(() => setBusy(false))
-          }}>
-            <textarea className="field" rows={3} aria-label="Your answer" placeholder="your answer — the agent picks it up within a minute"
-              value={text} onChange={(e) => setText(e.target.value)} />
-            <span className="row-actions">
-              <button className="primary" disabled={!text.trim() || busy}>answer</button>
-              {voice && <button type="button" className={voice.on ? 'dictating' : 'dictate-btn'} aria-pressed={voice.on} onClick={voice.toggle}
-                title="Answer by voice: the words go into the box, then press answer">{voice.on ? '■ stop' : '● dictate'}</button>}
-              {voice?.on && <span className="hint">listening…</span>}
-            </span>
-            {(error || voice?.error) && <span className="error">{error || voice?.error}</span>}
-          </form>
-        )}
+        : owner
+          ? <Reply url={url} label="Your answer" action="answer" options={options} placeholder="your answer — the agent picks it up within a minute" onDone={onChange} />
+          : !!options.length && <p className="muted">options: {options.join(' · ')}</p>}
     </div>
+  )
+}
+
+// the owner writes to a running agent: a question's answer (or one of its options), or a comment
+function Reply({ url, label, action, placeholder, options = [], onDone, onCancel }: {
+  url: string; label: string; action: string; placeholder: string; options?: string[]; onDone: () => void; onCancel?: () => void
+}) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const voice = useVoice((words) => setText((t) => (t && !/\s$/.test(t) ? `${t} ` : t) + words))
+  const send = (value: string) => {
+    if (!value.trim() || busy) return
+    if (voice?.on) voice.toggle() // the form goes away once sent: don't leave the mic open
+    setBusy(true)
+    api(url, { method: 'POST', body: { text: value } }).then(() => { setText(''); onDone() }, (err) => setError(err.message)).finally(() => setBusy(false))
+  }
+  return (
+    <form className="reply" onSubmit={(e) => { e.preventDefault(); send(text) }}>
+      {!!options.length && <span className="row-actions">{options.map((o, i) => (
+        <button key={i} type="button" disabled={busy} onClick={() => send(o)}>{o}</button>
+      ))}</span>}
+      <textarea className="field" rows={3} aria-label={label} placeholder={placeholder} autoFocus={!!onCancel}
+        value={text} onChange={(e) => setText(e.target.value)} />
+      <span className="row-actions">
+        <button className="primary" disabled={!text.trim() || busy}>{action}</button>
+        {voice && <button type="button" className={voice.on ? 'dictating' : 'dictate-btn'} aria-pressed={voice.on} onClick={voice.toggle}
+          title={`Dictate: the words go into the box, then press ${action}`}>{voice.on ? '■ stop' : '● dictate'}</button>}
+        {onCancel && <button type="button" onClick={onCancel}>cancel</button>}
+        {voice?.on && <span className="hint">listening…</span>}
+      </span>
+      {(error || voice?.error) && <span className="error">{error || voice?.error}</span>}
+    </form>
   )
 }
 
@@ -445,12 +467,19 @@ function OutputDiagram({ value }: { value: Diagram }) {
   )
 }
 
-function OutputItem({ item: { kind, data, created_at } }: { item: Item }) {
+function OutputItem({ item: { kind, data, created_at }, live }: { item: Item; live: boolean }) {
   switch (kind) {
     case 'log':
       return <div className="log"><time>{fmtTime(created_at)}</time>{str(data.text)}</div>
     case 'markdown':
       return <div className="md"><Markdown remarkPlugins={[remarkGfm]}>{str(data.text)}</Markdown></div>
+    case 'comment':
+      return (
+        <div className="question comment">
+          <p className="question-q"><span className="eyebrow">comment · {data.seen_at ? 'the agent has it'
+            : live ? 'the agent gets it with its next update' : 'the run ended first: the next run reads it'}</span>{str(data.text)}</p>
+        </div>
+      )
     case 'link':
       return <a className="out-link" href={data.url} target="_blank" rel="noopener noreferrer">↗ {str(data.title) || str(data.url)}</a>
     case 'image':

@@ -216,6 +216,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
       '- Post alternatives as separate items, so the author can keep some and delete the rest: `markdown` write-ups, `html` mockups or landing pages (one self-contained page per option), `diagram`s.',
       '- Map the idea as a `mindmap` item. Every node can hold Markdown `content` (details, pros/cons, how it would work) that the author opens by clicking the node:',
       '  `{"kind":"mindmap","title":"Login page","root":{"label":"Login page","children":[{"label":"Magic link","content":"## How it works\\n...","children":[]}]}}`',
+      '- Ask the author when the direction depends on them (audience, constraints, which option to take further): post a `question`, with `options` for quick answers they tap, and keep exploring while you wait.',
       '- The author edits the results (adds and removes nodes, deletes items) and turns the parts they like into tasks.'] : []),
     '',
     '## Input',
@@ -227,7 +228,10 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     lines.push('', '_@links are other specdrop tasks given as context: read each one at its link (it returns Markdown). Report results only to this task._')
   if (runs.length) {
     lines.push('', '## Previous runs', '')
-    for (const r of runs) lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)
+    for (const r of runs) {
+      lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)
+      for (const i of r.items) if (i.kind === 'comment') lines.push(`  - Author's comment: ${String(i.data?.text ?? '').replace(/\n/g, '\n    ')}`)
+    }
   }
   // the owner edits brainstorm output: a rerun continues from the maps as they are now
   if (task.brainstorm && maps.length) {
@@ -251,7 +255,11 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     `A run with no item or PATCH for ${STALE_MINUTES} minutes shows as stale; during a long silent step, post a \`log\` item or \`PATCH\` the run with \`{}\`.`,
     '',
     'Blocked on a question only the author can answer? Post `{"kind":"question","text":"..."}`: the run shows as `waiting` and the author answers on the task page. ' +
-    `Poll \`curl -s ${api}/runs/<run>\` (every 30 s or so) until that item's \`data.answer\` is set, then continue.`,
+    `Poll \`curl -s ${api}/runs/<run>\` (every 30 s or so) until that item's \`data.answer\` is set, then continue. ` +
+    'Add `"options":["Postgres","SQLite"]` for answers the author can tap.',
+    '',
+    'The author may comment while you work: the response to your next item post or `PATCH` then carries `"comments":[{"id":1,"text":"..."}]`. ' +
+    'Read every response and follow the comments like the spec.',
     '',
     'Other item kinds: `{"kind":"html","title":"...","html":"<!doctype html>..."}` (rendered in a sandboxed iframe), ',
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`, ',

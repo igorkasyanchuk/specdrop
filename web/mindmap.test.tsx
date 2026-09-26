@@ -143,6 +143,37 @@ describe('MindmapItem', () => {
     screen.getByText('Its notes go too.')
   })
 
+  it('drill down: the map shows one branch, breadcrumbs lead back up; viewers can too', () => {
+    mount(false)
+    fireEvent.click(node('Passwordless'))
+    fireEvent.click(screen.getByText('drill down: map this branch'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'node SSO' })).toBeNull()
+    node('Magic link')
+    expect(screen.getByRole('navigation', { name: 'Mind map path' }).textContent).toBe('LoginPasswordless')
+    fireEvent.click(node('Passwordless')) // already the map's root
+    expect(screen.queryByText('drill down: map this branch')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByText('full screen'))
+    within(screen.getByRole('dialog')).getByRole('navigation', { name: 'Mind map path' })
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Mind map path' })).getByRole('button', { name: 'Login' }))
+    expect(screen.queryByRole('navigation', { name: 'Mind map path' })).toBeNull()
+    fireEvent.click(node('SSO'))
+    expect(screen.queryByText('drill down: map this branch')).toBeNull() // a leaf has nothing below
+  })
+
+  it('deleting the branch you drilled into shows the whole map again', async () => {
+    mount()
+    fireEvent.click(node('Passwordless'))
+    fireEvent.click(screen.getByText('drill down: map this branch'))
+    fireEvent.click(node('Passwordless'))
+    fireEvent.click(screen.getByText('delete'))
+    await act(async () => { fireEvent.click(screen.getByText('delete', { selector: '.confirm-actions button' })) })
+    node('SSO')
+    expect(screen.queryByRole('navigation', { name: 'Mind map path' })).toBeNull()
+  })
+
   it('viewers read: no label field, picks or edits; a node without notes says so', () => {
     mount(false)
     fireEvent.click(node('SSO'))

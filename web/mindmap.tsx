@@ -52,9 +52,12 @@ export function MindmapItem({ id, data, url, taskId, owner }: { id: number; data
   const [open, setOpen] = useState<string | null>(null)
   const [full, setFull] = useState(false)
   const [fresh, setFresh] = useState<string | null>(null) // a branch just added: its label is selected for typing
+  const [focus, setFocus] = useState<string | null>(null) // drilled down: the map shows this node's branch
   const { save, state } = useAutosave(url)
   const picks = useContext(Picks)
-  const diagram = useMemo(() => mindmapDiagram(root, (n) => !!picks?.has(`${id}:${n}`)), [root, picks, id])
+  const at = focus ? find(root, focus) : undefined // its node deleted: the whole map again
+  const shown = at?.node ?? root
+  const diagram = useMemo(() => mindmapDiagram(shown, (n) => !!picks?.has(`${id}:${n}`)), [shown, picks, id])
   const title = String(data.title || root.label || 'mind map')
   const change = (nodeId: string, fn: (n: MindNode) => MindNode | null) => {
     const next = edit(root, nodeId, fn) ?? root
@@ -64,6 +67,13 @@ export function MindmapItem({ id, data, url, taskId, owner }: { id: number; data
   const hit = open ? find(root, open) : undefined
   const pickKey = (n: MindNode) => `${id}:${n.id}`
   const openNode = (nodeId: string | null) => { setFresh(null); setOpen(nodeId) }
+  const drill = (nodeId: string) => setFocus(nodeId === root.id ? null : nodeId)
+  const crumbs = at && (
+    <nav className="node-path" aria-label="Mind map path">
+      {at.path.map((p) => <button key={p.id} className="linkish" onClick={() => drill(p.id)}>{p.label || 'untitled'}</button>)}
+      <span>{shown.label || 'untitled'}</span>
+    </nav>
+  )
   return (
     <div className="mindmap">
       <div className="mindmap-head">
@@ -72,15 +82,17 @@ export function MindmapItem({ id, data, url, taskId, owner }: { id: number; data
         {owner && state !== 'saved' && <SaveState state={state} />}
         <button onClick={() => setFull(true)}>full screen</button>
       </div>
+      {crumbs}
       {/* re-fit when nodes come or go: the inline view can't be panned */}
-      <DiagramView key={diagram.nodes.length} value={diagram} onNodeClick={openNode} />
+      <DiagramView key={`${shown.id}:${diagram.nodes.length}`} value={diagram} onNodeClick={openNode} />
       <details className="mindmap-outline">
         <summary>outline</summary>
         <Outline node={root} onOpen={openNode} />
       </details>
-      {full && <DiagramViewer value={diagram} title={`mind map · ${title}`} onNodeClick={openNode} onClose={() => setFull(false)} />}
+      {full && <DiagramViewer value={diagram} title={crumbs || `mind map · ${title}`} onNodeClick={openNode} onClose={() => setFull(false)} />}
       {hit && <NodePanel key={hit.node.id} node={hit.node} path={hit.path} taskId={taskId} owner={owner} fresh={fresh === hit.node.id}
         onOpen={openNode} onClose={() => openNode(null)}
+        onDrill={hit.node.children.length && hit.node.id !== shown.id ? () => { drill(hit.node.id); openNode(null) } : undefined}
         picked={!!picks?.has(pickKey(hit.node))} onPick={() => picks?.toggle(pickKey(hit.node), { item: id, node: hit.node.id, label: hit.node.label })}
         onChange={(patch) => change(hit.node.id, (n) => ({ ...n, ...patch }))}
         onAdd={() => {
@@ -111,9 +123,9 @@ function Outline({ node, onOpen }: { node: MindNode; onOpen: (id: string) => voi
 }
 
 // One node: its path, label, notes (blocks, same editor as a spec) and branches. Owners edit, pick it, add or delete branches.
-function NodePanel({ node, path, taskId, owner, fresh, picked, onPick, onOpen, onClose, onChange, onAdd, onDelete }: {
+function NodePanel({ node, path, taskId, owner, fresh, picked, onPick, onOpen, onClose, onChange, onAdd, onDelete, onDrill }: {
   node: MindNode; path: MindNode[]; taskId: string; owner: boolean; fresh: boolean; picked: boolean; onPick: () => void; onOpen: (id: string) => void
-  onClose: () => void; onChange: (patch: Partial<MindNode>) => void; onAdd: () => void; onDelete?: () => void
+  onClose: () => void; onChange: (patch: Partial<MindNode>) => void; onAdd: () => void; onDelete?: () => void; onDrill?: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
   const select = useRef(fresh) // once: a later click in the label places the cursor
@@ -146,6 +158,7 @@ function NodePanel({ node, path, taskId, owner, fresh, picked, onPick, onOpen, o
         <ul className="node-branches">{node.children.map((c) => (
           <li key={c.id}><button className="linkish" onClick={() => onOpen(c.id)}>{c.label || 'untitled'}</button></li>
         ))}</ul>
+        {onDrill && <button onClick={onDrill} title="Show only this node and its branches in the map">drill down: map this branch</button>}
       </>}
       {confirm && onDelete && <ConfirmDialog title={`delete “${node.label || 'untitled'}”?`} action="delete"
         body={branches ? `Its notes and ${branches} branch${branches === 1 ? '' : 'es'} below it go too.` : 'Its notes go too.'}

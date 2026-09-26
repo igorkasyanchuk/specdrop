@@ -435,10 +435,12 @@ a.btn.primary:hover { background: var(--ink); border-color: var(--ink); color: v
 .question { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--soft); border-radius: 4px; }
 .question.open { border-left-color: var(--link); }
 .question p { margin: 0; display: flex; flex-direction: column; gap: 2px; white-space: pre-wrap; }
-.question form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.question textarea { width: 100%; font: 14px/1.5 var(--sans); resize: vertical; }
-.question .dictate-btn::first-letter { color: var(--bad); }
-.question .dictating { border-color: var(--bad); color: var(--bad); }
+.question.comment { border-left-color: var(--accent); }
+.reply { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.run-body > .reply { padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 4px; }
+.reply textarea { width: 100%; font: 14px/1.5 var(--sans); resize: vertical; }
+.reply .dictate-btn::first-letter { color: var(--bad); }
+.reply .dictating { border-color: var(--bad); color: var(--bad); }
 .log { font: 12px/1.6 var(--mono); color: var(--muted); display: flex; gap: 10px; }
 .log::before { content: '$'; color: var(--accent); }
 .log time { color: var(--soft); flex-shrink: 0; }
@@ -655,7 +657,7 @@ dialog.side-panel {
 dialog.side-panel::backdrop { background: rgba(0, 0, 0, 0.35); }
 .side-panel-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 12px; min-height: 24px; }
 .node-path { display: flex; flex-wrap: wrap; gap: 6px; font: 12px var(--mono); }
-.node-path button + button::before { content: '› '; color: var(--soft); }
+.node-path > * + *::before { content: '› '; color: var(--soft); }
 .side-panel-head .x { margin-left: auto; border: none; background: none; font-size: 20px; line-height: 1; padding: 0 4px; color: var(--soft); }
 .side-panel .title-input, .side-panel h2 { display: block; width: 100%; font-size: 22px; }
 .side-panel .row-actions { margin-top: 12px; }

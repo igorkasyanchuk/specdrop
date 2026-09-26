@@ -625,6 +625,53 @@ describe('runs: stale, metrics, questions, run again', () => {
     expect(screen.queryByLabelText('Your answer')).toBeNull()
   })
 
+  it('question options answer in one tap; viewers see them as text', async () => {
+    const q = { id: 7, kind: 'question', data: { text: 'Which DB?', options: ['Postgres', null, 'SQLite', 'SQLite'] }, created_at: when }
+    payload.runs = [run({ status: 'waiting', items: [q] })]
+    const r = await open()
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'SQLite' })[0]) }) // a repeat (older rows) renders too
+    expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/items/7/answer', { text: 'SQLite' }])
+    r.unmount()
+    payload.owner = false
+    await open()
+    screen.getByText('options: Postgres · SQLite · SQLite')
+  })
+
+  it('the owner comments while the agent works; each comment says whether the agent has it', async () => {
+    const c = (id: number, data: object) => ({ id, kind: 'comment', data, created_at: when })
+    payload.runs = [run({ items: [c(3, { text: 'use tabs', seen_at: when }), c(4, { text: 'and tests' })] })]
+    await open()
+    screen.getByText('use tabs')
+    screen.getByText('comment · the agent has it')
+    screen.getByText('comment · the agent gets it with its next update')
+    fireEvent.click(screen.getByRole('button', { name: 'comment' }))
+    expect(screen.queryByRole('button', { name: 'comment' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'comment' }))
+    expect(document.activeElement).toBe(screen.getByLabelText('Your comment'))
+    fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'dark mode too' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'send' })) })
+    expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/comments', { text: 'dark mode too' }])
+    expect(screen.queryByLabelText('Your comment')).toBeNull()
+    // the run ends while typing: the text stays and the server's answer shows
+    fireEvent.click(screen.getByRole('button', { name: 'comment' }))
+    fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'wait' } })
+    payload.runs = [run({ status: 'done', finished_at: when })]
+    await tick(5000)
+    expect(screen.getByLabelText('Your comment')).toHaveProperty('value', 'wait')
+  })
+
+  it('no comment button on a finished run or for viewers', async () => {
+    payload.runs = [run({ status: 'done', finished_at: when, items: [{ id: 3, kind: 'comment', data: { text: 'late' }, created_at: when }] })]
+    const r = await open()
+    expect(screen.queryByRole('button', { name: 'comment' })).toBeNull()
+    screen.getByText('comment · the run ended first: the next run reads it')
+    r.unmount()
+    payload = { ...payload, owner: false, runs: [run({})] }
+    await open()
+    expect(screen.queryByRole('button', { name: 'comment' })).toBeNull()
+  })
+
   it('run again: asks first, then copies the prompt and goes back to ready', async () => {
     payload.task = { ...task, status: 'failed' }
     await open()

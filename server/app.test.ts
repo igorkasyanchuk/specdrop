@@ -858,7 +858,32 @@ test('run metrics, heartbeat, stale runs, questions and answers, project stats, 
   expect(polled.status).toBe('in_progress')
   expect(polled.items[0].data).toMatchObject({ text: 'Which DB?', answer: 'Postgres', answered_at: expect.any(String) })
 
+  // the owner comments while the agent works: the agent's next item post or PATCH carries them, once
+  const comments = `/api/tasks/${t}/runs/${r}/comments`
+  expect((await j('POST', comments, { body: { text: 'x' } })).status).toBe(401)
+  expect((await j('POST', comments, { cookie: root, body: { text: 'x' } })).status).toBe(404)
+  expect((await j('POST', comments, { cookie: kim, body: { text: ' ' } })).status).toBe(400)
+  const c1 = (await j('POST', comments, { cookie: kim, body: { text: ' Use Postgres 16 ' } })).body
+  expect(c1).toMatchObject({ kind: 'comment', text: 'Use Postgres 16' })
+  expect((await j('POST', `/api/tasks/${t}/runs/${r}/items`, { body: { kind: 'comment', text: 'forged' } })).status).toBe(400)
+  expect((await j('POST', `/api/tasks/${t}/runs/${r}/items`, { body: { kind: 'log', text: 'ok' } })).body.comments).toEqual([{ id: c1.id, text: 'Use Postgres 16' }])
+  expect((await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: {} })).body).toEqual({ ok: true })
+  const c2 = (await j('POST', comments, { cookie: kim, body: { text: 'and tests' } })).body.id
+  expect((await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: {} })).body).toEqual({ ok: true, comments: [{ id: c2, text: 'and tests' }] })
+  expect((await j('GET', `/api/tasks/${t}/runs/${r}`)).body.items.find((i: any) => i.id === c1.id).data).toMatchObject({ seen_at: expect.any(String) })
+  expect(await (await call('GET', `/api/tasks/${t}/md`)).text()).toContain("  - Author's comment: Use Postgres 16")
+  // a PATCH that ends the run doesn't take them: the owner's "mark failed" is one too; the next run reads them in the Markdown
+  const p2 = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'late comments' } })).body.id // outside p's stats
+  const other2 = (await j('POST', `/api/projects/${p2}/tasks`, { cookie: kim })).body.id
+  const r3 = (await j('POST', `/api/tasks/${other2}/runs`, { body: {} })).body.id
+  await j('POST', `/api/tasks/${other2}/runs/${r3}/comments`, { cookie: kim, body: { text: 'too late' } })
+  const late = (await j('POST', `/api/tasks/${other2}/runs/${r3}/comments`, { cookie: kim, body: { text: 'typo' } })).body.id
+  expect((await j('PUT', `/api/tasks/${other2}/runs/${r3}/items/${late}`, { cookie: kim, body: { text: 'x' } })).status).toBe(400) // not editable
+  expect((await j('PATCH', `/api/tasks/${other2}/runs/${r3}`, { body: { status: 'failed' } })).body).toEqual({ ok: true })
+  expect((await j('GET', `/api/tasks/${other2}/runs/${r3}`)).body.items[0].data.seen_at).toBeUndefined()
+
   expect((await j('PATCH', `/api/tasks/${t}/runs/${r}`, { body: { status: 'done', tokens: 1000, cost: 0.5 } })).body).toEqual({ ok: true })
+  expect((await j('POST', comments, { cookie: kim, body: { text: 'late' } })).status).toBe(409) // nobody would read it
   // the first finish counts: a later summary PATCH doesn't stretch the duration; in_progress clears it
   const finish = () => (db.prepare('select finished_at from runs where id = ?').get(r) as { finished_at: string | null }).finished_at
   db.prepare(`update runs set finished_at = '2001-01-01T00:00:00.000Z' where id = ?`).run(r)
@@ -1005,7 +1030,10 @@ test('brainstorms: mind maps, the owner edits and deletes output, picks become a
   expect((await j('PUT', `${items}/${map.id}`, { body: {} })).status).toBe(401)
 
   // questions: answered, not edited; deleting the open one stops the wait
-  const q = (await j('POST', items, { body: { kind: 'question', text: 'SSO too?' } })).body.id
+  const asked = (await j('POST', items, { body: { kind: 'question', text: 'SSO too?', options: [' Yes ', '', 5, 'x'.repeat(300), ...Array(12).fill('no')] } })).body
+  expect(asked.options).toEqual(['Yes', 'x'.repeat(200), 'no']) // strings only, once each, 10 at most
+  expect(await md()).toContain('with `options` for quick answers')
+  const q = asked.id
   const status = async () => (await j('GET', `/api/tasks/${b}/runs/${run}`)).body.status
   expect(await status()).toBe('waiting')
   expect((await put(q, { text: 'x' })).status).toBe(400)

@@ -404,10 +404,13 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
 
 // Read mode: the whole screen, drag to pan, scroll or pinch to zoom, Esc closes. onNodeClick: mind maps open a node.
 type ViewProps = { value: Diagram; onNodeClick?: (id: string) => void }
+const FILL = { maxZoom: 2, padding: 0.05 }
 const clicks = (on?: (id: string) => void) => (on ? { className: 'clickable', onNodeClick: (_: unknown, n: { id: string }) => on(n.id) } : {})
-export function DiagramViewer({ value, onClose, onNodeClick, title }: ViewProps & { onClose: () => void; title?: string }) {
+export function DiagramViewer({ value, onClose, onNodeClick, title }: ViewProps & { onClose: () => void; title?: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { ref.current?.showModal() }, [])
+  // the flow mounts once the dialog is open: measured inside a closed (display: none) dialog, it fits a 0×0 pane
+  const [open, setOpen] = useState(false)
+  useEffect(() => { ref.current?.showModal(); setOpen(true) }, [])
   const { nodes, edges } = useMemo(() => toFlow(layout(value)), [value])
   return (
     <dialog ref={ref} className="sd-modal" aria-label="Diagram" onCancel={(e) => { e.preventDefault(); onClose() }}>
@@ -417,18 +420,19 @@ export function DiagramViewer({ value, onClose, onNodeClick, title }: ViewProps 
         <span className="grow" />
         <button onClick={onClose}>Close</button>
       </div>
-      <ReadOnly.Provider value={true}>
+      {open && <ReadOnly.Provider value={true}>
         <ReactFlowProvider>
+          {/* fills the screen: a small diagram grows up to 2x, a big one shrinks to fit */}
           <ReactFlow
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
-            fitView fitViewOptions={{ maxZoom: 1.5 }} minZoom={0.1} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+            fitView fitViewOptions={FILL} minZoom={0.1} maxZoom={4} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
             zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }} {...clicks(onNodeClick)}
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1} />
-            <Controls showInteractive={false} />
+            <Controls showInteractive={false} fitViewOptions={FILL} />
           </ReactFlow>
         </ReactFlowProvider>
-      </ReadOnly.Provider>
+      </ReadOnly.Provider>}
     </dialog>
   )
 }
