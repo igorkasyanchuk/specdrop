@@ -463,7 +463,8 @@ export function Docs() {
           <kbd>@</kbd> links another task, paste or drop screenshots and files (big images show small: click one to see it full size),{' '}
           <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).{' '}
           <kbd>/snippet</kbd> inserts blocks you reuse: tick <b>snippet</b> on a template, then pick one or several.{' '}
-          <kbd>/wireframe</kbd> mocks up a screen: drag components (headers, fields, lists, tables…) from the catalog and write their text;
+          <kbd>/wireframe</kbd> mocks up a screen: drag components (headers, fields, lists, tables, menus, mobile bars…) from the catalog and write their text;
+          a dragged one snaps into line with the others, <b>Front</b> / <b>Back</b> stack them and the color dots fill them;
           a sketch's <b>Photo</b> button puts a screenshot or photo under it to draw over.</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>

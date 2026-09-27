@@ -31,7 +31,7 @@ ID=<task uuid>
 curl -s $H/api/tasks/$ID/md
 ```
 
-- Read all of it. Diagrams are given as text (nodes + edges) plus a PNG URL — open the PNG when layout matters.
+- Read all of it. Diagrams are given as text (nodes + edges) plus a PNG URL — open the PNG when layout matters. See "Reading diagrams" below.
 - Download attachments / images that matter (`curl -sO <url>`) and look at them.
 - "Previous runs" lists earlier attempts; if present, continue from them rather than redoing.
 - `@Title` links (`$H/t/<other id>`) are other specdrop tasks the author mentioned as context: read the relevant ones with `curl -s $H/api/tasks/<other id>/md`. Only read them; post results to this task only.
@@ -275,6 +275,36 @@ The task is a `draft` the user edits on the web. Screenshots or files the user g
 "Attach screenshots and files" above). Give them its `url`; don't start working on it unless asked.
 `404` = no such project of theirs, `409` = the project is full, `413` = the spec is too long.
 
+## Reading diagrams
+
+A diagram in the spec comes as a text block, then `Diagram image: <png url>`:
+
+```text
+Diagram type: flowchart
+Nodes:
+- [decision] Authed? (tag: AUTH, highlighted, fill: yellow)
+    lines of the node's sub, indented under it
+Edges:
+- Request -> Authed?
+- Authed? -> Serve page : yes
+- Worker --> Queue : retry
+```
+
+- `[shape]` is the node's kind (see the shapes by kind below), then its label. `highlighted` is what the author marked as
+  important; `fill: <color>` is a background color they picked to group or flag nodes (the spec's text usually says what it means).
+- Edges are `from -> to : label` by the nodes' labels; `-->` is dashed: async, optional or a return path.
+- **Wireframes** are UI mockups: read them as a screen, not a graph. They list components back to front, and a component
+  indented under another one sits on it (a button on a card on a browser window), with `@ x,y w×h`: its position and size
+  in px, y growing down. Things further down the list are drawn on top: a `dialog` or `toast` listed after the page covers it.
+  - The label is the component's own text (button caption, field label, title, the address in a `window`); its lines are
+    its items: links, list rows, tabs, options, chat messages, menu entries.
+  - In those lines `*` marks the current / picked / selected one (the open tab, the current page, a checked option, the
+    current step), `[Text]` is a button, `|` splits cells (`table` rows, the first one the header) or `name | value`
+    (`properties`, `settings`, `menu` shortcuts), `-` in a `menu` is a separator, leading spaces in a `tree` are its levels.
+  - `highlighted` on a component: a primary button, a checked checkbox, a switch that is on, a warning alert, a highlighted pricing plan or banner.
+  - Build what it shows with the project's real components and styles, not a copy of the wireframe look; ask (3b) when the
+    wireframe and the text disagree.
+
 ## Mind map format
 
 ```json
@@ -314,11 +344,20 @@ The task is a `draft` the user edits on the web. Screenshots or files the user g
   - er: `entity` (put fields in `sub`, one per line: `id uuid PK`)
   - swimlane: `lane`, `process`, `decision`, `terminal`
   - screenflow (UI screens and the user actions between them): `screen` (desktop window), `phone`, `action` (a click / tap, as a pill), `note`; put what is on a screen in `sub`, one line per element
-  - wireframe (a UI mockup, laid out like Balsamiq; give every node `x`, `y`, `w`, `h`): frames `window` (label: the address), `mobile`, `dialog`, `card`, `box`;
-    navigation `navbar`, `sidebar`, `tabs`, `breadcrumbs` (label `Home / Docs`), `pagination` (label `‹ 1 *2 3 ›`), `footer`;
-    inputs `button`, `input`, `textarea`, `select`, `checkbox`, `radio`, `toggle`, `search`; content `heading`, `text`, `image`, `avatar`, `list`, `table`, `chart` (sub: bar heights `4 7 5`), `video`;
-    feedback `alert`, `badge`, `progressbar` (label `60%`), `tooltip`; notes `callout` (label: a number), `note`.
-    `label` is the component's own text (caption, field label, title); `sub` holds its lines, one per line (links, list items, tabs, options; table rows with `|` between cells, the first row the header), a leading `*` marks the current / picked one and `[Text]` in a navbar is a button; `accent` makes a button primary, a checkbox checked, a toggle on. Frames sit behind what you place on them.
-- Node fields: `label`, optional `sub` (second line, monospace), `tag` (small chip, e.g. `DB`), `accent` (highlight — use on 1–2 nodes max), `x`, `y`, `w`, `h`.
+  - wireframe (a UI mockup, laid out like Balsamiq; give every node `x`, `y`, `w`, `h`):
+    frames `window` (label: the address), `appwindow` (desktop app, label: its title), `mobile`, `tablet`, `dialog`, `card`, `panel`, `drawer`, `box`;
+    navigation `navbar`, `sidebar`, `tabs`, `breadcrumbs` (label `Home / Docs`), `pagination` (label `‹ 1 *2 3 ›`), `footer`, `stepper` (sub: steps, `*` the current one), `link`;
+    inputs `button`, `iconbutton` (label: a glyph like `☰`), `input`, `password`, `date`, `textarea`, `select`, `checkbox`, `checklist`, `radio`, `toggle`, `search`,
+    `calendar` (label: the month, sub: picked days `3 17`), `slider` (sub `40%`), `rating` (label: stars out of 5), `chips`, `buttongroup`, `upload`;
+    content `heading`, `text`, `image`, `avatar`, `list`, `table`, `chart` (sub: bar heights `4 7 5`), `linechart` (sub: values), `piechart` (sub: slices), `video`,
+    `hero` (sub: text lines then `[Buttons]`), `stat` (sub: value, then a change like `+8%`), `accordion` (`*` the open section), `pricing` (sub: price, features, `[Button]`),
+    `product` (sub: price, `[Button]`), `post` (label: the author), `chat` (sub: messages, `*` yours), `timeline`, `kanban` (label: the column, sub: cards), `codeblock`, `divider`;
+    feedback `alert`, `badge`, `progressbar` (label `60%`), `tooltip`, `toast` (sub: its action), `banner` (sub: buttons), `spinner`, `skeleton`, `emptystate` (sub: text, `[Button]`);
+    desktop `menubar`, `menu` (sub `Copy | ⌘C`, `-` a separator), `toolstrip` (sub: buttons, `|` a separator), `tree` (two spaces per level), `properties` (sub `Width | 120`), `statusbar`, `console`;
+    mobile `appbar` (sub: actions on the right), `tabbar`, `bottomsheet`, `actionsheet` (sub: options, `*` destructive, the last one Cancel), `fab`, `settings` (sub `Wi-Fi | Home`, `on`/`off` draws a switch),
+    `notification` (label: the app, sub: title then text), `otp` (label: digits typed), `keyboard`; notes `callout` (label: a number), `note`.
+    `label` is the component's own text (caption, field label, title); `sub` holds its lines, one per line (links, list items, tabs, options; table rows with `|` between cells, the first row the header), a leading `*` marks the current / picked one and `[Text]` is a button; `accent` makes a button primary, a checkbox checked, a toggle on. Frames sit behind what you place on them.
+- Node fields: `label`, optional `sub` (second line, monospace), `tag` (small chip, e.g. `DB`), `accent` (highlight — use on 1–2 nodes max),
+  `fill` (background: `red`, `orange`, `yellow`, `green`, `blue`, `purple` or `gray`), `x`, `y`, `w`, `h`, `z` (layer: higher is on top; frames default to -1, the rest to 0).
 - Edge fields: `from`, `to`, optional `label`, `dashed` (async / return path), `accent`.
 - Omit `x`/`y` to get automatic left-to-right layout. `zone` and `lane` are containers: give them `x`,`y`,`w`,`h` and place child nodes inside.

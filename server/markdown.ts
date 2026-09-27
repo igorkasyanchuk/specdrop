@@ -3,7 +3,10 @@
 type Inline = { type: string; text?: string; href?: string; styles?: Record<string, unknown>; content?: Inline[]; props?: Record<string, any> }
 export type Block = { type: string; props?: Record<string, any>; content?: Inline[] | { rows?: { cells: any[] }[] }; children?: Block[] }
 
-export type DiagramNode = { id: string; shape: string; label: string; sub?: string; tag?: string; accent?: boolean; x?: number; y?: number; w?: number; h?: number }
+// z: layer, higher on top; fill: a palette name (FILLS in web/diagram.tsx)
+export type DiagramNode = {
+  id: string; shape: string; label: string; sub?: string; tag?: string; accent?: boolean; fill?: string; x?: number; y?: number; w?: number; h?: number; z?: number
+}
 export type DiagramEdge = { id?: string; from: string; to: string; label?: string; dashed?: boolean; accent?: boolean; fromSide?: string; toSide?: string }
 export type Diagram = { kind: string; nodes: DiagramNode[]; edges: DiagramEdge[] }
 
@@ -23,7 +26,8 @@ export function normalizeDiagram(d: any): Diagram | null {
     kind: String(d.kind ?? 'flowchart'),
     nodes: nodes.map((n) => ({
       id: text(n.id) ?? fresh(), shape: text(n.shape) ?? 'process', label: text(n.label) ?? '', sub: text(n.sub), tag: text(n.tag),
-      accent: n.accent === true || undefined, x: num(n.x), y: num(n.y), w: num(n.w), h: num(n.h),
+      accent: n.accent === true || undefined, fill: typeof n.fill === 'string' && /^[a-z]{1,16}$/.test(n.fill) ? n.fill : undefined,
+      x: num(n.x), y: num(n.y), w: num(n.w), h: num(n.h), z: num(n.z),
     })),
     edges: objects(d.edges).filter((e) => text(e.from) && text(e.to)).map((e) => ({
       id: text(e.id), from: String(e.from), to: String(e.to), label: text(e.label),
@@ -96,14 +100,33 @@ function inline(content: Inline[] | undefined, base: string): string {
 
 export function diagramToText(d: Diagram): string {
   const name = new Map(d.nodes.map((n) => [n.id, n.label || n.id]))
-  const lines = [`Diagram type: ${d.kind}`, 'Nodes:']
-  for (const n of d.nodes) {
-    const extra = [n.tag && `tag: ${n.tag}`, n.accent && 'highlighted'].filter(Boolean).join(', ')
-    // a wireframe is a layout: where each component sits and how big it is
-    const at = d.kind === 'wireframe' && n.x != null && n.y != null ? ` @ ${n.x},${n.y}${n.w && n.h ? ` ${n.w}×${n.h}` : ''}` : ''
-    lines.push(`- [${n.shape}] ${n.label || n.id}${extra ? ` (${extra})` : ''}${at}`)
-    if (n.sub) for (const l of n.sub.split('\n')) lines.push(`    ${l}`)
+  const wire = d.kind === 'wireframe'
+  // a wireframe is a layout: back to front, each component under the one it sits on, with where it sits and how big it is
+  const z = (n: DiagramNode) => Number(n.z) || 0 // spec diagrams aren't normalized
+  const nodes = wire ? d.nodes.map((n, i) => [n, i] as const).sort(([a, i], [b, j]) => z(a) - z(b) || i - j).map(([n]) => n) : d.nodes
+  const sized = (o: DiagramNode) => o.x != null && o.y != null && !!o.w && !!o.h
+  const area = (o: DiagramNode) => o.w! * o.h!
+  const kids = new Map<DiagramNode | undefined, DiagramNode[]>()
+  nodes.forEach((n, i) => {
+    // the smallest component behind it that holds all of it (a tie: the upper one). Diagrams saved before layers have no z
+    // and list frames anywhere: a bigger one without z counts as behind
+    let on: DiagramNode | undefined
+    if (wire && sized(n)) nodes.forEach((o, j) => {
+      if (o === n || !sized(o) || !(j < i || (o.z == null && area(o) > area(n)))) return
+      if (o.x! <= n.x! && o.y! <= n.y! && o.x! + o.w! >= n.x! + n.w! && o.y! + o.h! >= n.y! + n.h! && (!on || area(o) <= area(on))) on = o
+    })
+    if (!kids.has(on)) kids.set(on, [])
+    kids.get(on)!.push(n)
+  })
+  const lines = [`Diagram type: ${d.kind}`, wire ? 'Components, back to front (indented: sits on the one above), @ x,y w×h:' : 'Nodes:']
+  const put = (n: DiagramNode, pad: string) => {
+    const extra = [n.tag && `tag: ${n.tag}`, n.accent && 'highlighted', n.fill && `fill: ${n.fill}`].filter(Boolean).join(', ')
+    const at = wire && n.x != null && n.y != null ? ` @ ${n.x},${n.y}${n.w && n.h ? ` ${n.w}×${n.h}` : ''}` : ''
+    lines.push(`${pad}- [${n.shape}] ${n.label || n.id}${extra ? ` (${extra})` : ''}${at}`)
+    if (n.sub) for (const l of n.sub.split('\n')) lines.push(`${pad}    ${l}`)
+    for (const c of kids.get(n) ?? []) put(c, pad + '  ')
   }
+  for (const n of kids.get(undefined) ?? []) put(n, '')
   if (d.edges.length) lines.push('Edges:')
   for (const e of d.edges) {
     const arrow = e.dashed ? '-->' : '->'

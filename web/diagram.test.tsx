@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { Node, Edge } from '@xyflow/react'
 import { toPng } from 'html-to-image'
-import { DiagramEditor, DiagramView, DiagramViewer, layout, straightened, toFlow } from './diagram.tsx'
+import { DiagramEditor, DiagramView, DiagramViewer, WIRES, layout, snap, straightened, toFlow } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 
 vi.mock('html-to-image', () => ({ toPng: vi.fn(async () => 'data:image/png;base64,AA==') }))
@@ -423,7 +423,7 @@ describe('wireframes', () => {
   test('the catalog: grouped components, searchable; click adds one, a drop adds it where it lands; frames go behind', async () => {
     const { container, ids, saved } = setup(W([]))
     const catalog = screen.getByRole('complementary', { name: 'Components' })
-    expect([...catalog.querySelectorAll('.eyebrow')].map((e) => e.textContent)).toEqual(['frames', 'navigation', 'inputs', 'content', 'feedback', 'notes'])
+    expect([...catalog.querySelectorAll('.eyebrow')].map((e) => e.textContent)).toEqual(['frames', 'navigation', 'inputs', 'content', 'feedback', 'desktop', 'mobile', 'notes'])
     expect(screen.queryByRole('button', { name: '+ button' })).toBeNull() // no toolbar buttons: the catalog has them
     expect(catalog.querySelector('.wire-thumb .sd-button')).not.toBeNull() // a live preview
     fireEvent.change(screen.getByLabelText('Find a component'), { target: { value: 'drop' } })
@@ -459,5 +459,114 @@ describe('wireframes', () => {
     fireEvent.keyDown(screen.getByPlaceholderText('Caption (Accent: primary)'), { key: 'Escape' })
     fireEvent.doubleClick(node('l').querySelector('.sd-node')!)
     expect(node('l').querySelector('textarea')!.getAttribute('placeholder')).toBe('Items, one per line: * the selected one')
+  })
+
+  test('82 components, each drawn in the catalog without a crash', () => {
+    expect(Object.keys(WIRES)).toHaveLength(82)
+    const { container } = render(<DiagramView value={W(Object.keys(WIRES).map((k, i) => ({ id: k, shape: k, label: `L${i}`, sub: 'a\n*b\n-\n|\nc | d' })))} />)
+    expect(container.querySelectorAll('.sd-node.wire')).toHaveLength(82)
+  })
+
+  test('the new components draw from their text too', () => {
+    const { container } = render(<DiagramView value={W([
+      at('st', 'stepper', '', 'Account\nPlan\n*Pay\nDone'), at('ca', 'calendar', 'May', '3 17'), at('ra', 'rating', '3.6'),
+      at('bg', 'buttongroup', '', 'Day\n*Week'), at('tr', 'tree', '', 'src\n  *app.ts\nREADME'), at('me', 'menu', '', 'Cut | ⌘X\n-\n*Paste'),
+      at('se', 'settings', '', 'Wi-Fi | Home\nBluetooth | on\nAbout'), at('ot', 'otp', '4 2'), at('pi', 'piechart', '', '1 3'),
+      at('li', 'linechart', '', '0 5'), at('ac', 'actionsheet', '', '*Delete\nCancel'), at('sa', 'stat', 'Churn', '4%\n-1%'),
+      at('he', 'hero', 'Hi', 'text\n[Go]\n[More]'), at('pr', 'pricing', 'Pro', '$9\nA\n[Buy]'), at('ch', 'chat', '', 'hi\n*yo'),
+      at('pa', 'password', 'Password', '••'), at('sl', 'slider', 'Vol', '30%'), at('cl', 'checklist', '', '*a\nb'),
+    ])} />)
+    const q = (sel: string) => container.querySelector<HTMLElement>(sel)!
+    const all = (sel: string) => [...container.querySelectorAll<HTMLElement>(sel)]
+    expect(all('.sd-stepper .w-step').map((e) => e.className)).toEqual(['w-step done', 'w-step done', 'w-step on', 'w-step'])
+    expect(all('.sd-stepper b').map((e) => e.textContent)).toEqual(['✓', '✓', '3', '4'])
+    expect(all('.sd-calendar .w-day.on').map((e) => e.textContent)).toEqual(['3', '17'])
+    expect(q('.sd-rating .w-stars').textContent).toBe('★★★★★') // 4 on, 1 off
+    expect(q('.sd-rating .w-stars i').textContent).toBe('★')
+    expect(q('.sd-buttongroup .w-seg.on').textContent).toBe('Week')
+    expect(all('.sd-tree .w-item').map((e) => [e.textContent, e.style.paddingLeft, e.classList.contains('on')])).toEqual([['▾src', '6px', false], ['app.ts', '18px', true], ['README', '6px', false]])
+    expect(container.querySelectorAll('.sd-menu hr')).toHaveLength(1)
+    expect(q('.sd-menu .w-item').textContent).toBe('Cut⌘X')
+    expect(q('.sd-settings .w-toggle').classList.contains('on')).toBe(true)
+    expect(all('.sd-settings .w-small').map((e) => e.textContent)).toEqual(['Home ›', ' ›'])
+    expect(all('.sd-otp .w-digit').map((e) => e.textContent + (e.classList.contains('on') ? '|' : ''))).toEqual(['4', '2', '|', '', '', ''])
+    expect(q('.sd-piechart .w-pie').style.background).toContain('conic-gradient')
+    expect(q('.sd-linechart polyline').getAttribute('points')).toBe('0,100 100,0')
+    expect(all('.sd-actionsheet .w-opt').map((e) => e.className)).toEqual(['w-opt on', 'w-opt w-cancel'])
+    expect(q('.sd-stat .w-down').textContent).toBe('-1%')
+    expect(all('.sd-hero .w-btn').map((e) => e.className)).toEqual(['w-btn on', 'w-btn'])
+    expect(all('.sd-pricing .w-feat').map((e) => e.textContent)).toEqual(['A'])
+    expect(q('.sd-chat .w-msg.on').textContent).toBe('yo')
+    expect(q('.sd-password .w-ico')).not.toBeNull()
+    expect(q('.sd-slider .w-track b').style.left).toBe('30%')
+    expect(all('.sd-checklist .w-box').map((e) => e.classList.contains('on'))).toEqual([true, false])
+  })
+
+  test('fill is a palette name; anything else (output from anyone with the link) draws unfilled', () => {
+    const { container } = render(<DiagramView value={W([{ ...at('a', 'button', 'A'), fill: 'blue' }, { ...at('b', 'button', 'B'), fill: 'url(x)' }, { ...at('c', 'button', 'C'), fill: 'constructor' }])} />)
+    const [a, b, c] = container.querySelectorAll<HTMLElement>('.sd-node')
+    expect(a.classList.contains('filled')).toBe(true)
+    expect(a.style.getPropertyValue('--node-fill')).toContain('#0090ff')
+    for (const x of [b, c]) { expect(x.classList.contains('filled')).toBe(false); expect(x.getAttribute('style')).toBeNull() }
+  })
+
+  test('Front / Back move the selection above or under the rest; fill swatches paint it; both saved', async () => {
+    const { node, select, saved } = setup(W([
+      { ...at('w', 'window', 'site'), w: 300, h: 200 }, { ...at('b', 'button', 'Go'), x: 20, y: 20 }, { ...at('d', 'dialog', 'Sure?'), x: 10, y: 10, z: 3 },
+    ]))
+    expect(['w', 'b', 'd'].map((id) => node(id).style.zIndex)).toEqual(['-1', '0', '3'])
+    click('Front') // nothing selected
+    select('w')
+    click('Front')
+    click('Fill yellow')
+    let [d] = await saved()
+    expect(d.nodes.map((n) => [n.id, n.z, n.fill])).toEqual([['w', 4, 'yellow'], ['b', 0, undefined], ['d', 3, undefined]])
+    click('Back')
+    click('No fill')
+    ;[d] = await saved()
+    expect(d.nodes.map((n) => [n.id, n.z, n.fill])).toEqual([['w', -1, undefined], ['b', 0, undefined], ['d', 3, undefined]])
+  })
+})
+
+test('dragging a node snaps it to the others and shows guides until it is dropped', async () => {
+  const { node, container, saved } = setup({ kind: 'flowchart', edges: [], nodes: [
+    { id: 'a', shape: 'process', label: 'A', x: 0, y: 100, w: 100, h: 40 }, { id: 'b', shape: 'process', label: 'B', x: 300, y: 100, w: 100, h: 40 },
+  ] })
+  const mouse = (type: string, target: EventTarget, clientX: number, clientY: number) =>
+    act(() => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY })
+      Object.defineProperty(e, 'view', { value: window }) // d3-drag listens on the event's window; jsdom won't take it in the constructor
+      target.dispatchEvent(e)
+    })
+  mouse('mousedown', node('b'), 350, 120)
+  // jsdom has no layout: the grid-snapped drag lands b a few px off a's row, and the guides pull it back
+  mouse('mousemove', window, 340, 110)
+  mouse('mousemove', window, 339, 109)
+  expect(container.querySelectorAll('.sd-guides line').length).toBeGreaterThan(0)
+  mouse('mouseup', window, 339, 109)
+  expect(container.querySelectorAll('.sd-guides line')).toHaveLength(0)
+  await act(() => new Promise((r) => setTimeout(r, 1))) // d3-drag swallows the click right after a drag
+  const [d] = await saved()
+  expect(d.nodes[1].y).toBe(100)
+  expect(d.nodes[1].x).not.toBe(300) // it did move
+})
+
+describe('snap', () => {
+  const box = (x: number, y: number, w = 100, h = 40) => ({ x, y, w, h })
+  test('a dragged node snaps its left, center or right to another within 6px, and shows the lines it shares', () => {
+    // left edge 4px off the other's left; middle 3px off its middle
+    expect(snap(box(104, 203), [box(100, 0), box(0, 200)])).toEqual({
+      x: 100, y: 200,
+      guides: [
+        { x1: 100, x2: 100, y1: 0, y2: 240 }, { x1: 150, x2: 150, y1: 0, y2: 240 }, { x1: 200, x2: 200, y1: 0, y2: 240 },
+        { x1: 100, x2: 100, y1: 200, y2: 240 }, // its left on the other's right
+        { y1: 200, y2: 200, x1: 0, x2: 200 }, { y1: 220, y2: 220, x1: 0, x2: 200 }, { y1: 240, y2: 240, x1: 0, x2: 200 },
+      ],
+    })
+  })
+  test('the nearest line wins: a smaller box centers on a bigger one; nothing near stays put', () => {
+    expect(snap(box(43, 500, 20, 20), [box(0, 0)])).toEqual({ x: 40, y: 500, guides: [{ x1: 50, x2: 50, y1: 0, y2: 520 }] })
+    expect(snap(box(500, 500), [box(0, 0)])).toEqual({ x: 500, y: 500, guides: [] })
+    expect(snap(box(3, 3), [])).toEqual({ x: 3, y: 3, guides: [] })
   })
 })

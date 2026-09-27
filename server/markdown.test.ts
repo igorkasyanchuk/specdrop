@@ -129,14 +129,14 @@ test('normalizeDiagram keeps only well-typed nodes and edges', () => {
   assert.equal(normalizeDiagram({ nodes: 'x' }), null)
   assert.equal(normalizeDiagram(null), null)
   const d = JSON.parse(JSON.stringify(normalizeDiagram({
-    nodes: [null, 3, [1], { id: 7, label: { x: 1 }, x: 'NaN', y: 5, accent: 'yes' }, { label: 'no id' }, { id: 'n0', label: 'taken' }],
+    nodes: [null, 3, [1], { id: 7, label: { x: 1 }, x: 'NaN', y: 5, accent: 'yes', fill: 'url(x)', z: '9' }, { label: 'no id', fill: 'blue', z: -2 }, { id: 'n0', label: 'taken' }],
     edges: [null, { from: 7, to: 'b', label: 2, fromSide: 'zz', toSide: 'l', dashed: true }, { from: 'a' }],
   })))
   assert.deepEqual(d, {
     kind: 'flowchart',
     nodes: [
       { id: '7', shape: 'process', label: '[object Object]', y: 5 },
-      { id: 'n1', shape: 'process', label: 'no id' },
+      { id: 'n1', shape: 'process', label: 'no id', fill: 'blue', z: -2 },
       { id: 'n0', shape: 'process', label: 'taken' },
     ],
     edges: [{ from: '7', to: 'b', label: '2', toSide: 'l', dashed: true }],
@@ -170,11 +170,35 @@ test('a sketch over a photo says so', () => {
   expect(blocksToMarkdown([sketch({ shapes: [] })], 'https://h')).toBe('Sketch (hand drawing): https://h/p.png')
 })
 
-test('a wireframe lists where each component sits', () => {
+test('a wireframe lists its components back to front, each under the one it sits on', () => {
   const md = diagramToText({ kind: 'wireframe', nodes: [
-    { id: 'b', shape: 'button', label: 'Pay', accent: true, x: 20, y: 400, w: 160, h: 38 },
+    { id: 'b', shape: 'button', label: 'Pay', accent: true, fill: 'green', x: 20, y: 400, w: 160, h: 38 },
     { id: 't', shape: 'table', label: '', sub: 'A | B\n1 | 2', x: 0, y: 0 },
     { id: 'n', shape: 'note', label: 'loose' },
+    { id: 'w', shape: 'window', label: 'shop.com', x: 0, y: 0, w: 640, h: 480, z: -1 },
+    { id: 'c', shape: 'card', label: 'Cart', x: 10, y: 380, w: 300, h: 90, z: -1 },
+    // on top of the card by layer, though listed first, and wider than the button: not the button's frame
+    { id: 'd', shape: 'dialog', label: 'Sure?', x: 0, y: 390, w: 400, h: 60, z: 5 },
   ], edges: [] })
-  expect(md).toBe('Diagram type: wireframe\nNodes:\n- [button] Pay (highlighted) @ 20,400 160×38\n- [table] t @ 0,0\n    A | B\n    1 | 2\n- [note] loose')
+  expect(md).toBe([
+    'Diagram type: wireframe',
+    'Components, back to front (indented: sits on the one above), @ x,y w×h:',
+    '- [window] shop.com @ 0,0 640×480',
+    '  - [card] Cart @ 10,380 300×90',
+    '    - [button] Pay (highlighted, fill: green) @ 20,400 160×38',
+    '  - [dialog] Sure? @ 0,390 400×60',
+    '- [table] t @ 0,0',
+    '    A | B',
+    '    1 | 2',
+    '- [note] loose',
+  ].join('\n'))
+})
+
+test('a wireframe saved without layers still nests components in their frame, whatever the list order', () => {
+  const md = diagramToText({ kind: 'wireframe', nodes: [
+    { id: 'b', shape: 'button', label: 'Go', x: 10, y: 10, w: 50, h: 20, z: 'x' as any },
+    { id: 'w', shape: 'window', label: 'site', x: 0, y: 0, w: 300, h: 200 },
+    { id: 'c', shape: 'box', label: 'twin', x: 0, y: 0, w: 300, h: 200 },
+  ], edges: [] })
+  expect(md.split('\n').slice(2)).toEqual(['- [window] site @ 0,0 300×200', '  - [box] twin @ 0,0 300×200', '    - [button] Go @ 10,10 50×20'])
 })
