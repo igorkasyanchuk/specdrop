@@ -461,8 +461,8 @@ export function Docs() {
         <li><b>make a project</b> for each app, repo or client (its <b>settings</b>, in the <b>⋯</b> menu, hold the name, description, <b>agent context</b> that every task’s spec starts with, archive and delete), then <b>+ new task</b> in it.</li>
         <li><b>write the spec</b> like you would for a colleague. <kbd>/</kbd> adds blocks (checklists, code, images, files, diagrams, sketches),{' '}
           <kbd>@</kbd> links another task, paste or drop screenshots and files (big images show small: click one to see it full size),{' '}
-          <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).
-          <kbd>/snippet</kbd> inserts blocks you reuse: tick <b>snippet</b> on a template, then pick one or several.
+          <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).{' '}
+          <kbd>/snippet</kbd> inserts blocks you reuse: tick <b>snippet</b> on a template, then pick one or several.{' '}
           <kbd>/wireframe</kbd> mocks up a screen: drag components (headers, fields, lists, tables…) from the catalog and write their text;
           a sketch's <b>Photo</b> button puts a screenshot or photo under it to draw over.</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
@@ -471,7 +471,7 @@ export function Docs() {
           the tab title counts the questions and a chime plays in any open specdrop tab (a desktop notification too, if you turn it on in your profile); answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too); <kbd>⌘↵</kbd> sends an answer or a comment.</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: <b>unlock spec</b> in the task's <b>⋯</b> menu edits it anyway.
           A running run shows how long it has run and when the agent last reported (amber after 15 quiet minutes), and its header (and the task's pill in the header bar) shows the agent's latest % estimate; one that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died.
-          The icon next to <b>output</b> puts the newest logs first (per project). <b>copy md</b> in a run's <b>⋯</b> menu copies its summary, links and write-ups for a PR description or Slack. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).
+          The icon next to <b>output</b> shows each run's items newest first, links still on top (per project). <b>copy md</b> in a run's <b>⋯</b> menu copies its summary, links and write-ups for a PR description or Slack. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).{' '}
           <b>←</b> / <b>→</b> next to the title step through the project's drafts and in-progress tasks and brainstorms (done and archived ones have no arrows).</li>
         <li><b>compare</b>: the project page’s <b>runs</b> panel shows tasks done this week, run times, failure share and cost per agent and model.</li>
         <li><b>brainstorm</b> before you build: the <b>brainstorms</b> tab of a project holds specs for ideas. Your agent posts options, mockups and a
@@ -483,11 +483,11 @@ export function Docs() {
           Review them, then hand each to an agent. Run it again and it sees what it already made.</li>
         <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent tokens</b> (one per computer, named), put the <code>export SPECDROP_TOKEN=…</code> line in that computer’s shell profile (or the project’s gitignored <code>.env</code>),
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. A token can only list projects and add tasks; revoke one without touching the others.</li>
-        <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick <b>archived</b> in its status filter;
+        <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick <b>archived</b> in its status filter;{' '}
           <b>archive done</b> in a project's <b>⋯</b> menu archives every done task at once;
           an archived project moves to <b>projects → archived</b>. The funnel next to a project's search filters its list by status and label
           (add labels on a task page: a new name makes a new label; delete them in project settings). Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
-        <li><b>duplicate</b> a task (on its page or its row) for a new draft with the same spec and files, without the runs. <b>.md</b> downloads the spec as a Markdown file, for repo docs or other tools.</li>
+        <li><b>duplicate</b> a task (the <b>⋯</b> menu on its page or its row) for a new draft with the same spec and files, without the runs. <b>download .md</b> in the task's <b>⋯</b> menu saves the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
       <p className="hint"><b>copy share link</b> in a task's <b>⋯</b> menu copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
         <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs) and lists your last 3 visited tasks first.
@@ -713,7 +713,7 @@ export function Admin() {
 // ---------- / (logged out): landing ----------
 const FEATURES = [
   ['blocks, not prompts', 'A Notion-like editor: headings, checklists, code, tables, links. Type / for anything.'],
-  ['diagrams + sketches', 'Flowcharts, architecture, state machines, ER, swimlanes, screen flows — or just draw it. Agents get text and a PNG.'],
+  ['diagrams + sketches', 'Flowcharts, architecture, state machines, ER, swimlanes, screen flows, UI wireframes — or just draw it, over a screenshot too. Agents get text and a PNG.'],
   ['paste anything', 'Screenshots, PDFs, logs, mockups: paste or drop them in and they become attachments.'],
   ['output lands back in the task', 'Agents post runs with logs, markdown, links, files, diagrams and HTML previews. The page updates live.'],
   ['projects + templates', 'Group tasks per app or client. Save the specs you repeat as templates and start from them.'],
