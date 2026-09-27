@@ -356,7 +356,7 @@ function WireArt({ data: { shape, label, sub, accent } }: { data: NData }) {
       {shape === 'emptystate' && <Icon d="M1.5 6.5l1.5-4.5h6l1.5 4.5v3h-9zM1.5 6.5h3l.5 1.5h2l.5-1.5h3" w={28} />}
       <div className="w-head">{label}</div>
       {texts.filter((t) => !isBtn(t)).map((t, i) => <div key={i} className="w-text">{t}</div>)}
-      <div className="w-foot"><Btns texts={texts} primary={0} /></div></>
+      {texts.some(isBtn) && <div className="w-foot"><Btns texts={texts} primary={0} /></div>}</>
     case 'stat': {
       const [value, change] = texts
       return <><span className="w-small">{label}</span><b className="w-big">{value}</b>
