@@ -245,7 +245,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
       lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)
       for (const i of r.items) {
         if (i.kind === 'comment') lines.push(`  - Author's comment: ${String(i.data?.text ?? '').replace(/\n/g, '\n    ')}`)
-        if (i.kind === 'html') lines.push(`  - HTML page “${String(i.data?.title || 'HTML').replace(/\n/g, ' ')}”: \`curl -s ${api}/items/${i.id}/html\``)
+        if (i.kind === 'html') lines.push(`  - HTML page “${String(i.data?.title || 'HTML').replace(/\s+/g, ' ')}”: \`curl -s ${api}/items/${i.id}/html\``)
       }
     }
   }
@@ -283,7 +283,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     'Read every response and follow the comments like the spec.',
     '',
     'Other item kinds: `{"kind":"html","title":"...","html":"<!doctype html>..."}` (an interactive prototype or report: one self-contained page, ' +
-    'rendered in a sandboxed iframe 560px tall; earlier ones come back as text from `' + `${api}/items/<item>/html` + '`), ',
+    `rendered in a sandboxed iframe 560px tall; earlier ones come back as text from \`${api}/items/<item>/html\`), `,
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`, ',
     '`{"kind":"mindmap","title":"...","root":{"label":"Idea","content":"Markdown notes (optional)","children":[{"label":"Branch","children":[]}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,

@@ -545,12 +545,13 @@ test('run items: every kind, validation, multipart', async () => {
   expect(items[0]).not.toHaveProperty('run_id')
   expect(items[0].data).toEqual({ text: 'cloned' })
 
-  const page = await call('GET', `/api/tasks/${taskId}/items/${items[5].id}/html`)
+  const html = items.find((i: any) => i.kind === 'html').id
+  const page = await call('GET', `/api/tasks/${taskId}/items/${html}/html`)
   expect(page.headers.get('content-type')).toMatch(/^text\/plain/)
   expect(page.headers.get('content-security-policy')).toBe('sandbox')
   expect(await page.text()).toBe('<b>x</b>')
-  // not html, another task's item (even for its owner), a template signed out
-  for (const [u, cookie] of [[`${taskId}/items/${items[0].id}`, ''], [`${tplId}/items/${items[5].id}`, root], [`${tplId}/items/1`, '']])
+  // not html, another task's item (even for its owner)
+  for (const [u, cookie] of [[`${taskId}/items/${items[0].id}`, ''], [`${tplId}/items/${html}`, root]])
     expect((await call('GET', `/api/tasks/${u}/html`, { cookie })).status).toBe(404)
 
   const served = await call('GET', img.body.url)

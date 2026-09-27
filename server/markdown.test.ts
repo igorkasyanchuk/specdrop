@@ -104,7 +104,7 @@ test('task markdown lists previous runs with the author\'s comments', () => {
   const md = taskToMarkdown({ id: 'abc', title: '', status: 'done', input: [], created_at: '', updated_at: '' }, [
     { id: 'r1', status: 'done', summary: 'shipped', created_at: '2026-01-01', finished_at: null, items: [comment, { ...comment, kind: 'log' }] },
     { id: 'r2', status: 'failed', summary: '', created_at: '2026-01-02', finished_at: null,
-      items: [{ id: 7, kind: 'html', data: { title: 'Kanban\nboard', html: '<b>x</b>' }, created_at: '' }, { id: 8, kind: 'html', data: {}, created_at: '' }] },
+      items: [{ id: 7, kind: 'html', data: { title: 'Kanban\r\nboard', html: '<b>x</b>' }, created_at: '' }, { id: 8, kind: 'html', data: {}, created_at: '' }] },
   ], 'https://h')
   assert.match(md, /^# Untitled task\n/)
   assert.match(md, /_\(empty\)_/)
