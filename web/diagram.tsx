@@ -11,15 +11,63 @@ import type { Diagram, DiagramEdge } from '../server/markdown.ts'
 
 export type { Diagram }
 
-// def: shape added by double-clicking empty canvas; aliases: more words that find it in the slash menu
-export const KINDS: Record<string, { title: string; shapes: string[]; def: string; aliases?: string[] }> = {
+// ---------- wireframes: UI components from a catalog, laid out by drag and drop (like Balsamiq) ----------
+// label: the component's own text (caption, field label, title); sub: its lines, one per line (links, list items, table rows
+// with | between cells, tab names), a leading * marks the current / picked one; accent: primary, checked, on, warning.
+// frame: sits behind whatever is dropped on it
+type Wire = { title: string; group: string; size: [number, number]; label: string; sub?: string; hint?: string; lines?: string; frame?: boolean }
+export const WIRES: Record<string, Wire> = {
+  window: { title: 'Browser window', group: 'Frames', size: [640, 420], label: 'myapp.com', hint: 'Address', frame: true },
+  mobile: { title: 'Mobile screen', group: 'Frames', size: [260, 480], label: 'Screen title', frame: true },
+  dialog: { title: 'Dialog', group: 'Frames', size: [360, 190], label: 'Dialog title', sub: 'Are you sure you want to do this?', lines: 'Message', frame: true },
+  card: { title: 'Card', group: 'Frames', size: [240, 150], label: 'Card title', sub: 'A short description of what this card holds.', lines: 'Text', frame: true },
+  box: { title: 'Box', group: 'Frames', size: [200, 120], label: '', hint: 'Caption (optional)', frame: true },
+  navbar: { title: 'Header / nav bar', group: 'Navigation', size: [640, 52], label: 'Logo', sub: '*Home\nPricing\nDocs\n[Sign in]', hint: 'Logo / app name',
+    lines: 'Links, one per line: * the current page, [Text] a button' },
+  sidebar: { title: 'Sidebar menu', group: 'Navigation', size: [180, 300], label: 'My app', sub: '*Dashboard\nProjects\nTeam\nSettings', hint: 'Title',
+    lines: 'Items, one per line: * the current one' },
+  tabs: { title: 'Tabs', group: 'Navigation', size: [360, 36], label: '', sub: '*Overview\nActivity\nSettings', hint: 'Caption (optional)', lines: 'Tabs, one per line: * the open one' },
+  breadcrumbs: { title: 'Breadcrumbs', group: 'Navigation', size: [280, 24], label: 'Home / Projects / Alpha', hint: 'Path, parts split by /' },
+  pagination: { title: 'Pagination', group: 'Navigation', size: [230, 32], label: '‹ 1 *2 3 … 9 ›', hint: 'Pages split by spaces: * the current one' },
+  footer: { title: 'Footer', group: 'Navigation', size: [640, 56], label: '© 2026 My app', sub: 'Privacy\nTerms\nContact', lines: 'Links, one per line' },
+  button: { title: 'Button', group: 'Inputs', size: [120, 36], label: 'Button', hint: 'Caption (Accent: primary)' },
+  input: { title: 'Text field', group: 'Inputs', size: [240, 58], label: 'Email', sub: 'you@example.com', hint: 'Field label', lines: 'Placeholder or value' },
+  textarea: { title: 'Text area', group: 'Inputs', size: [240, 110], label: 'Message', sub: 'Write something…', hint: 'Field label', lines: 'Placeholder or value' },
+  select: { title: 'Dropdown', group: 'Inputs', size: [200, 58], label: 'Country', sub: 'Choose…', hint: 'Field label', lines: 'Selected value' },
+  checkbox: { title: 'Checkbox', group: 'Inputs', size: [180, 22], label: 'Remember me', hint: 'Caption (Accent: checked)' },
+  radio: { title: 'Radio group', group: 'Inputs', size: [180, 52], label: '', sub: '*Monthly\nYearly', hint: 'Caption (optional)', lines: 'Options, one per line: * the picked one' },
+  toggle: { title: 'Toggle', group: 'Inputs', size: [180, 24], label: 'Notifications', hint: 'Caption (Accent: on)' },
+  search: { title: 'Search box', group: 'Inputs', size: [240, 36], label: 'Search…', hint: 'Placeholder' },
+  heading: { title: 'Heading', group: 'Content', size: [320, 40], label: 'Page title', hint: 'Heading' },
+  text: { title: 'Paragraph', group: 'Content', size: [320, 64], label: 'A sentence or two that explain this part of the page.', hint: 'Text (empty: placeholder lines)' },
+  image: { title: 'Image', group: 'Content', size: [240, 150], label: '', hint: 'Caption (optional)' },
+  avatar: { title: 'Avatar', group: 'Content', size: [150, 40], label: 'Ann Lee', hint: 'Name' },
+  list: { title: 'List', group: 'Content', size: [240, 116], label: '', sub: 'First item\nSecond item\nThird item', hint: 'Title (optional)',
+    lines: 'Items, one per line: * the selected one' },
+  table: { title: 'Table', group: 'Content', size: [380, 116], label: '', sub: 'Name | Status | Date\nFix login | done | Sep 2\nCSV export | draft | Sep 5',
+    hint: 'Title (optional)', lines: 'Rows, one per line, cells split by |: the first row is the header' },
+  chart: { title: 'Chart', group: 'Content', size: [280, 160], label: 'Revenue', sub: '4 7 5 9 6 8', hint: 'Title', lines: 'Bar heights, split by spaces' },
+  video: { title: 'Video', group: 'Content', size: [280, 160], label: '', hint: 'Caption (optional)' },
+  alert: { title: 'Alert', group: 'Feedback', size: [360, 44], label: 'Saved. Your changes are live.', hint: 'Message (Accent: warning)' },
+  badge: { title: 'Badge', group: 'Feedback', size: [72, 24], label: 'New', hint: 'Text' },
+  progressbar: { title: 'Progress bar', group: 'Feedback', size: [240, 22], label: '60%', hint: 'Percent, e.g. 60%' },
+  tooltip: { title: 'Tooltip', group: 'Feedback', size: [180, 48], label: 'A helpful hint', hint: 'Text' },
+  callout: { title: 'Callout', group: 'Notes', size: [28, 28], label: '1', hint: 'Number' },
+}
+// the catalog's groups in order; note is the flowchart's sticky note
+const CATALOG = [...new Set(Object.values(WIRES).map((w) => w.group))].map((g) => [g, [...Object.keys(WIRES).filter((k) => WIRES[k].group === g), ...(g === 'Notes' ? ['note'] : [])]] as const)
+
+// def: shape added by double-clicking empty canvas; aliases: more words that find it in the slash menu; catalog: shapes come from a side panel
+export const KINDS: Record<string, { title: string; shapes: string[]; def: string; aliases?: string[]; catalog?: boolean }> = {
   flowchart: { title: 'Flowchart', shapes: ['terminal', 'process', 'decision', 'io', 'note'], def: 'process' },
   architecture: { title: 'Architecture', shapes: ['service', 'database', 'queue', 'external', 'zone'], def: 'service' },
   state: { title: 'State machine', shapes: ['initial', 'state', 'final'], def: 'state' },
   er: { title: 'ER / data model', shapes: ['entity'], def: 'entity' },
   swimlane: { title: 'Swimlane', shapes: ['lane', 'process', 'decision', 'terminal'], def: 'process' },
   // UI specs: screens (their contents as sub lines) and the user actions between them
-  screenflow: { title: 'Screen flow', shapes: ['screen', 'phone', 'action', 'note'], def: 'screen', aliases: ['wireflow', 'wireframe', 'ui', 'mockup'] },
+  screenflow: { title: 'Screen flow', shapes: ['screen', 'phone', 'action', 'note'], def: 'screen', aliases: ['wireflow'] },
+  // UI mockups: components dragged from the catalog; arrows still connect them (flows, annotations)
+  wireframe: { title: 'Wireframe', shapes: [...Object.keys(WIRES), 'note'], def: 'box', aliases: ['wireframe', 'mockup', 'ui', 'balsamiq', 'layout', 'screen'], catalog: true },
 }
 
 const SIZE: Record<string, [number, number]> = {
@@ -27,6 +75,7 @@ const SIZE: Record<string, [number, number]> = {
   service: [170, 64], database: [130, 84], queue: [170, 48], external: [160, 56], zone: [380, 260],
   initial: [22, 22], state: [150, 52], final: [28, 28], entity: [210, 150], lane: [960, 170],
   screen: [220, 150], phone: [130, 220], action: [150, 36],
+  ...Object.fromEntries(Object.entries(WIRES).map(([k, w]) => [k, w.size])),
 }
 const DEFAULTS: Record<string, { label: string; sub?: string; tag?: string }> = {
   terminal: { label: 'Start' }, process: { label: 'Step' }, decision: { label: 'Condition?' }, io: { label: 'Input' },
@@ -36,8 +85,10 @@ const DEFAULTS: Record<string, { label: string; sub?: string; tag?: string }> = 
   entity: { label: 'table', sub: 'id uuid PK\nname text' }, lane: { label: 'Actor' },
   screen: { label: 'Screen', sub: 'Header\nList of items\n[ Primary button ]' }, phone: { label: 'Mobile', sub: 'Title\nContent\n[ Button ]' },
   action: { label: 'Tap / click' },
+  ...Object.fromEntries(Object.entries(WIRES).map(([k, w]) => [k, { label: w.label, sub: w.sub }])),
 }
 const CONTAINERS = ['zone', 'lane']
+const BEHIND = [...CONTAINERS, ...Object.keys(WIRES).filter((k) => WIRES[k].frame)] // drawn under the other nodes
 // shapes whose sub is a list, one per line
 const LINES: Record<string, string> = { entity: 'Fields, one per line', screen: 'What’s on it, one per line', phone: 'What’s on it, one per line' }
 const NO_TEXT = ['initial', 'final']
@@ -65,20 +116,24 @@ function ShapeNode({ id, data, selected }: NodeProps<FNode>) {
   const [editing, setEditing] = useState(!!data.editing) // spawned nodes open with the label in focus
   const stopEditing = () => { setEditing(false); if (data.editing) updateNodeData(id, { editing: undefined }) }
   const s = data.shape
+  // the shape names a class: an unknown one (output diagrams come from anyone with the link) must not pick up .sd-modal & co.
+  const look = Object.hasOwn(SIZE, s) ? s : 'process'
+  const wire = Object.hasOwn(WIRES, look)
   return (
-    <div className={`sd-node sd-${s}${data.accent ? ' accent' : ''}`} onDoubleClick={(e) => {
+    <div className={`sd-node sd-${look}${wire ? ' wire' : ''}${data.accent ? ' accent' : ''}`} onDoubleClick={(e) => {
       if (readOnly || NO_TEXT.includes(s)) return
       if (CONTAINERS.includes(s) && !(e.target as Element).closest('.sd-label')) return // canvas adds a node inside
       e.stopPropagation()
       setEditing(true)
     }}>
       {!readOnly && <NodeResizer isVisible={selected} minWidth={16} minHeight={16} />}
-      {OUTLINE[s] && <svg className="sd-outline" viewBox="0 0 100 100" preserveAspectRatio="none">{OUTLINE[s]}</svg>}
-      {editing ? <EditForm id={id} data={data} done={stopEditing} next={spawn ? () => spawn(id) : undefined} /> : <>
-        {data.tag && <span className="sd-tag">{data.tag}</span>}
-        {data.label && <div className="sd-label">{data.label}</div>}
-        {data.sub && <div className="sd-sub">{data.sub}</div>}
-      </>}
+      {OUTLINE[look] && <svg className="sd-outline" viewBox="0 0 100 100" preserveAspectRatio="none">{OUTLINE[look]}</svg>}
+      {editing ? <EditForm id={id} data={data} done={stopEditing} next={spawn ? () => spawn(id) : undefined} />
+        : wire ? <WireArt data={data} /> : <>
+          {data.tag && <span className="sd-tag">{data.tag}</span>}
+          {data.label && <div className="sd-label">{data.label}</div>}
+          {data.sub && <div className="sd-sub">{data.sub}</div>}
+        </>}
       {(['t', 'r', 'b', 'l'] as const).map((p) => (
         <Handle key={p} id={p} type="source" position={{ t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }[p]}
           onClick={spawn && !CONTAINERS.includes(s) ? () => spawn(id, p) : undefined} />
@@ -90,6 +145,7 @@ function ShapeNode({ id, data, selected }: NodeProps<FNode>) {
 function EditForm({ id, data, done, next }: { id: string; data: NData; done: () => void; next?: () => void }) {
   const { updateNodeData } = useReactFlow()
   const [v, setV] = useState({ label: data.label, sub: data.sub ?? '', tag: data.tag ?? '' })
+  const wire = Object.hasOwn(WIRES, data.shape) ? WIRES[data.shape] : undefined
   const commit = (e?: { preventDefault(): void }) => {
     e?.preventDefault()
     updateNodeData(id, { label: v.label, sub: v.sub || undefined, tag: v.tag || undefined })
@@ -104,17 +160,118 @@ function EditForm({ id, data, done, next }: { id: string; data: NData; done: () 
         if (e.key === 'Escape') done()
         else if (e.key === 'Enter' && (input || e.metaKey || e.ctrlKey)) commit(e)
       }}>
-      <input autoFocus onFocus={(e) => e.target.select()} placeholder="Label" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })}
+      <input autoFocus onFocus={(e) => e.target.select()} placeholder={wire?.hint ?? 'Label'} value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })}
         onKeyDown={(e) => {
           if (e.key !== 'Tab' || e.shiftKey || !next) return
           commit(e) // Tab: keep typing the next step
           next()
         }} />
-      <textarea placeholder={LINES[data.shape] ?? 'Subtitle (optional)'} rows={LINES[data.shape] ? 4 : 1}
-        value={v.sub} onChange={(e) => setV({ ...v, sub: e.target.value })} />
-      <input placeholder="Tag (optional)" value={v.tag} onChange={(e) => setV({ ...v, tag: e.target.value })} />
+      {/* a component without lines has only its text */}
+      {(!wire || wire.lines) && <textarea placeholder={wire?.lines ?? LINES[data.shape] ?? 'Subtitle (optional)'} rows={wire || LINES[data.shape] ? 4 : 1}
+        value={v.sub} onChange={(e) => setV({ ...v, sub: e.target.value })} />}
+      {!wire && <input placeholder="Tag (optional)" value={v.tag} onChange={(e) => setV({ ...v, tag: e.target.value })} />}
       <button type="submit">OK</button>
     </form>
+  )
+}
+
+// one line of a component's sub: a leading * marks the current / picked one
+const lines = (sub?: string) => (sub ?? '').split('\n').filter((l) => l.trim()).map((l) => ({ on: /^\s*\*/.test(l), text: l.replace(/^\s*\*\s*/, '') }))
+const on = (b: boolean, cls: string) => (b ? `${cls} on` : cls)
+const Icon = ({ d, w = 12 }: { d: string; w?: number }) => (
+  <svg className="w-ico" width={w} height={w} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden><path d={d} /></svg>
+)
+const CHEVRON = 'M3 4.5l3 3 3-3', LENS = 'M5 1.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7M7.6 7.6L10.5 10.5', CROSS = 'M3 3l6 6M9 3l-6 6'
+
+// what a catalog component looks like; everything is driven by its text, so an agent can write one as JSON too
+function WireArt({ data: { shape, label, sub, accent } }: { data: NData }) {
+  const items = lines(sub)
+  const texts = items.map((it) => it.text)
+  switch (shape) {
+    case 'window': return <><div className="w-bar"><span className="w-dots" /><span className="w-url">{label}</span></div><div className="w-body" /></>
+    case 'mobile': return <><div className="w-status"><span>9:41</span><span>▮▮▮</span></div>{label && <div className="w-title">{label}</div>}<div className="w-body" /></>
+    case 'dialog': return <>
+      <div className="w-title">{label}<Icon d={CROSS} /></div><div className="w-text w-body">{sub}</div>
+      <div className="w-foot"><span className="w-btn">Cancel</span><span className="w-btn on">OK</span></div></>
+    case 'card': return <>{label && <div className="w-title">{label}</div>}<div className="w-text">{sub}</div></>
+    case 'box': case 'image': case 'video': return <>
+      {shape === 'image' && <svg className="w-cross" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+        <path d="M0 0L100 100M100 0L0 100" stroke="currentColor" strokeWidth="1" vectorEffect="non-scaling-stroke" /></svg>}
+      {shape === 'video' && <span className="w-play" />}
+      {label && <span className="w-cap">{label}</span>}</>
+    case 'navbar': case 'footer': return <>
+      <span className={shape === 'navbar' ? 'w-logo' : 'w-small'}>{label}</span><span className="w-grow" />
+      {items.map((it, i) => (/^\[.*\]$/.test(it.text)
+        ? <span key={i} className="w-btn">{it.text.slice(1, -1)}</span>
+        : <span key={i} className={on(it.on, 'w-link')}>{it.text}</span>))}</>
+    case 'sidebar': case 'list': case 'radio': return <>
+      {label && <div className="w-title">{label}</div>}
+      {items.map((it, i) => <div key={i} className={on(it.on, 'w-item')}>{shape === 'radio' && <span className={on(it.on, 'w-dot')} />}{it.text}</div>)}</>
+    case 'tabs': return <>{label && <span className="w-small">{label}</span>}{items.map((it, i) => <span key={i} className={on(it.on, 'w-tab')}>{it.text}</span>)}</>
+    case 'breadcrumbs': return <>{label.split('/').map((p, i, all) => <span key={i} className={i === all.length - 1 ? 'w-here' : 'w-link'}>{p.trim()}</span>)}</>
+    case 'pagination': return <>{label.split(/\s+/).filter(Boolean).map((p, i) => <span key={i} className={on(p.startsWith('*'), 'w-page')}>{p.replace(/^\*/, '')}</span>)}</>
+    case 'button': case 'badge': case 'callout': case 'heading': return <span className="w-cap">{label}</span>
+    case 'input': case 'textarea': case 'select': return <>
+      {label && <span className="w-small">{label}</span>}
+      <div className="w-field"><span>{sub}</span>{shape === 'select' && <Icon d={CHEVRON} />}</div></>
+    case 'checkbox': return <><span className={on(!!accent, 'w-box')}>{accent && <Icon d="M2.5 6.5l2.5 2.5 4.5-5.5" w={10} />}</span><span>{label}</span></>
+    case 'toggle': return <><span className={on(!!accent, 'w-toggle')} /><span>{label}</span></>
+    case 'search': return <><Icon d={LENS} /><span>{label}</span></>
+    case 'text': return label ? <span className="w-text">{label}</span> : <span className="w-bars"><i /><i /><i /></span>
+    case 'avatar': return <><span className="w-face">{label.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase()}</span><span>{label}</span></>
+    case 'table': {
+      const rows = texts.map((r) => r.split('|').map((c) => c.trim()))
+      return <>{label && <div className="w-title">{label}</div>}<table><tbody>{rows.map((r, i) => (
+        <tr key={i}>{r.map((c, j) => (i ? <td key={j}>{c}</td> : <th key={j}>{c}</th>))}</tr>))}</tbody></table></>
+    }
+    case 'chart': {
+      const ns = (sub ?? '').split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0).slice(0, 40)
+      const max = Math.max(1, ...ns)
+      return <>{label && <div className="w-small">{label}</div>}<div className="w-chart">{ns.map((n, i) => <i key={i} style={{ height: `${(n / max) * 100}%` }} />)}</div></>
+    }
+    case 'alert': return <><Icon d="M6 1.5v6M6 10v.5" /><span>{label}</span></>
+    case 'progressbar': {
+      const pct = Math.min(100, Math.max(0, parseFloat(label) || 0))
+      return <><span className="w-track"><i style={{ width: `${pct}%` }} /></span><span className="w-small">{label}</span></>
+    }
+    case 'tooltip': return <span className="w-tip">{label}</span>
+    default: return null
+  }
+}
+
+// the side panel of a wireframe: every component as a small live preview, grouped; drag one onto the canvas or click it
+const DRAG = 'application/x-specdrop-shape'
+function Catalog({ onAdd }: { onAdd: (shape: string) => void }) {
+  const [q, setQ] = useState('')
+  const match = (k: string) => `${WIRES[k]?.title ?? 'Sticky note'} ${WIRES[k]?.group ?? ''} ${k}`.toLowerCase().includes(q.trim().toLowerCase())
+  const groups = CATALOG.map(([g, ks]) => [g, ks.filter(match)] as const).filter(([, ks]) => ks.length)
+  return (
+    <aside className="wire-catalog" aria-label="Components">
+      <input className="field" type="search" placeholder="find a component…" aria-label="Find a component" value={q} onChange={(e) => setQ(e.target.value)} />
+      {groups.map(([g, ks]) => (
+        <section key={g}>
+          <p className="eyebrow">{g.toLowerCase()}</p>
+          <div className="wire-tiles">{ks.map((k) => {
+            const [w, h] = SIZE[k]
+            const title = WIRES[k]?.title ?? 'Sticky note'
+            return (
+              // not a <button>: Firefox won't start a drag from one
+              <div key={k} className="wire-tile" role="button" tabIndex={0} draggable title={`${title}: drag onto the canvas, or click to add`} aria-label={`Add ${title}`}
+                onDragStart={(e) => { e.dataTransfer.setData(DRAG, k); e.dataTransfer.effectAllowed = 'copy' }} onClick={() => onAdd(k)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAdd(k) } }}>
+                <span className="wire-thumb" aria-hidden>
+                  <span className={`sd-node sd-${k}${WIRES[k] ? ' wire' : ''}`} style={{ width: w, height: h, transform: `scale(${Math.min(1, 84 / w, 44 / h)})` }}>
+                    {WIRES[k] ? <WireArt data={{ shape: k, ...DEFAULTS[k] }} /> : <div className="sd-label">{DEFAULTS[k].label}</div>}
+                  </span>
+                </span>
+                <span className="wire-name">{title}</span>
+              </div>
+            )
+          })}</div>
+        </section>
+      ))}
+      {!groups.length && <p className="menu-note">no such component</p>}
+    </aside>
   )
 }
 
@@ -159,10 +316,10 @@ const edgeLook = (d: EData) => ({
 })
 
 function newNode(shape: string, x: number, y: number, id = crypto.randomUUID().slice(0, 8)): FNode {
-  const [w, h] = SIZE[shape] ?? [160, 56]
+  const [w, h] = Object.hasOwn(SIZE, shape) ? SIZE[shape] : [160, 56] // not SIZE['constructor']: shapes come from anyone with the link
   return {
     id, type: 'shape', position: { x, y }, width: w, height: h,
-    zIndex: CONTAINERS.includes(shape) ? -1 : 0, data: { shape, ...DEFAULTS[shape] },
+    zIndex: BEHIND.includes(shape) ? -1 : 0, data: { shape, ...DEFAULTS[shape] },
   }
 }
 
@@ -310,6 +467,7 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
   const [busy, setBusy] = useState(false)
   const rf = useReactFlow()
   const kind = KINDS[value.kind] ? value.kind : 'flowchart'
+  const catalog = !!KINDS[kind].catalog
 
   const onConnect = useCallback((c: Connection) => setEdges((es) => addEdge({ ...c, ...edgeLook({}) }, es)), [setEdges])
   const addAt = (shape: string, p: XYPosition) => {
@@ -379,22 +537,33 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
     <div className="sd-modal">
       <div className="sd-toolbar">
         <span className="eyebrow">{KINDS[kind].title}</span>
-        {KINDS[kind].shapes.map((s) => <button key={s} onClick={() => add(s)}>+ {s}</button>)}
-        <span className="sep" />
+        {!catalog && KINDS[kind].shapes.map((s) => <button key={s} onClick={() => add(s)}>+ {s}</button>)}
+        {!catalog && <span className="sep" />}
         <button onClick={() => toggle('accent')} title="Highlight selected nodes/edges">Accent</button>
         <button onClick={() => toggle('dashed')} title="Dashed selected edges">Dashed</button>
         <button onClick={editLabel} title="Label the selected arrow (or double-click it)">Label</button>
         <button onClick={straighten} title="Line up selected nodes, or the ends of selected arrows, so arrows run straight">Straighten</button>
-        <span className="hint">
-          dbl-click canvas <b>+{KINDS[kind].def}</b> · <kbd>Tab</kbd> / click dot: add connected · dbl-click edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>Del</kbd> delete
-        </span>
+        {catalog
+          ? <span className="hint">drag components from the left · dbl-click to edit its text (<b>*</b> marks the current item) · <b>Accent</b>: primary, checked, on · drag a dot: arrow · <kbd>Del</kbd> delete</span>
+          : <span className="hint">
+            dbl-click canvas <b>+{KINDS[kind].def}</b> · <kbd>Tab</kbd> / click dot: add connected · dbl-click edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>Del</kbd> delete
+          </span>}
         <span className="grow" />
         <button onClick={onCancel}>Cancel</button>
         <button className="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
+      <div className="sd-body">
+      {catalog && <Catalog onAdd={add} />}
       <Spawn.Provider value={spawn}>
       <ReactFlow
         nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes(DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}
+        onDrop={(e) => {
+          const shape = e.dataTransfer.getData(DRAG)
+          if (!Object.hasOwn(SIZE, shape)) return
+          e.preventDefault()
+          addAt(shape, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }))
+        }}
         nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose} elevateNodesOnSelect={false}
         onEdgeDoubleClick={(_, e) => setEdges((es) => es.map((x) => (x.id === e.id ? { ...x, data: { ...x.data, editing: true } } : x)))}
         onDoubleClick={(e) => {
@@ -410,6 +579,7 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
         <Controls showInteractive={false} />
       </ReactFlow>
       </Spawn.Provider>
+      </div>
     </div>
   )
 }

@@ -44,9 +44,10 @@ describe('InputEditor', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  test('read-only hides Edit; empty input gets a blank document', async () => {
+  test('read-only hides Edit (and doesn’t ask to click it); empty input gets a blank document', async () => {
     const a = await setup(blocks, false)
     expect(a.container.querySelector('.sd-block-head button')).toBeNull()
+    expect(a.block('s').querySelector('.sd-empty')!.textContent).toBe('Empty')
     a.unmount()
     const b = await setup([])
     expect(b.container.querySelector('.bn-block')).toBeTruthy()

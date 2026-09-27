@@ -312,7 +312,7 @@ test('active: in-progress tasks of the signed-in user', async () => {
   expect((await j('GET', '/api/active')).status).toBe(401)
   expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([])
   await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'in_progress' } })
-  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([{ id: taskId, title: 'Fix login', waiting: 0 }])
+  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([{ id: taskId, title: 'Fix login', waiting: 0, progress: null }])
   expect((await j('GET', '/api/active', { cookie: bob })).body).toEqual([])
   await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'ready' } })
 })
@@ -1275,4 +1275,74 @@ test('duplicate, archive done, the spec as a plain .md, spec text search, share 
   expect([await status(t), await status(idea), await status(other)]).toEqual(['archived', 'done', 'draft'])
   expect((await j('POST', `/api/projects/${p}/archive-done`, { cookie: kim, body: { brainstorm: true } })).body).toEqual({ archived: 1 })
   expect(await status(idea)).toBe('archived')
+})
+
+test('labels: per project, made on first use, on project rows and the owner’s task page, deleted from settings', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'labelled' } })).body.id
+  const make = async (title: string) => (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { title } })).body.id as string
+  const a = await make('A'), b = await make('B')
+  for (const labels of ['bug', [''], ['x'.repeat(41)], Array(21).fill('x'), [1], null])
+    expect((await j('PUT', `/api/tasks/${a}`, { cookie: kim, body: { labels, title: 'kept' } })).status, JSON.stringify(labels)).toBe(labels === null ? 200 : 400)
+  expect((await j('GET', `/api/tasks/${a}`)).body.task.title).toBe('kept') // null: no change; a bad list fails the whole PUT
+  // names are trimmed and deduped (any case); a name the project has keeps its first spelling
+  expect((await j('PUT', `/api/tasks/${a}`, { cookie: kim, body: { labels: ['Bug', ' ui  kit ', 'bug'] } })).body).toEqual({ ok: true, labels: ['Bug', 'ui kit'] })
+  expect((await j('PUT', `/api/tasks/${b}`, { cookie: kim, body: { labels: ['BUG'] } })).body.labels).toEqual(['Bug'])
+  let d = (await j('GET', `/api/projects/${p}?q=`, { cookie: kim })).body
+  expect(d.tasks.map((t: any) => [t.title, t.labels])).toEqual([['B', ['Bug']], ['kept', ['Bug', 'ui kit']]])
+  expect(d.labels.map((l: any) => [l.name, l.tasks])).toEqual([['Bug', 2], ['ui kit', 1]])
+  // the owner's task page gets them and the project's to pick from; the task link and a share don't
+  const own = (await j('GET', `/api/tasks/${b}`, { cookie: kim })).body
+  expect([own.labels, own.project_labels]).toEqual([['Bug'], ['Bug', 'ui kit']])
+  const anon = (await j('GET', `/api/tasks/${b}`)).body
+  expect([anon.labels, anon.project_labels]).toEqual([[], []])
+  const shared = JSON.stringify((await j('GET', `/api/share/${own.task.share_id}`)).body)
+  expect(shared).not.toContain('Bug')
+  expect((await j('PUT', `/api/tasks/${b}`, { cookie: root, body: { labels: ['x'] } })).status).toBe(404)
+  // a duplicate keeps them; [] clears; templates have none
+  const dup = (await j('POST', `/api/tasks/${a}/duplicate`, { cookie: kim })).body.id
+  expect((await j('GET', `/api/tasks/${dup}`, { cookie: kim })).body.labels).toEqual(['Bug', 'ui kit'])
+  expect((await j('PUT', `/api/tasks/${dup}`, { cookie: kim, body: { labels: [] } })).body.labels).toEqual([])
+  const tpl = (await j('POST', '/api/templates', { cookie: kim })).body.id
+  expect((await j('PUT', `/api/tasks/${tpl}`, { cookie: kim, body: { labels: ['x'] } })).body.error).toBe('Templates have no labels')
+  // deleting a label takes it off its tasks; the tasks stay. Only in its own project, only by its owner
+  const bug = d.labels.find((l: any) => l.name === 'Bug').id
+  expect((await j('DELETE', `/api/projects/${p}/labels/${bug}`, { cookie: root })).status).toBe(404)
+  const other = (await j('POST', '/api/projects', { cookie: kim, body: {} })).body.id
+  expect((await j('DELETE', `/api/projects/${other}/labels/${bug}`, { cookie: kim })).status).toBe(404)
+  expect((await j('DELETE', `/api/projects/${p}/labels/${bug}`, { cookie: kim })).body).toEqual({ ok: true })
+  expect((await j('DELETE', `/api/projects/${p}/labels/${bug}`, { cookie: kim })).status).toBe(404)
+  d = (await j('GET', `/api/projects/${p}?q=`, { cookie: kim })).body
+  expect(d.tasks.map((t: any) => t.labels)).toEqual([[], [], ['ui kit']])
+  expect(d.labels.map((l: any) => l.name)).toEqual(['ui kit'])
+  // at most 200 per project: a new name past that is a 409 and changes nothing
+  const ins = db.prepare('insert into labels (project_id, name, created_at) values (?, ?, ?)')
+  for (let i = 1; i < 200; i++) ins.run(p, `l${i}`, '')
+  expect((await j('PUT', `/api/tasks/${a}`, { cookie: kim, body: { labels: ['brand new', 'newer'] } })).status).toBe(409)
+  expect((await j('GET', `/api/tasks/${a}`, { cookie: kim })).body.labels).toEqual(['ui kit'])
+  expect(db.prepare('select count(*) as n from labels where project_id = ?').get(p)).toEqual({ n: 200 }) // none of them made
+  expect((await j('PUT', `/api/tasks/${a}`, { cookie: kim, body: { labels: ['L1'] } })).body.labels).toEqual(['l1'])
+  // deleting the project takes its labels along
+  await j('DELETE', `/api/projects/${p}`, { cookie: kim })
+  expect(db.prepare('select count(*) as n from labels where project_id = ?').get(p)).toEqual({ n: 0 })
+})
+
+test('quick access bar: the agent’s latest % in a live run', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: {} })).body.id
+  const t = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { title: 'Pct' } })).body.id
+  const run = (await j('POST', `/api/tasks/${t}/runs`, { body: {} })).body.id
+  const pct = async () => (await j('GET', '/api/active', { cookie: kim })).body.find((x: any) => x.id === t).progress
+  expect(await pct()).toBeNull()
+  const log = (text: unknown) => j('POST', `/api/tasks/${t}/runs/${run}/items`, { body: { kind: 'log', text } })
+  await log('20% · read the spec')
+  await log(' 45 % · tests pass')
+  await log('no estimate here')
+  await log('3 files changed') // starts with a digit, no %: the one before counts
+  await log({ x: 1 })
+  expect(await pct()).toBe(45)
+  await log('140% · over')
+  expect(await pct()).toBe(100)
+  await j('PATCH', `/api/tasks/${t}/runs/${run}`, { body: { status: 'done' } })
+  // a new run starts without one
+  await j('POST', `/api/tasks/${t}/runs`, { body: {} })
+  expect(await pct()).toBeNull()
 })

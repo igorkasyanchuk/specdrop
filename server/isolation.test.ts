@@ -42,6 +42,8 @@ const Q = (await j('POST', `/api/tasks/${T}/runs/${R}/items`, { body: { kind: 'q
 await j('POST', `/api/tasks/${T}/runs/${R}/comments`, { cookie: alice, body: { text: 'secret comment' } })
 const token = (await j('POST', '/api/tokens', { cookie: alice, body: { name: 'alice laptop' } })).body
 const child = (await j('POST', `/api/tasks/${T}/tasks`, { body: { title: 'Secret child', text: 'x' } })).body.id
+await j('PUT', `/api/tasks/${T}`, { cookie: alice, body: { labels: ['secret label'] } })
+const L = (await j('GET', `/api/projects/${P}`, { cookie: alice })).body.labels[0].id
 // mallory's own things, to aim alice's ids through
 const MP = (await j('POST', '/api/projects', { cookie: mallory, body: { title: 'Mine' } })).body.id
 const MT = (await j('POST', `/api/projects/${MP}/tasks`, { cookie: mallory, body: { title: 'Mine too' } })).body.id
@@ -54,7 +56,9 @@ const leaks = (text: string) => SECRETS.filter((s) => text.includes(s))
 // every owner route, aimed at alice's rows
 const OWNER_ROUTES: [string, string, unknown?][] = [
   ['GET', `/api/projects/${P}`], ['PUT', `/api/projects/${P}`, { title: 'pwned', archived: true }], ['DELETE', `/api/projects/${P}`],
-  ['GET', `/api/projects/${P}/stats`], ['POST', `/api/projects/${P}/tasks`, { title: 'planted' }],
+  ['GET', `/api/projects/${P}/stats`], ['POST', `/api/projects/${P}/tasks`, { title: 'planted' }], ['DELETE', `/api/projects/${P}/labels/${L}`],
+  ['DELETE', `/api/projects/${MP}/labels/${L}`],
+  ['PUT', `/api/tasks/${T}`, { labels: ['planted'] }],
   ['POST', `/api/projects/${P}/tasks`, { template: TPL }], ['POST', `/api/projects/${MP}/tasks`, { template: TPL }],
   ['PUT', `/api/tasks/${T}`, { title: 'pwned', status: 'done', input: [] }], ['DELETE', `/api/tasks/${T}`],
   ['PUT', `/api/tasks/${TPL}`, { title: 'pwned' }], ['DELETE', `/api/tasks/${TPL}`], ['GET', `/api/tasks/${TPL}`], ['GET', `/api/tasks/${TPL}/md`],
@@ -124,6 +128,11 @@ test('lists, search, quick bar and tokens show only your own', async () => {
   expect(ids(await j('GET', '/api/projects', { headers: bearer }))).toEqual([MP])
   expect((await j('POST', `/api/projects/${P}/tasks`, { headers: bearer, body: { title: 'planted' } })).status).toBe(404)
   expect(ids(await j('GET', '/api/projects', { headers: { authorization: `Bearer ${token.token}` } }))).toEqual([P])
+})
+
+test('labels stay alice’s: her task keeps its label after every attempt', async () => {
+  expect((await j('GET', `/api/tasks/${T}`, { cookie: alice })).body.labels).toEqual(['secret label'])
+  expect((await j('GET', `/api/projects/${MP}`, { cookie: mallory })).text).not.toContain('secret')
 })
 
 test('a task link opens that task only: no owner, project, children or neighbours; its run ids don\'t cross tasks', async () => {

@@ -126,6 +126,10 @@ Limits (server defaults): JSON bodies up to 1 MB, files up to 10 MB (videos 50 M
 
 Anything you publish or upload elsewhere for the task (an artifact, gist, deployed page, PR, hosted file): post its URL as a `link` item as soon as it exists. The page shows a run's links at the top of its output, above logs and write-ups.
 
+Code changes: opened one or more pull requests? Post each as a `link` item (`{"kind":"link","url":"https://github.com/o/r/pull/42","title":"PR #42: Add CSV export"}`).
+Pushed commits (with or without a PR)? Post a `link` to each commit, or one to the compare / branch view when there are many.
+Nothing opened or pushed: post no such link. A rerun finds these links under `## Previous runs` and continues on the same PR or branch.
+
 Always post at least one `markdown` item summarising the outcome. Use `jq -Rs` or a heredoc file to JSON-encode long Markdown safely:
 
 ```bash
@@ -302,7 +306,7 @@ The task is a `draft` the user edits on the web. Screenshots or files the user g
 }
 ```
 
-- `kind`: `flowchart` | `architecture` | `state` | `er` | `swimlane` | `screenflow`
+- `kind`: `flowchart` | `architecture` | `state` | `er` | `swimlane` | `screenflow` | `wireframe`
 - `shape` by kind:
   - flowchart: `terminal`, `process`, `decision`, `io`, `note`
   - architecture: `service`, `database`, `queue`, `external`, `zone`
@@ -310,6 +314,11 @@ The task is a `draft` the user edits on the web. Screenshots or files the user g
   - er: `entity` (put fields in `sub`, one per line: `id uuid PK`)
   - swimlane: `lane`, `process`, `decision`, `terminal`
   - screenflow (UI screens and the user actions between them): `screen` (desktop window), `phone`, `action` (a click / tap, as a pill), `note`; put what is on a screen in `sub`, one line per element
+  - wireframe (a UI mockup, laid out like Balsamiq; give every node `x`, `y`, `w`, `h`): frames `window` (label: the address), `mobile`, `dialog`, `card`, `box`;
+    navigation `navbar`, `sidebar`, `tabs`, `breadcrumbs` (label `Home / Docs`), `pagination` (label `‹ 1 *2 3 ›`), `footer`;
+    inputs `button`, `input`, `textarea`, `select`, `checkbox`, `radio`, `toggle`, `search`; content `heading`, `text`, `image`, `avatar`, `list`, `table`, `chart` (sub: bar heights `4 7 5`), `video`;
+    feedback `alert`, `badge`, `progressbar` (label `60%`), `tooltip`; notes `callout` (label: a number), `note`.
+    `label` is the component's own text (caption, field label, title); `sub` holds its lines, one per line (links, list items, tabs, options; table rows with `|` between cells, the first row the header), a leading `*` marks the current / picked one and `[Text]` in a navbar is a button; `accent` makes a button primary, a checkbox checked, a toggle on. Frames sit behind what you place on them.
 - Node fields: `label`, optional `sub` (second line, monospace), `tag` (small chip, e.g. `DB`), `accent` (highlight — use on 1–2 nodes max), `x`, `y`, `w`, `h`.
 - Edge fields: `from`, `to`, optional `label`, `dashed` (async / return path), `accent`.
 - Omit `x`/`y` to get automatic left-to-right layout. `zone` and `lane` are containers: give them `x`,`y`,`w`,`h` and place child nodes inside.

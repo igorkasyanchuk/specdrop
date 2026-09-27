@@ -36,10 +36,10 @@ describe('SketchView', () => {
   })
 })
 
-function setup(value: Sketch = emptySketch()) {
+function setup(value: Sketch = emptySketch(), upload?: (f: File) => Promise<string>) {
   const onSave = vi.fn(async () => {})
   const onCancel = vi.fn()
-  const r = render(<SketchEditor value={value} onSave={onSave} onCancel={onCancel} />)
+  const r = render(<SketchEditor value={value} onSave={onSave} onCancel={onCancel} upload={upload} />)
   const svg = r.container.querySelector('.sk-stage svg') as SVGSVGElement
   const drag = (...pts: [number, number][]) => {
     fireEvent.pointerDown(svg, { clientX: pts[0][0], clientY: pts[0][1], button: 0, pointerId: 1 })
@@ -146,7 +146,7 @@ describe('SketchEditor', () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     HTMLImageElement.prototype.decode ??= async () => {}
     vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as any)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage, fillRect: vi.fn() } as any)
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(png))
     const { onSave } = setup({ w: 100, h: 100, shapes: all.slice(2, 4) })
     await act(async () => click('Save'))
@@ -166,5 +166,108 @@ describe('SketchEditor', () => {
     await act(async () => click('Save'))
     expect(onSave).toHaveBeenCalledWith(expect.anything(), null)
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
+  })
+})
+
+describe('photo to draw over', () => {
+  const photo = (name = 'shot.png', type = 'image/png') => new File(['x'], name, { type })
+  const image = (w: number, h: number) => {
+    HTMLImageElement.prototype.decode ??= async () => {}
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(w)
+    vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(h)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  }
+  const pick = (f: File) => act(async () => { fireEvent.change(screen.getByLabelText('Photo to draw over'), { target: { files: [f] } }) })
+
+  test('no upload, no photo button', () => {
+    setup()
+    expect(screen.queryByRole('button', { name: 'Photo' })).toBeNull()
+  })
+
+  test('upload a photo: the canvas takes its shape, the drawing goes on top, save keeps it and the PNG has the photo first', async () => {
+    image(400, 200)
+    const upload = vi.fn(async () => '/files/t1/u1/shot.png')
+    const { svg, drag, onSave } = setup(emptySketch(), upload)
+    drag([100, 100], [300, 300], [500, 400])
+    await pick(photo())
+    expect(upload).toHaveBeenCalledWith(expect.any(File))
+    expect(svg.getAttribute('viewBox')).toBe('0 0 1200 600')
+    const img = svg.querySelector('image.sk-photo')!
+    expect([img.getAttribute('href'), img.getAttribute('width'), img.getAttribute('height')]).toEqual(['/files/t1/u1/shot.png', '1200', '600'])
+    expect(svg.querySelector('.sk-shape')!.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy() // under the shapes
+    screen.getByRole('button', { name: 'Change photo' })
+    const drawImage = vi.fn(), fillRect = vi.fn()
+    let svgText = ''
+    vi.mocked(URL.createObjectURL).mockImplementation((b) => { void (b as Blob).text().then((t) => (svgText = t)); return 'blob:y' })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage, fillRect } as any)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'])))
+    await act(async () => click('Save'))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ w: 1200, h: 600, bg: '/files/t1/u1/shot.png' }), expect.any(Blob))
+    // the whole photo at 2x, then the shapes
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 2400, 1200)
+    expect(drawImage.mock.calls[0].slice(1)).toEqual([0, 0, 2400, 1200])
+    expect(drawImage).toHaveBeenCalledTimes(2)
+    expect(svgText).not.toContain('sk-photo')
+  })
+
+  test('remove photo keeps the drawing; a non-image is ignored; a failed upload says so', async () => {
+    image(100, 100)
+    let fail = false
+    const upload = vi.fn(async () => { if (fail) throw new Error('Task storage quota exceeded'); return '/files/t1/u1/a.png' })
+    const { svg, onSave } = setup({ w: 1200, h: 1200, shapes: all.slice(2, 3), bg: '/files/t1/u0/old.png' }, upload)
+    expect(svg.querySelector('image')!.getAttribute('href')).toBe('/files/t1/u0/old.png')
+    await pick(photo('notes.txt', 'text/plain'))
+    expect(upload).not.toHaveBeenCalled()
+    fail = true
+    await pick(photo())
+    screen.getByText('photo failed: Task storage quota exceeded')
+    click('Remove photo')
+    expect(svg.querySelector('image')).toBeNull()
+    await act(async () => click('Save'))
+    expect((onSave.mock.calls[0] as unknown[])[0]).toEqual({ w: 1200, h: 1200, shapes: all.slice(2, 3) })
+  })
+
+  test('a photo that won’t load still exports the drawing', async () => {
+    const drawImage = vi.fn()
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    HTMLImageElement.prototype.decode ??= async () => {}
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+      return this.src.includes('/files/') ? Promise.reject(new Error('gone')) : Promise.resolve()
+    })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage, fillRect: vi.fn() } as any)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'])))
+    const { onSave } = setup({ w: 1200, h: 600, shapes: all.slice(2, 3), bg: '/files/t1/u0/gone.png' }, async () => '')
+    await act(async () => click('Save'))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ bg: '/files/t1/u0/gone.png' }), expect.any(Blob))
+    expect(drawImage).toHaveBeenCalledTimes(1) // the shapes only
+  })
+
+  test('drop a photo on the canvas', async () => {
+    image(300, 600)
+    const upload = vi.fn(async () => '/files/t1/u2/p.jpg')
+    const { container, svg } = setup(emptySketch(), upload)
+    await act(async () => { fireEvent.drop(container.querySelector('.sk-stage')!, { dataTransfer: { files: [photo('p.jpg', 'image/jpeg')], types: ['Files'] } }) })
+    expect(svg.getAttribute('viewBox')).toBe('0 0 1200 2400')
+    // a full-page screenshot: narrower, so the PNG stays exportable
+    vi.mocked(Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalHeight')!.get!).mockReturnValue(3000)
+    await act(async () => { fireEvent.drop(container.querySelector('.sk-stage')!, { dataTransfer: { files: [photo('long.png')], types: ['Files'] } }) })
+    expect(svg.getAttribute('viewBox')).toBe('0 0 240 2400')
+  })
+
+  test('the preview shows the whole photo under the drawing; anything but an upload is no photo', () => {
+    const line: Stroke = { t: 'line', c: 'ink', w: 2, p: [100, 100, 200, 200] }
+    const { container, rerender } = render(<SketchView value={{ w: 1200, h: 600, shapes: [line], bg: '/files/t1/u1/a.png' }} />)
+    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 1200 600')
+    // drawn past the edge: the frame grows to show it
+    rerender(<SketchView value={{ w: 1200, h: 600, shapes: [{ ...line, p: [0, 0, 1300, 10] }], bg: '/files/t1/u1/a.png' }} />)
+    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('-24 -24 1348 624')
+    expect(container.querySelector('image')!.getAttribute('href')).toBe('/files/t1/u1/a.png')
+    for (const bg of ['javascript:alert(1)', 'https://other.host/x.png']) {
+      rerender(<SketchView value={{ w: 1200, h: 600, shapes: all.slice(2, 3), bg }} />)
+      expect(container.querySelector('image')).toBeNull()
+    }
   })
 })

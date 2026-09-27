@@ -1,5 +1,5 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { api } from './api.ts'
 import { Logo, Modal, Popover, chime, fullName, getQuick, notify } from './ui.tsx'
 
@@ -93,7 +93,7 @@ function stepRow(by: number) {
 }
 
 const SHORTCUTS = [['⌘K', 'search'], ['n', 'new task (project page)'], ['c', 'copy prompt for ai (task page)'],
-  ['⌘⇧D', 'start / stop dictation, also while typing'],
+  ['⌘⇧D', 'start / stop dictation, also while typing'], ['⌘↵', 'send a comment or answer to the agent (task page)'],
   ['j / k', 'next / previous row in a list, ↵ opens it'], ['?', 'this list']] as const
 function Shortcuts({ onClose }: { onClose: () => void }) {
   return (
@@ -105,7 +105,7 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
   )
 }
 
-type Active = { id: string; title: string; waiting?: number }
+type Active = { id: string; title: string; waiting?: number; progress?: number | null }
 // every task an agent is working on (for the quick access bar). A chime and a desktop notification when one starts asking you
 // something, a notification when one leaves the list done or failed, and the tab title shows it: `(2) specdrop` while two
 // agents ask, `✓` / `✗` for a finish until the tab gets focus. Polled in background tabs too: it's for when you look elsewhere.
@@ -159,13 +159,19 @@ function useActive(on: boolean) {
 function QuickAccess({ tasks }: { tasks: Active[] }) {
   return (
     <div className="quick" aria-label="In-progress tasks">
-      {tasks.length ? tasks.map((t) => (
-        <a key={t.id} href={`/t/${t.id}`} className={t.waiting ? 'waiting' : undefined} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}
-          title={t.waiting ? `${t.title || 'Untitled task'} — the agent asks you something` : t.title || 'Untitled task'}>
-          <span className={`status status-${t.waiting ? 'waiting' : 'in_progress'}`} aria-hidden /><span>{t.title || 'Untitled task'}</span>
-          {!!t.waiting && <span className="quick-ask">asks you</span>}
-        </a>
-      )) : <span className="muted">nothing in progress</span>}
+      {tasks.length ? tasks.map((t) => {
+        // the agent's estimate fills the pill from the left
+        const pct = typeof t.progress === 'number' ? t.progress : null
+        return (
+          <a key={t.id} href={`/t/${t.id}`} className={[t.waiting && 'waiting', pct != null && 'pct'].filter(Boolean).join(' ') || undefined} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}
+            style={pct == null ? undefined : { '--pct': `${pct}%` } as CSSProperties}
+            title={`${t.title || 'Untitled task'}${pct == null ? '' : ` · ${pct}% done`}${t.waiting ? ' — the agent asks you something' : ''}`}>
+            <span className={`status status-${t.waiting ? 'waiting' : 'in_progress'}`} aria-hidden /><span>{t.title || 'Untitled task'}</span>
+            {pct != null && <span className="quick-pct">{pct}%</span>}
+            {!!t.waiting && <span className="quick-ask">asks you</span>}
+          </a>
+        )
+      }) : <span className="muted">nothing in progress</span>}
     </div>
   )
 }

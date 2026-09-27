@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import assert from 'node:assert/strict'
-import { blocksToMarkdown, markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
+import { blocksToMarkdown, diagramToText, markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
 
 const t = (text: string, styles = {}) => ({ type: 'text', text, styles })
 
@@ -102,13 +102,15 @@ test('every block type and edge case', () => {
 test('task markdown lists previous runs with the author\'s comments', () => {
   const comment = { id: 1, kind: 'comment', data: { text: 'also\nthis' }, created_at: '' }
   const md = taskToMarkdown({ id: 'abc', title: '', status: 'done', input: [], created_at: '', updated_at: '' }, [
-    { id: 'r1', status: 'done', summary: 'shipped', created_at: '2026-01-01', finished_at: null, items: [comment, { ...comment, kind: 'log' }] },
+    { id: 'r1', status: 'done', summary: 'shipped', created_at: '2026-01-01', finished_at: null, items: [comment, { ...comment, kind: 'log' },
+      { id: 2, kind: 'link', data: { url: 'https://github.com/o/r/pull/4', title: 'PR #4 [wip]' }, created_at: '' },
+      { id: 3, kind: 'link', data: { url: '/files/abc/d/x.zip' }, created_at: '' }] },
     { id: 'r2', status: 'failed', summary: '', created_at: '2026-01-02', finished_at: null,
       items: [{ id: 7, kind: 'html', data: { title: 'Kanban\r\nboard', html: '<b>x</b>' }, created_at: '' }, { id: 8, kind: 'html', data: {}, created_at: '' }] },
   ], 'https://h')
   assert.match(md, /^# Untitled task\n/)
   assert.match(md, /_\(empty\)_/)
-  assert.match(md, /- 2026-01-01 — done: shipped\n  - Author's comment: also\n    this\n- 2026-01-02 — failed\n/)
+  assert.match(md, /- 2026-01-01 — done: shipped\n  - Author's comment: also\n    this\n  - Link: \[PR #4 wip\]\(<https:\/\/github.com\/o\/r\/pull\/4>\)\n  - Link: \[\/files\/abc\/d\/x.zip\]\(<https:\/\/h\/files\/abc\/d\/x.zip>\)\n- 2026-01-02 — failed\n/)
   assert.match(md, /- 2026-01-02 — failed\n  - HTML page “Kanban board”: `curl -s https:\/\/h\/api\/tasks\/abc\/items\/7\/html`\n  - HTML page “HTML”: `curl -s https:\/\/h\/api\/tasks\/abc\/items\/8\/html`\n/)
 })
 
@@ -160,4 +162,19 @@ test('markdownToBlocks: agent Markdown round-trips through the editor format', (
   expect(markdownToBlocks('#### deep')[0].props).toEqual({ level: 3 })
   expect(markdownToBlocks('```\n```')[0].content).toEqual([])
   expect(markdownToBlocks('')).toEqual([])
+})
+
+test('a sketch over a photo says so', () => {
+  const sketch = (data: object) => ({ type: 'sketch', props: { data: JSON.stringify(data), png: '/p.png' } })
+  expect(blocksToMarkdown([sketch({ bg: '/files/t/u/a.png', shapes: [] })], 'https://h')).toBe('Sketch (hand drawing over a photo): https://h/p.png')
+  expect(blocksToMarkdown([sketch({ shapes: [] })], 'https://h')).toBe('Sketch (hand drawing): https://h/p.png')
+})
+
+test('a wireframe lists where each component sits', () => {
+  const md = diagramToText({ kind: 'wireframe', nodes: [
+    { id: 'b', shape: 'button', label: 'Pay', accent: true, x: 20, y: 400, w: 160, h: 38 },
+    { id: 't', shape: 'table', label: '', sub: 'A | B\n1 | 2', x: 0, y: 0 },
+    { id: 'n', shape: 'note', label: 'loose' },
+  ], edges: [] })
+  expect(md).toBe('Diagram type: wireframe\nNodes:\n- [button] Pay (highlighted) @ 20,400 160×38\n- [table] t @ 0,0\n    A | B\n    1 | 2\n- [note] loose')
 })

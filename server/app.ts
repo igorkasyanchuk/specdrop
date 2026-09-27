@@ -27,6 +27,7 @@ const MAX_RUNS = Number(process.env.MAX_RUNS ?? 100)
 const MAX_ITEMS = Number(process.env.MAX_ITEMS ?? 1000)
 const MAX_PROJECT_TASKS = Number(process.env.MAX_PROJECT_TASKS ?? 1000)
 const MAX_TASK_BLOCKS = Number(process.env.MAX_TASK_BLOCKS ?? 2000)
+const MAX_LABELS = 200 // per project; a task has up to 20, each up to 40 characters
 const ROOT = path.resolve(import.meta.dirname, '..')
 const DIST = path.relative(process.cwd(), path.join(ROOT, 'dist'))
 
@@ -366,6 +367,34 @@ app.post('/api/projects', auth, async (c) => {
   return c.json({ id: createProject(me(c).id, String(body.title ?? ''), String(body.description ?? '')) })
 })
 
+// a task's label names as a JSON array, A→Z, for a tasks row aliased `t`
+const LABEL_NAMES = `(select json_group_array(name) from (select l.name from task_labels tl join labels l on l.id = tl.label_id
+  where tl.task_id = t.id order by l.name))`
+const taskLabels = (id: string) => JSON.parse((db.prepare(`select ${LABEL_NAMES} as n from tasks t where t.id = ?`).get(id) as { n: string }).n) as string[]
+const projectLabels = (projectId: string) => (db.prepare('select name from labels where project_id = ? order by name').all(projectId) as { name: string }[]).map((l) => l.name)
+// the owner sets a task's labels by name: names the project doesn't have yet become labels. Returns them as stored (their first spelling)
+function setLabels(t: { id: string; project_id: string | null }, names: unknown) {
+  if (!t.project_id) throw new HttpError(400, 'Templates have no labels')
+  if (!Array.isArray(names) || names.length > 20 || names.some((n) => typeof n !== 'string' || !n.trim() || n.trim().length > 40))
+    throw new HttpError(400, 'labels: up to 20 names of 1 to 40 characters')
+  const byKey = new Map<string, string>() // the first spelling of each name wins
+  for (const n of names as string[]) { const name = n.trim().replace(/\s+/g, ' '); if (!byKey.has(name.toLowerCase())) byKey.set(name.toLowerCase(), name) }
+  const wanted = [...byKey.values()]
+  const find = db.prepare('select id, name from labels where project_id = ? and name = ?')
+  const known = (n: string) => find.get(t.project_id, n) as { id: number; name: string } | undefined
+  // checked before anything is written: a refused list makes no labels (sync code, so nothing runs in between)
+  const fresh = wanted.filter((n) => !known(n))
+  const { n } = db.prepare('select count(*) as n from labels where project_id = ?').get(t.project_id) as { n: number }
+  if (fresh.length && n + fresh.length > MAX_LABELS) throw new HttpError(409, `Label limit reached (${MAX_LABELS} per project)`)
+  const add = db.prepare('insert or ignore into labels (project_id, name, created_at) values (?, ?, ?)')
+  for (const name of fresh) add.run(t.project_id, name, now())
+  const rows = wanted.map((name) => known(name)!)
+  db.prepare('delete from task_labels where task_id = ?').run(t.id)
+  const link = db.prepare('insert or ignore into task_labels (task_id, label_id) values (?, ?)')
+  for (const r of rows) link.run(t.id, r.id)
+  return rows.map((r) => r.name)
+}
+
 // [checked, all] checklist items in a spec, nested ones too; null when it has none
 function checklist(input: string) {
   let done = 0, all = 0
@@ -385,11 +414,20 @@ app.get('/api/projects/:id', auth, (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
   const q = `%${c.req.query('q') ?? ''}%`
   const tasks = (db.prepare(`select t.id, t.title, t.status, t.brainstorm, t.created_at, t.updated_at, t.input,
-      r.summary, r.cost, r.created_at as run_at, r.finished_at
+      r.summary, r.cost, r.created_at as run_at, r.finished_at, ${LABEL_NAMES} as labels
     from tasks t left join runs r on r.id = (select id from runs where task_id = t.id order by created_at desc limit 1)
-    where t.project_id = ? and t.title like ? order by t.created_at desc, t.rowid desc`).all(p.id, q) as { input: string }[])
-    .map(({ input, ...t }) => ({ ...t, checks: checklist(input) }))
-  return c.json({ project: p, tasks })
+    where t.project_id = ? and t.title like ? order by t.created_at desc, t.rowid desc`).all(p.id, q) as { input: string; labels: string }[])
+    .map(({ input, labels, ...t }) => ({ ...t, labels: JSON.parse(labels), checks: checklist(input) }))
+  const labels = db.prepare(`select l.id, l.name, count(tl.task_id) as tasks from labels l left join task_labels tl on tl.label_id = l.id
+    where l.project_id = ? group by l.id order by l.name`).all(p.id)
+  return c.json({ project: p, tasks, labels })
+})
+
+// a label comes off every task that has it; the tasks stay
+app.delete('/api/projects/:id/labels/:labelId', auth, (c) => {
+  const p = owned<any>(c, 'projects', c.req.param('id')!)
+  const info = db.prepare('delete from labels where id = ? and project_id = ?').run(Number(c.req.param('labelId')), p.id)
+  return info.changes ? c.json({ ok: true }) : c.json({ error: 'Not found' }, 404)
 })
 
 // website, github, link: '' clears; anything else must be an http(s) URL (rendered as a link on the project page)
@@ -521,30 +559,41 @@ app.get('/api/search', auth, (c) => {
   return c.json([...recent, ...projects, ...tasks.filter((t) => !recent.some((r) => r.id === t.id))])
 })
 
-// header quick access: every task an agent is working on right now; waiting = a run asks you something.
+// header quick access: every task an agent is working on right now; waiting = a run asks you something; progress = the
+// agent's latest estimate in a live run (log lines starting "40% · …"), null without one.
 // Tasks whose runs all went stale drop out (the task page offers to mark them failed).
-app.get('/api/active', auth, (c) => c.json(db.prepare(`select t.id, t.title,
-    exists(select 1 from runs r where r.task_id = t.id and r.status = 'waiting') as waiting from tasks t
+const PERCENT = /^\s*(\d{1,3})\s*%/
+app.get('/api/active', auth, (c) => c.json((db.prepare(`select t.id, t.title,
+    exists(select 1 from runs r where r.task_id = t.id and r.status = 'waiting') as waiting,
+    (select json_group_array(text) from (select json_extract(i.data, '$.text') as text from items i join runs r on r.id = i.run_id
+      where r.task_id = t.id and r.status in ('in_progress', 'waiting') and i.kind = 'log' and ltrim(json_extract(i.data, '$.text')) glob '[0-9]*%*'
+      order by i.id desc limit 5)) as logs
+  from tasks t
   where t.user_id = ? and t.template = 0 and t.status = 'in_progress' and (
     not exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting'))
     or exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting') and not ${STALE_SQL}))
-  order by t.updated_at desc limit 20`).all(me(c).id, staleCutoff())))
+  order by t.updated_at desc limit 20`).all(me(c).id, staleCutoff()) as { logs: string }[]).map(({ logs, ...t }) => {
+    const m = (JSON.parse(logs) as unknown[]).map((l) => String(l).match(PERCENT)).find(Boolean)
+    return { ...t, progress: m ? Math.min(100, Number(m[1])) : null }
+  })))
 
 // ---------- task edits (owner) ----------
 app.put('/api/tasks/:id', auth, async (c) => {
   const t = owned<any>(c, 'tasks', c.req.param('id')!)
-  const body = await json<{ title?: string; input?: unknown[]; status?: string; snippet?: unknown; makes_tasks?: unknown }>(c)
+  const body = await json<{ title?: string; input?: unknown[]; status?: string; snippet?: unknown; makes_tasks?: unknown; labels?: unknown }>(c)
   if (body.status && !TASK_STATUSES.includes(body.status)) return c.json({ error: 'Bad status' }, 400)
   if (body.input !== undefined && !Array.isArray(body.input)) return c.json({ error: 'input must be an array' }, 400)
   if (body.snippet != null && !t.template) return c.json({ error: 'Only templates can be snippets' }, 400)
   const bad = (['snippet', 'makes_tasks'] as const).find((k) => body[k] != null && typeof body[k] !== 'boolean')
   if (bad) return c.json({ error: `${bad} must be true or false` }, 400)
   const flag = (v: unknown) => (v == null ? null : Number(v))
+  // before the update: a bad list fails the whole request
+  const labels = body.labels == null ? undefined : setLabels(t, body.labels)
   db.prepare(`update tasks set title = coalesce(?, title), input = coalesce(?, input), status = coalesce(?, status),
     snippet = coalesce(?, snippet), makes_tasks = coalesce(?, makes_tasks), updated_at = ? where id = ?`).run(
     body.title ?? null, body.input ? JSON.stringify(body.input) : null, body.status ?? null,
     flag(body.snippet), flag(body.makes_tasks), now(), t.id)
-  return c.json({ ok: true })
+  return c.json({ ok: true, ...(labels && { labels }) })
 })
 
 // a block copied into another document without its id (and its children's): the editor gives it a new one
@@ -571,13 +620,14 @@ const specDirs = (spec: string, from: string) => [...new Set([...spec.matchAll(n
   .map((d) => path.join(UPLOADS, from, d)).filter((d) => fs.existsSync(d))
 const copyDirs = (dirs: string[], to: string) => { for (const d of dirs) fs.cpSync(d, path.join(UPLOADS, to, path.basename(d)), { recursive: true }) }
 
-// a fresh draft from one of your tasks: its title + " (copy)", spec and the files the spec shows; no runs
+// a fresh draft from one of your tasks: its title + " (copy)", spec, labels and the files the spec shows; no runs
 app.post('/api/tasks/:id/duplicate', auth, (c) => {
   const t = owned<any>(c, 'tasks', c.req.param('id')!)
   if (!t.project_id) return c.json({ error: 'Templates have no project' }, 400)
   const id = randomUUID()
   insertTask(id, me(c).id, t.project_id, `${t.title || `Untitled ${t.brainstorm ? 'brainstorm' : 'task'}`} (copy)`,
     t.input.replaceAll(`/files/${t.id}/`, `/files/${id}/`), { brainstorm: !!t.brainstorm, makes_tasks: !!t.makes_tasks })
+  db.prepare('insert into task_labels (task_id, label_id) select ?, label_id from task_labels where task_id = ?').run(id, t.id)
   // files after the row: a dir without its task is swept on boot (db.ts)
   copyDirs(specDirs(t.input, t.id), id)
   return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
@@ -618,7 +668,9 @@ app.get('/api/tasks/:id', async (c) => {
   // other tasks' ids are write keys: the created tasks and the neighbours go to the owner only
   const { user_id, project_id, parent_id, ...pub } = t
   return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [],
-    nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status) : null })
+    nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status) : null,
+    // labels are the owner's way to sort their tasks: not for the task link or a share
+    labels: owner && t.project_id ? taskLabels(t.id) : [], project_labels: owner && t.project_id ? projectLabels(t.project_id) : [] })
 })
 
 // Read-only share. A task id grants writes, so none may reach a share viewer: this task's id becomes the share id

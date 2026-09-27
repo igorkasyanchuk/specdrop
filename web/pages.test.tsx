@@ -385,6 +385,43 @@ describe('archive', () => {
     screen.getByText('every task here is archived.')
   })
 
+  it('project page: labels on the rows and a label filter in the funnel, remembered, counted with the status filter', async () => {
+    localStorage.setItem('specdrop:label:p1', 'gone') // deleted since: filters nothing
+    routes['GET /api/projects/p1?q='] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 0 }, tasks: [
+      { id: 't1', title: 'Fix login', status: 'ready', updated_at: when, labels: ['bug', 'ui'] },
+      { id: 't2', title: 'Add CSV', status: 'draft', updated_at: when, labels: ['ui'] },
+      { id: 't3', title: 'Old bug', status: 'archived', updated_at: when, labels: ['bug'] },
+      { id: 't4', title: 'Shipped', status: 'done', updated_at: when, labels: ['ui'] },
+    ], labels: [{ id: 1, name: 'bug', tasks: 2 }, { id: 2, name: 'ui', tasks: 2 }, { id: 3, name: 'unused', tasks: 0 }] }
+    await mount(<ProjectPage id="p1" />)
+    const row = screen.getByText('Fix login').closest('li')!
+    expect([...row.querySelectorAll('.label')].map((l) => l.textContent)).toEqual(['bug', 'ui'])
+    screen.getByText('Add CSV')
+    const funnel = () => fireEvent.click(screen.getByRole('button', { name: /^Filter by status/ }))
+    funnel()
+    // unused labels and ones no row in this status has stay out
+    expect(screen.getByRole('button', { name: 'any label' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('button', { name: /#unused/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '#bug 1' }))
+    expect(localStorage.getItem('specdrop:label:p1')).toBe('bug')
+    screen.getByRole('button', { name: 'Filter by status: all, label: bug' })
+    expect(document.querySelector('.menu.filter.active')).not.toBeNull()
+    screen.getByText('Fix login')
+    expect(screen.queryByText('Add CSV')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Project actions'))
+    screen.getByText('archive done tasks (1)') // the server archives every done one, labelled or not
+    funnel()
+    screen.getByRole('button', { name: 'archived 1' }) // status counts follow the label
+    expect(screen.queryByRole('button', { name: /^draft/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'archived 1' }))
+    screen.getByText('Old bug')
+    funnel()
+    expect(screen.queryByRole('button', { name: /#ui/ })).toBeNull() // no archived task has it
+    fireEvent.click(screen.getByRole('button', { name: 'any label' }))
+    expect(localStorage.getItem('specdrop:label:p1')).toBeNull()
+    screen.getByText('Old bug')
+  })
+
   it('settings archive and unarchive the project', async () => {
     routes['GET /api/projects/p1'] = { project: { id: 'p1', title: 'Alpha', description: '', archived: 0 }, tasks: [] }
     await mount(<ProjectSettings id="p1" />)
@@ -482,6 +519,23 @@ describe('ProjectSettings', () => {
     await tick(700)
     expect(called('PUT /api/projects/p1')[2].body).toEqual({ link: '' })
     screen.getByText('saved')
+  })
+
+  it('lists the labels with their task counts and deletes one after asking', async () => {
+    routes['GET /api/projects/p1'] = { project, tasks: [], labels: [{ id: 1, name: 'bug', tasks: 2 }, { id: 2, name: 'idea', tasks: 0 }] }
+    await mount(<ProjectSettings id="p1" />)
+    const rows = () => [...document.querySelectorAll('.label-list li')].map((li) => li.textContent)
+    expect(rows()).toEqual(['bug2 tasksdelete', 'idea0 tasksdelete'])
+    fireEvent.click(within(document.querySelector('.label-list li')!).getByText('delete'))
+    screen.getByText('delete label “bug”?')
+    screen.getByText('It comes off 2 tasks; the tasks stay.')
+    await confirmDelete('delete label')
+    expect(called('DELETE /api/projects/p1/labels/1')).toHaveLength(1)
+    expect(rows()).toEqual(['idea0 tasksdelete'])
+    fireEvent.click(screen.getByText('delete', { selector: '.label-list button' }))
+    screen.getByText('No task has it.')
+    await confirmDelete('delete label')
+    screen.getByText('no labels yet')
   })
 
   it('deletes the project', async () => {

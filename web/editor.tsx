@@ -15,7 +15,7 @@ import { LANG, Modal, Popover, SPEECH_ERRORS, useColorScheme } from './ui.tsx'
 // Blocks just inserted from the slash menu open their editor right away (not on later page loads).
 const openOnMount = new Set<string>()
 
-type ModalEditor<T> = (p: { value: T; onSave: (v: T, png: Blob | null) => Promise<void>; onCancel: () => void }) => ReactNode
+type ModalEditor<T> = (p: { value: T; onSave: (v: T, png: Blob | null) => Promise<void>; onCancel: () => void; upload: (f: File) => Promise<string> }) => ReactNode
 
 // Diagram and sketch blocks: JSON in `data`, a PNG for agents in `png`, preview inline, edit in a fullscreen modal.
 function modalBlock<T>(type: 'diagram' | 'sketch', o: {
@@ -29,21 +29,19 @@ function modalBlock<T>(type: 'diagram' | 'sketch', o: {
         const value = (() => { try { return JSON.parse(block.props.data) as T } catch { return o.empty(block.props.kind) } })()
         const [open, setOpen] = useState(() => openOnMount.has(block.id))
         const close = () => { openOnMount.delete(block.id); setOpen(false) }
+        const upload = async (f: File) => { const r = await editor.uploadFile!(f); return typeof r === 'string' ? r : r.url }
         return (
           <div className="sd-block" contentEditable={false}>
             <div className="sd-block-head">
               <span className="eyebrow">{o.title(value)}</span>
               {editor.isEditable && <button onClick={() => setOpen(true)}>Edit</button>}
             </div>
-            {o.isEmpty(value) ? <div className="sd-empty">Empty — click Edit</div> : <o.View value={value} />}
+            {o.isEmpty(value) ? <div className="sd-empty">{editor.isEditable ? 'Empty — click Edit' : 'Empty'}</div> : <o.View value={value} />}
             {open && createPortal(
-              <o.Editor value={value} onCancel={close} onSave={async (next, png) => {
-                let url = '' // drop the old image rather than hand agents a stale one
+              <o.Editor value={value} onCancel={close} upload={upload} onSave={async (next, png) => {
+                // drop the old image rather than hand agents a stale one
                 // ponytail: previous PNG stays on disk; counts toward task quota until the task is deleted
-                if (png) {
-                  const r = await editor.uploadFile!(new File([png], `${type}.png`, { type: 'image/png' }))
-                  url = typeof r === 'string' ? r : r.url
-                }
+                const url = png ? await upload(new File([png], `${type}.png`, { type: 'image/png' })) : ''
                 editor.updateBlock(block, { props: { data: JSON.stringify(next), png: url } })
                 close()
               }} />,
@@ -66,7 +64,7 @@ const DiagramBlock = modalBlock<Diagram>('diagram', {
 
 const SketchBlock = modalBlock<Sketch>('sketch', {
   empty: emptySketch,
-  isEmpty: (s) => !s.shapes?.length,
+  isEmpty: (s) => !s.shapes?.length && !s.bg,
   title: () => 'Sketch',
   View: SketchView,
   Editor: SketchEditor,

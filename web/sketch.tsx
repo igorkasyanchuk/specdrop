@@ -4,9 +4,21 @@ import type { CSSProperties, PointerEvent as RPointerEvent } from 'react'
 type Tool = 'pen' | 'line' | 'arrow' | 'rect' | 'ellipse' | 'text'
 // p: pen = polyline x,y,x,y…; line/arrow/rect/ellipse = x1,y1,x2,y2; text = x,y. c: palette key (CSS var name).
 export type Stroke = { t: Tool; c: string; w: number; p: number[]; text?: string }
-export type Sketch = { w: number; h: number; shapes: Stroke[] }
+// bg: a photo (an upload's URL) under the shapes; the canvas then takes its aspect ratio
+export type Sketch = { w: number; h: number; shapes: Stroke[]; bg?: string }
 
 export const emptySketch = (): Sketch => ({ w: 1200, h: 700, shapes: [] })
+// a photo is only ever this site's upload: another host's image would taint the PNG export and be fetched by share viewers
+type Canvas = { w: number; h: number; bg?: string }
+const photoOf = (v: Canvas) => (typeof v.bg === 'string' && v.bg.startsWith('/files/') ? v.bg : undefined)
+type Box = { x: number; y: number; w: number; h: number }
+const union = (a: Box | null, b: Box): Box => {
+  if (!a) return b
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y)
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }
+}
+// what a preview and the PNG show: the shapes, and the whole photo when there is one
+const frame = (v: Canvas, shapes: Stroke[]) => (photoOf(v) ? union(bounds(shapes), { x: 0, y: 0, w: v.w, h: v.h }) : bounds(shapes))
 
 const TOOLS: [Tool | 'eraser', string][] = [
   ['pen', 'Pen'], ['line', 'Line'], ['arrow', 'Arrow'], ['rect', 'Box'], ['ellipse', 'Ellipse'], ['text', 'Text'], ['eraser', 'Eraser'],
@@ -53,50 +65,74 @@ function bounds(shapes: Stroke[], pad = 24) {
   return { x, y, w: Math.max(...xs) + pad - x, h: Math.max(...ys) + pad - y }
 }
 
+const Photo = ({ v }: { v: Canvas }) => {
+  const url = photoOf(v)
+  return url ? <image className="sk-photo" href={url} width={v.w} height={v.h} preserveAspectRatio="xMidYMid meet" /> : null
+}
+
 export function SketchView({ value }: { value: Sketch }) {
-  const b = bounds(value.shapes ?? []) ?? { x: 0, y: 0, w: value.w, h: value.h }
+  const b = frame(value, value.shapes ?? []) ?? { x: 0, y: 0, w: value.w, h: value.h }
   return (
     <svg className="sk-view" viewBox={`${b.x} ${b.y} ${b.w} ${b.h}`} style={{ maxHeight: Math.min(520, b.h) }}>
+      <Photo v={value} />
       {(value.shapes ?? []).map((s, i) => <ShapeEl key={i} s={s} style={look(s)} />)}
     </svg>
   )
 }
 
 // Standalone SVG can't see page CSS vars/fonts: copy computed styles inline, crop to content, rasterize at 2x.
-async function exportPng(svg: SVGSVGElement, shapes: Stroke[]): Promise<Blob | null> {
-  const b = bounds(shapes)
+// A photo goes onto the canvas first, straight from its (same-origin) URL: an SVG loaded as an image can't fetch it.
+async function exportPng(svg: SVGSVGElement, v: Sketch): Promise<Blob | null> {
+  const b = frame(v, v.shapes)
   if (!b) return null
   const clone = svg.cloneNode(true) as SVGSVGElement
-  clone.querySelectorAll('.sk-paper').forEach((n) => n.remove())
+  clone.querySelectorAll('.sk-paper, .sk-photo').forEach((n) => n.remove())
   const src = [...svg.querySelectorAll<SVGElement>('.sk-shape > *')], dst = [...clone.querySelectorAll<SVGElement>('.sk-shape > *')]
   src.forEach((el, i) => {
     const cs = getComputedStyle(el)
     for (const k of ['stroke', 'fill', 'stroke-width', 'font-size', 'font-family'] as const) dst[i].style.setProperty(k, cs.getPropertyValue(k))
   })
-  const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-  Object.entries({ x: b.x, y: b.y, width: b.w, height: b.h, fill: getComputedStyle(document.body).getPropertyValue('--paper').trim() })
-    .forEach(([k, v]) => bg.setAttribute(k, String(v)))
-  clone.prepend(bg)
   clone.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`)
   clone.setAttribute('width', String(b.w * 2))
   clone.setAttribute('height', String(b.h * 2))
   const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' }))
   try {
+    const canvas = Object.assign(document.createElement('canvas'), { width: b.w * 2, height: b.h * 2 })
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--paper').trim() || '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    const photo = photoOf(v)
+    if (photo) {
+      const img = new Image()
+      img.src = photo
+      // a photo that won't load (its file gone): the drawing still goes out
+      await img.decode().then(() => {
+        // meet: the whole photo, centered in its box, like the editor shows it
+        const k = Math.min(v.w / img.naturalWidth, v.h / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k
+        ctx.drawImage(img, ((v.w - w) / 2 - b.x) * 2, ((v.h - h) / 2 - b.y) * 2, w * 2, h * 2)
+      }, () => {})
+    }
     const img = new Image()
     img.src = url
     await img.decode()
-    const canvas = Object.assign(document.createElement('canvas'), { width: b.w * 2, height: b.h * 2 })
-    canvas.getContext('2d')!.drawImage(img, 0, 0)
+    ctx.drawImage(img, 0, 0)
     return await new Promise((r) => canvas.toBlob(r, 'image/png'))
   } finally {
     URL.revokeObjectURL(url)
   }
 }
 
-type EditorProps = { value: Sketch; onSave: (s: Sketch, png: Blob | null) => Promise<void>; onCancel: () => void }
+// upload: stores a file with the task and returns its URL (a photo to draw over); none, no photo button
+type EditorProps = { value: Sketch; onSave: (s: Sketch, png: Blob | null) => Promise<void>; onCancel: () => void; upload?: (f: File) => Promise<string> }
+const CANVAS_W = 1200, CANVAS_MAX_H = 2400
 
-export function SketchEditor({ value, onSave, onCancel }: EditorProps) {
+export function SketchEditor({ value, onSave, onCancel, upload }: EditorProps) {
   const [shapes, setShapes] = useState<Stroke[]>(value.shapes ?? [])
+  // the canvas: its size and the photo under it
+  const [canvas, setCanvas] = useState<Canvas>(() => ({ w: value.w, h: value.h, bg: photoOf(value) }))
+  const [photoError, setPhotoError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
   const [history, setHistory] = useState<Stroke[][]>([])
   const [tool, setTool] = useState<Tool | 'eraser'>('pen')
   const [color, setColor] = useState('ink')
@@ -153,7 +189,29 @@ export function SketchEditor({ value, onSave, onCancel }: EditorProps) {
   }
   const save = async () => {
     setBusy(true)
-    try { await onSave({ ...value, shapes }, await exportPng(svg.current!, shapes).catch(() => null)) } finally { setBusy(false) }
+    const next: Sketch = { ...value, w: canvas.w, h: canvas.h, bg: canvas.bg, shapes }
+    if (!next.bg) delete next.bg
+    try { await onSave(next, await exportPng(svg.current!, next).catch(() => null)) } finally { setBusy(false) }
+  }
+  // a photo to draw over: uploaded with the task; the canvas takes its aspect ratio (the shapes stay where they are)
+  const setPhoto = async (file?: File) => {
+    if (!upload || !file?.type.startsWith('image/')) return
+    setLoading(true)
+    setPhotoError('')
+    try {
+      const img = new Image()
+      const local = URL.createObjectURL(file)
+      img.src = local
+      await img.decode().finally(() => URL.revokeObjectURL(local))
+      const url = await upload(file)
+      // a tall screenshot gets a narrower canvas: the 2x PNG must stay within browser canvas limits (Safari: 16 Mpx)
+      const h = (CANVAS_W * img.naturalHeight) / img.naturalWidth, k = Math.min(1, CANVAS_MAX_H / h)
+      setCanvas({ w: Math.max(1, Math.round(CANVAS_W * k)), h: Math.max(1, Math.round(h * k)), bg: url })
+    } catch (e) {
+      setPhotoError(`photo failed: ${(e as Error).message || 'not an image'}`)
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -168,13 +226,25 @@ export function SketchEditor({ value, onSave, onCancel }: EditorProps) {
         <span className="sep" />
         <button onClick={undo} disabled={!history.length} title="Undo (⌘Z)">Undo</button>
         <button onClick={() => commit([])} disabled={!shapes.length}>Clear</button>
+        {upload && <>
+          <span className="sep" />
+          <button onClick={() => picker.current?.click()} disabled={loading} title="Upload a photo or screenshot and draw over it (or drop one on the canvas)">
+            {loading ? 'Uploading…' : canvas.bg ? 'Change photo' : 'Photo'}</button>
+          {canvas.bg && <button onClick={() => setCanvas({ ...canvas, bg: undefined })} title="Keep the drawing, drop the photo under it">Remove photo</button>}
+          <input ref={picker} type="file" accept="image/*" hidden aria-label="Photo to draw over"
+            onChange={(e) => { void setPhoto(e.target.files?.[0]); e.target.value = '' }} />
+          {photoError && <span className="error">{photoError}</span>}
+        </>}
         <span className="grow" />
         <button onClick={onCancel}>Cancel</button>
         <button className="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
-      <div className={`sk-stage tool-${tool}`}>
-        <svg ref={svg} viewBox={`0 0 ${value.w} ${value.h}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-          <rect className="sk-paper" width={value.w} height={value.h} />
+      <div className={`sk-stage tool-${tool}`}
+        onDragOver={(e) => { if (upload && e.dataTransfer.types.includes('Files')) e.preventDefault() }}
+        onDrop={(e) => { if (!upload) return; e.preventDefault(); void setPhoto(e.dataTransfer.files[0]) }}>
+        <svg ref={svg} viewBox={`0 0 ${canvas.w} ${canvas.h}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+          <rect className="sk-paper" width={canvas.w} height={canvas.h} />
+          <Photo v={canvas} />
           {shapes.map((s, i) => (
             <g key={i} className="sk-shape"
               onPointerDown={tool === 'eraser' ? () => erase(i) : undefined}

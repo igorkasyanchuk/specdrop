@@ -84,6 +84,15 @@ db.exec(`create index if not exists tasks_project on tasks(project_id); create i
   create unique index if not exists tasks_share on tasks(share_id);
   update tasks set share_id = lower(hex(randomblob(16))) where share_id is null and template = 0`)
 
+// labels: per project, made on first use from a task page; deleting one (project settings) takes it off its tasks
+db.exec(`create table if not exists labels (
+  id integer primary key autoincrement, project_id text not null references projects(id) on delete cascade,
+  name text not null collate nocase, created_at text not null, unique (project_id, name));
+  create table if not exists task_labels (
+  task_id text not null references tasks(id) on delete cascade, label_id integer not null references labels(id) on delete cascade,
+  primary key (task_id, label_id));
+  create index if not exists task_labels_label on task_labels(label_id)`)
+
 export const now = () => new Date().toISOString()
 
 // Signs session cookies unless SESSION_SECRET is set. Random and kept in DATA_DIR so restarts keep sessions.

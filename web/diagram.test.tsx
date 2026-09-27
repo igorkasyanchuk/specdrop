@@ -384,3 +384,80 @@ describe('DiagramEditor', () => {
     expect(d.edges).toMatchObject([{ from: 'a', to: 'b', fromSide: 'r', toSide: 'l' }])
   })
 })
+
+describe('wireframes', () => {
+  const W = (nodes: Diagram['nodes']): Diagram => ({ kind: 'wireframe', nodes, edges: [] })
+  const at = (id: string, shape: string, label: string, sub?: string, accent?: boolean) => ({ id, shape, label, sub, accent, x: 0, y: 0 })
+
+  test('components draw from their text: * marks the current item, | splits table cells, accent turns things on', () => {
+    const { container } = render(<DiagramView value={W([
+      at('n', 'navbar', 'Shop', '*Cart\nOrders\n[Sign out]'), at('t', 'table', '', 'Item | Qty\nMug | 1'),
+      at('b', 'button', 'Pay', undefined, true), at('c', 'checkbox', 'Remember me', undefined, true), at('r', 'radio', '', '*Monthly\nYearly'),
+      at('p', 'pagination', '‹ 1 *2 3 ›'), at('g', 'progressbar', '60%'), at('h', 'chart', 'Sales', '1 3 x 2'), at('a', 'avatar', 'ann lee'),
+      at('x', 'text', ''), at('crumbs', 'breadcrumbs', 'Home / Docs'),
+    ])} />)
+    const q = (sel: string) => container.querySelector<HTMLElement>(sel)!
+    expect(q('.sd-navbar').classList.contains('wire')).toBe(true)
+    expect([...container.querySelectorAll('.sd-navbar .w-link')].map((l) => [l.textContent, l.classList.contains('on')])).toEqual([['Cart', true], ['Orders', false]])
+    expect(q('.sd-navbar .w-btn').textContent).toBe('Sign out')
+    expect([...container.querySelectorAll('.sd-table th')].map((c) => c.textContent)).toEqual(['Item', 'Qty'])
+    expect([...container.querySelectorAll('.sd-table td')].map((c) => c.textContent)).toEqual(['Mug', '1'])
+    expect(q('.sd-button').classList.contains('accent')).toBe(true)
+    expect(q('.sd-checkbox .w-box').classList.contains('on')).toBe(true)
+    expect([...container.querySelectorAll('.sd-radio .w-dot')].map((d) => d.classList.contains('on'))).toEqual([true, false])
+    expect(q('.sd-pagination .w-page.on').textContent).toBe('2')
+    expect(q('.sd-progressbar .w-track i').style.width).toBe('60%')
+    expect([...container.querySelectorAll('.sd-chart .w-chart i')].map((i) => (i as HTMLElement).style.height)).toEqual(['33.33333333333333%', '100%', '66.66666666666666%'])
+    expect(q('.sd-avatar .w-face').textContent).toBe('AL')
+    expect(container.querySelectorAll('.sd-text .w-bars i')).toHaveLength(3) // no text yet: placeholder lines
+    expect(q('.sd-breadcrumbs .w-here').textContent).toBe('Docs')
+  })
+
+  test('an unknown shape (output from anyone with the link) draws as a plain box, never with a page class like .sd-modal', () => {
+    const { container } = render(<DiagramView value={W([at('m', 'modal', 'Overlay'), at('p', 'constructor', 'Proto')])} />)
+    expect(container.querySelector('.sd-modal')).toBeNull()
+    expect(container.querySelectorAll('.sd-node.sd-process')).toHaveLength(2)
+    expect(container.querySelector('.wire')).toBeNull()
+  })
+
+  test('the catalog: grouped components, searchable; click adds one, a drop adds it where it lands; frames go behind', async () => {
+    const { container, ids, saved } = setup(W([]))
+    const catalog = screen.getByRole('complementary', { name: 'Components' })
+    expect([...catalog.querySelectorAll('.eyebrow')].map((e) => e.textContent)).toEqual(['frames', 'navigation', 'inputs', 'content', 'feedback', 'notes'])
+    expect(screen.queryByRole('button', { name: '+ button' })).toBeNull() // no toolbar buttons: the catalog has them
+    expect(catalog.querySelector('.wire-thumb .sd-button')).not.toBeNull() // a live preview
+    fireEvent.change(screen.getByLabelText('Find a component'), { target: { value: 'drop' } })
+    expect([...catalog.querySelectorAll('.wire-name')].map((e) => e.textContent)).toEqual(['Dropdown'])
+    fireEvent.change(screen.getByLabelText('Find a component'), { target: { value: 'zzz' } })
+    screen.getByText('no such component')
+    fireEvent.change(screen.getByLabelText('Find a component'), { target: { value: '' } })
+    click('Add Browser window')
+    expect(ids()).toHaveLength(1)
+    const data = new Map<string, string>()
+    const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? '', get types() { return [...data.keys()] }, effectAllowed: '', dropEffect: '' }
+    fireEvent.dragStart(screen.getByRole('button', { name: 'Add Button' }), { dataTransfer })
+    const pane = container.querySelector('.sd-modal .react-flow')!
+    expect(fireEvent.dragOver(pane, { dataTransfer })).toBe(false) // accepted
+    fireEvent.drop(pane, { dataTransfer, clientX: 300, clientY: 200 })
+    expect(ids()).toHaveLength(2)
+    // other drags (files, text) are not components
+    const other = { getData: () => 'hello', types: ['text/plain'] }
+    expect(fireEvent.dragOver(pane, { dataTransfer: other })).toBe(true)
+    fireEvent.drop(pane, { dataTransfer: other })
+    expect(ids()).toHaveLength(2)
+    expect([...container.querySelectorAll<HTMLElement>('.react-flow__node')].map((n) => n.style.zIndex)).toEqual(['-1', '0'])
+    const [d] = await saved()
+    expect(d.nodes.map((n) => [n.shape, n.label, n.w, n.h])).toEqual([['window', 'myapp.com', 640, 420], ['button', 'Button', 120, 36]])
+  })
+
+  test('editing a component: its own placeholders, lines only where it has them, no tag', () => {
+    const { node } = setup(W([at('b', 'button', 'Pay'), at('l', 'list', '', 'a\nb')]))
+    fireEvent.doubleClick(node('b').querySelector('.sd-node')!)
+    expect(screen.getByPlaceholderText('Caption (Accent: primary)')).toBeTruthy()
+    expect(node('b').querySelector('textarea')).toBeNull()
+    expect(screen.queryByPlaceholderText('Tag (optional)')).toBeNull()
+    fireEvent.keyDown(screen.getByPlaceholderText('Caption (Accent: primary)'), { key: 'Escape' })
+    fireEvent.doubleClick(node('l').querySelector('.sd-node')!)
+    expect(node('l').querySelector('textarea')!.getAttribute('placeholder')).toBe('Items, one per line: * the selected one')
+  })
+})

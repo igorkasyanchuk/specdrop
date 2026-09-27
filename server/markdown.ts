@@ -99,7 +99,9 @@ export function diagramToText(d: Diagram): string {
   const lines = [`Diagram type: ${d.kind}`, 'Nodes:']
   for (const n of d.nodes) {
     const extra = [n.tag && `tag: ${n.tag}`, n.accent && 'highlighted'].filter(Boolean).join(', ')
-    lines.push(`- [${n.shape}] ${n.label || n.id}${extra ? ` (${extra})` : ''}`)
+    // a wireframe is a layout: where each component sits and how big it is
+    const at = d.kind === 'wireframe' && n.x != null && n.y != null ? ` @ ${n.x},${n.y}${n.w && n.h ? ` ${n.w}×${n.h}` : ''}` : ''
+    lines.push(`- [${n.shape}] ${n.label || n.id}${extra ? ` (${extra})` : ''}${at}`)
     if (n.sub) for (const l of n.sub.split('\n')) lines.push(`    ${l}`)
   }
   if (d.edges.length) lines.push('Edges:')
@@ -139,9 +141,9 @@ function block(b: Block, depth: number, n: number, base: string): string {
       break
     }
     case 'sketch': {
-      let texts: string[] = []
-      try { texts = JSON.parse(p.data).shapes.filter((x: any) => x.t === 'text').map((x: any) => x.text) } catch {}
-      out = p.png ? `Sketch (hand drawing): ${base}${p.png}` : ''
+      let texts: string[] = [], photo = false
+      try { const d = JSON.parse(p.data); photo = !!d.bg; texts = d.shapes.filter((x: any) => x.t === 'text').map((x: any) => x.text) } catch {}
+      out = p.png ? `Sketch (hand drawing${photo ? ' over a photo' : ''}): ${base}${p.png}` : ''
       if (out && texts.length) out += `\nText in sketch: ${texts.join(' · ')}`
       break
     }
@@ -245,6 +247,11 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
       lines.push(`- ${r.created_at} — ${r.status}${r.summary ? `: ${r.summary}` : ''}`)
       for (const i of r.items) {
         if (i.kind === 'comment') lines.push(`  - Author's comment: ${String(i.data?.text ?? '').replace(/\n/g, '\n    ')}`)
+        // PRs, commits, deploys: a rerun continues on them
+        if (i.kind === 'link') {
+          const url = String(i.data?.url ?? '')
+          lines.push(`  - Link: [${String(i.data?.title || url).replace(/[[\]\s]+/g, ' ').trim()}](<${url.startsWith('/') ? base + url : url}>)`)
+        }
         if (i.kind === 'html') lines.push(`  - HTML page “${String(i.data?.title || 'HTML').replace(/\s+/g, ' ')}”: \`curl -s ${api}/items/${i.id}/html\``)
       }
     }
@@ -287,7 +294,8 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
     '`{"kind":"diagram","diagram":{"kind":"flowchart","nodes":[{"id":"a","shape":"process","label":"A"}],"edges":[{"from":"a","to":"b","label":"yes"}]}}`, ',
     '`{"kind":"mindmap","title":"...","root":{"label":"Idea","content":"Markdown notes (optional)","children":[{"label":"Branch","children":[]}]}}`.',
     `Full diagram format: ${base}/skill/SKILL.md`,
-    '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run.',
+    '', 'Published an artifact, gist, deploy, PR or hosted file for this task? Post its URL as a `link` item: links show at the top of the run. ' +
+      'Opened pull requests: one `link` per PR. Pushed commits: a `link` to each commit (or the compare view when there are many). Nothing opened or pushed: no such link.',
     '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project, linked to this task, and returns \`{"id","url"}\`. ` +
       'Write `text` in blocks, not one long paragraph: `##` sections (Goal, Context, Steps as a `- [ ]` checklist, How to verify), one idea per paragraph or list item. ' +
       `Attach a screenshot or file to that draft: \`curl -s -X POST ${base}/api/tasks/<new id>/attachments -F file=@shot.png -F caption="..."\` ` +

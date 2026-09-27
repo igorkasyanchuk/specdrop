@@ -35,6 +35,8 @@ beforeEach(() => {
   payload = { task, runs: [], owner: true, project: { id: 'p1', title: 'Alpha' } }
   url = '/api/tasks/t1'
   fetch = vi.fn(async (u: string, init?: RequestInit) => {
+    if (init?.method === 'PUT' && JSON.parse(String(init.body)).labels?.includes('taken'))
+      return { ok: false, status: 409, statusText: 'x', json: async () => ({ error: 'Label limit reached (200 per project)' }) }
     if (init?.method === 'PUT' || init?.method === 'DELETE') return { ok: true, status: 200, json: async () => ({}) }
     if (u.endsWith('/duplicate')) return writeFails ? { ok: false, status: 404, statusText: 'x', json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ id: 'd1' }) }
     if (u.endsWith('/promote')) return writeFails ? { ok: false, status: 404, statusText: 'x', json: async () => ({ error: 'Item not found' }) } : { ok: true, status: 200, json: async () => ({ id: 'n1' }) }
@@ -169,22 +171,22 @@ describe('TaskPage owner', () => {
     expect(puts()).toEqual([{ title: '', input: [{ type: 'paragraph' }] }])
     screen.getByText('saved')
 
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'done' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'done' } })
     await tick()
     expect(puts()[1]).toEqual({ status: 'done' })
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'archived' } }) // asks first
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'archived' } }) // asks first
     screen.getByText('archive “Untitled task”?')
     fireEvent.click(screen.getByText('cancel'))
     await tick()
     expect(puts()).toHaveLength(2)
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'archived' } })
+    expect((screen.getByRole('combobox', { name: 'Status' }) as HTMLSelectElement).value).toBe('done')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'archived' } })
     await act(async () => { fireEvent.click(screen.getByText('archive task')) })
     await tick()
     expect(puts()[2]).toEqual({ status: 'archived' })
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'done' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'done' } })
     await tick()
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
+    expect((screen.getByRole('combobox', { name: 'Status' }) as HTMLSelectElement).value).toBe('done')
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['draft', 'ready', 'in progress', 'done', 'failed', 'archived'])
   })
 
@@ -301,7 +303,7 @@ describe('TaskPage viewer and template', () => {
     await open()
     screen.getByText('Untitled task', { selector: 'h1' })
     screen.getByText('in progress')
-    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Status' })).toBeNull()
     expect(screen.queryByText('saved')).toBeNull()
     expect(screen.queryByText(/for blocks/)).toBeNull()
     expect(screen.getByTestId('editor').dataset.editable).toBe('false')
@@ -338,7 +340,7 @@ describe('TaskPage viewer and template', () => {
     expect(screen.getByText('templates').getAttribute('href')).toBe('/templates')
     screen.getByText('Untitled template', { selector: '.crumb' })
     expect(screen.getByPlaceholderText('Untitled template')).toBeTruthy()
-    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Status' })).toBeNull()
     more()
     expect(screen.queryByText('copy share link')).toBeNull()
     screen.getByLabelText(/creates tasks/) // a template's switch is copied into its tasks
@@ -439,7 +441,7 @@ describe('polling', () => {
     await tick(5000)
     expect(gets()).toBe(2)
     screen.getByRole('heading', { name: 'Local' }) // done → locked, local title kept
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('done')
+    expect((screen.getByRole('combobox', { name: 'Status' }) as HTMLSelectElement).value).toBe('done')
     screen.getByText('run r123456')
 
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
@@ -693,6 +695,15 @@ describe('runs: stale, metrics, questions, run again', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'send' })) })
     expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/comments', { text: 'dark mode too' }])
     expect(screen.queryByLabelText('Your comment')).toBeNull()
+    // ⌘↵ (or Ctrl+Enter) sends too; a plain Enter is a new line
+    fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
+    fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'and ⌘↵' } })
+    fireEvent.keyDown(screen.getByLabelText('Your comment'), { key: 'Enter' })
+    expect(writes().at(-1)![1]).toEqual({ text: 'dark mode too' })
+    await act(async () => { fireEvent.keyDown(screen.getByLabelText('Your comment'), { key: 'Enter', metaKey: true }) })
+    expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/comments', { text: 'and ⌘↵' }])
+    expect(screen.queryByLabelText('Your comment')).toBeNull()
+    expect(screen.getByRole('button', { name: 'add comment' })).toBeTruthy()
     // the run ends while typing: the text stays and the server's answer shows
     fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
     fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'wait' } })
@@ -910,6 +921,87 @@ describe('creates tasks', () => {
   })
 })
 
+describe('output order', () => {
+  const run = (over: object) => ({ id: 'run0001', status: 'in_progress', summary: '', created_at: when, finished_at: null, items: [], ...over })
+  const log = (id: number, text: string) => ({ id, kind: 'log', data: { text }, created_at: when })
+
+  it('the icon next to “output” puts each run’s newest items first, links still on top; remembered per project', async () => {
+    payload.runs = [run({ items: [log(1, 'first'), { id: 2, kind: 'link', data: { url: 'https://x.dev/pr/1', title: 'PR' }, created_at: when }, log(3, 'second'), log(4, 'third')] })]
+    const r = await open()
+    const order = () => [...document.querySelectorAll('.run-body .log, .run-body .out-link')].map((e) => e.textContent!.replace(/^.*(AM|PM)/, '').replace(/^\d\d:\d\d(:\d\d)?/, ''))
+    expect(order()).toEqual(['↗ PR', 'first', 'second', 'third'])
+    const toggle = screen.getByRole('button', { name: 'Newest first' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(toggle)
+    expect(order()).toEqual(['↗ PR', 'third', 'second', 'first'])
+    expect(localStorage.getItem('specdrop:order:p1')).toBe('desc')
+    r.unmount()
+    await open()
+    expect(screen.getByRole('button', { name: 'Newest first' }).getAttribute('aria-pressed')).toBe('true')
+    expect(order()).toEqual(['↗ PR', 'third', 'second', 'first'])
+    fireEvent.click(screen.getByRole('button', { name: 'Newest first' }))
+    expect(localStorage.getItem('specdrop:order:p1')).toBe('asc')
+    localStorage.removeItem('specdrop:order:p1')
+  })
+
+  it('no toggle without runs', async () => {
+    await open()
+    expect(screen.queryByRole('button', { name: 'Newest first' })).toBeNull()
+  })
+})
+
+describe('labels', () => {
+  it('the owner adds labels (a new name or one of the project’s) and takes them off; not on templates or for viewers', async () => {
+    payload.labels = ['bug']
+    payload.project_labels = ['bug', 'ui', 'Docs']
+    const r = await open()
+    const chips = () => [...document.querySelectorAll('.labels .label')].map((l) => l.textContent)
+    expect(chips()).toEqual(['bug×'])
+    const input = screen.getByLabelText('Add a label')
+    // the project's other labels are offered
+    expect([...document.querySelectorAll('datalist option')].map((o) => o.getAttribute('value'))).toEqual(['ui', 'Docs'])
+    fireEvent.change(input, { target: { value: '  Perf ' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(puts().at(-1)).toEqual({ labels: ['bug', 'Perf'] })
+    expect(chips()).toEqual(['bug×', 'Perf×'])
+    expect((input as HTMLInputElement).value).toBe('')
+    // typed out in full, it waits for Enter; picked from the list (a replacement), it goes in at once
+    fireEvent.input(input, { target: { value: 'ui' }, inputType: 'insertText' })
+    expect(puts().at(-1)).toEqual({ labels: ['bug', 'Perf'] })
+    fireEvent.input(input, { target: { value: '' }, inputType: 'deleteContentBackward' })
+    await act(async () => { fireEvent.input(input, { target: { value: 'ui' }, inputType: 'insertReplacementText' }) })
+    expect(puts().at(-1)).toEqual({ labels: ['bug', 'Perf', 'ui'] })
+    // one it has already (any case) or blank: nothing to save
+    const before = puts().length
+    fireEvent.change(input, { target: { value: 'BUG' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(puts()).toHaveLength(before)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'remove label Perf' })) })
+    expect(puts().at(-1)).toEqual({ labels: ['bug', 'ui'] })
+    expect(chips()).toEqual(['bug×', 'ui×'])
+    // a poll keeps the labels as this page has them (a stale answer must not bring Perf back)
+    payload.labels = ['bug', 'Perf', 'ui']
+    await tick(5000)
+    expect(chips()).toEqual(['bug×', 'ui×'])
+    fireEvent.change(input, { target: { value: 'taken' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    screen.getByText('Label limit reached (200 per project)')
+    expect(chips()).toEqual(['bug×', 'ui×'])
+    r.unmount()
+    payload.owner = false
+    await open()
+    expect(document.querySelector('.labels')).toBeNull()
+  })
+
+  it('templates have no labels', async () => {
+    url = '/api/tasks/t1'
+    payload.project = null
+    await open(true)
+    expect(document.querySelector('.labels')).toBeNull()
+  })
+})
+
 describe('run clock, copy md, duplicate, .md, c', () => {
   const run = (over: object) => ({ id: 'run0001', status: 'in_progress', summary: '', created_at: when, finished_at: null, items: [], ...over })
   const clock = () => document.querySelector('.run-clock')
@@ -935,13 +1027,14 @@ describe('run clock, copy md, duplicate, .md, c', () => {
     expect(clock()).toBeNull()
   })
 
-  it('an in-progress task shows the latest % from the agent log next to its status', async () => {
+  it('a live run shows the latest % from the agent log on the right of its header', async () => {
     const log = (id: number, text: unknown) => ({ id, kind: 'log', data: { text }, created_at: when })
     payload.task = { ...task, status: 'in_progress' }
     payload.runs = [run({ items: [log(1, '20% · read the spec'), log(2, '45 % · tests pass'), log(3, 'no estimate'), log(4, { x: 1 }),
       { id: 5, kind: 'markdown', data: { text: '90% done' }, created_at: when }] })]
     const r = await open()
     const bar = screen.getByRole('progressbar', { name: 'progress' })
+    expect(bar.closest('.run > header')).not.toBeNull()
     expect([bar.textContent, bar.getAttribute('aria-valuenow'), bar.title]).toEqual(['45%', '45', '45 % · tests pass'])
     payload.runs = [run({ items: [log(1, '140% · over')] })]
     await tick(5000)

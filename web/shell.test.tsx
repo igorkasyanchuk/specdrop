@@ -145,7 +145,7 @@ describe('Shell', () => {
   })
 
   it('quick access bar: in-progress tasks in the header, off from the profile page', async () => {
-    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [{ id: 'a1', title: 'Deploy' }, { id: 'a2', title: '', waiting: 1 }] : {}))
+    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [{ id: 'a1', title: 'Deploy', progress: 40 }, { id: 'a2', title: '', waiting: 1, progress: null }] : {}))
     loc.pathname = '/t/a1'
     const { unmount } = shell()
     await act(async () => {})
@@ -158,6 +158,11 @@ describe('Shell', () => {
     expect(asks.querySelector('.status-waiting')).not.toBeNull()
     expect(asks.textContent).toContain('asks you') // not by color alone
     expect(bar.querySelectorAll('a')).toHaveLength(2)
+    // the agent's estimate fills the pill and shows as text; none without one
+    const deploy = screen.getByText('Deploy').closest('a')!
+    expect([deploy.style.getPropertyValue('--pct'), deploy.querySelector('.quick-pct')!.textContent, deploy.title]).toEqual(['40%', '40%', 'Deploy · 40% done'])
+    expect(asks.querySelector('.quick-pct')).toBeNull()
+    expect(asks.getAttribute('style')).toBeNull()
     unmount()
     localStorage.setItem('specdrop:quick', 'off')
     shell()
