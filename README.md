@@ -115,6 +115,7 @@ Public (anyone with the task id):
 | `POST /api/tasks/:id/runs` | start run → `{id}` |
 | `PATCH /api/tasks/:id/runs/:run` | `{status: "done" \| "failed", summary, agent, model, tokens, input_tokens, output_tokens, cost}` (all optional; any PATCH, even `{}`, is a heartbeat). `POST …/runs` takes the same metrics. Carries `comments: [{id, text}]` when the owner commented since the agent's last item post or PATCH and the run stays open |
 | `GET /api/tasks/:id/runs/:run` | one run with its items; agents poll it for the answer to a `question` |
+| `GET /api/tasks/:id/items/:item/html` | an `html` item's page as plain text, so a later run can pick a prototype up again (the task Markdown lists them under Previous runs) |
 | `POST /api/tasks/:id/runs/:run/items` | JSON `{kind: log \| markdown \| link \| diagram \| html \| question \| mindmap, ...}` (`mindmap`: `{title, root: {label, content?, children}}`, `content` Markdown) or multipart `file=@x` (becomes `image`, `video` (plays inline) or `file`); `link` items show at the top of their run; a `question` (`{text, options?}`, up to 10 options) sets the run to `waiting`; the response carries `comments` like `PATCH` |
 | `POST /api/tasks/:id/files` | multipart upload → `{url}` |
 | `POST /api/tasks/:id/attachments` | draft tasks only: multipart `file=@x` (`caption` optional) or JSON `{url, name?, caption?, kind?}` (an `http(s)` URL, linked, not downloaded) → appends an image / video / audio / file block to the spec → `{kind, url, name, caption}` |

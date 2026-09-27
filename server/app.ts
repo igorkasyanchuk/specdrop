@@ -797,6 +797,18 @@ app.get('/api/tasks/:id/runs/:runId', async (c) => {
   return c.json(getRuns(t.id, run(c, t.id).id)[0])
 })
 
+// An html item's page as plain text, so a later run can pick a prototype up again (Previous runs lists them).
+// text/plain + sandbox like /files: the page must never run on this origin
+app.get('/api/tasks/:id/items/:itemId/html', async (c) => {
+  const t = await task(c)
+  const i = db.prepare(`select items.data from items join runs r on r.id = items.run_id
+    where items.id = ? and r.task_id = ? and items.kind = 'html'`).get(Number(c.req.param('itemId')), t.id) as { data: string } | undefined
+  if (!i) throw new HttpError(404, 'Item not found')
+  c.header('content-type', 'text/plain; charset=utf-8')
+  c.header('content-security-policy', 'sandbox')
+  return c.body(String(JSON.parse(i.data).html ?? ''))
+})
+
 // The task owner answers a question item; the run goes back to in_progress once nothing is left unanswered.
 app.post('/api/tasks/:id/runs/:runId/items/:itemId/answer', auth, async (c) => {
   const t = owned<any>(c, 'tasks', c.req.param('id')!)

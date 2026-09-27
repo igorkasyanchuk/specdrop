@@ -51,7 +51,7 @@ This marks the task `in_progress`. Use one run per attempt. You may send `agent`
 The task Markdown may start with a `## Project context` section (repo, stack, commands, rules for the whole project): follow it.
 
 `Type: brainstorm` under the title (and a `## Brainstorm` section) means the author wants ideas, not a build: explore the
-idea and post options as separate items (write-ups, one `html` mockup per option, diagrams, a `mindmap`); don't change
+idea and post options as separate items (write-ups, one `html` prototype per option (see 4b), diagrams, a `mindmap`); don't change
 code unless the input asks for it. When the direction depends on the author (audience, constraints, which option to take
 further), ask (3b), with `options` they can tap, and keep exploring while you wait. The author deletes what they don't like
 and turns the rest into tasks. A rerun lists the mind maps as the author left them under `## Current mind maps`: build on those.
@@ -131,6 +131,45 @@ Always post at least one `markdown` item summarising the outcome. Use `jq -Rs` o
 ```bash
 jq -n --rawfile t result.md '{kind:"markdown",text:$t}' | curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -H 'content-type: application/json' -d @-
 ```
+
+## 4b. Interactive prototypes (`html` items)
+
+Authors like clickable prototypes: in a brainstorm, one per option; in a task, when a UI change needs a decision (post the
+options, then ask (3b) which one), or as a report. How to make them good:
+
+- **One self-contained page per idea.** Inline `<style>` and `<script>`; from outside only fonts (Google Fonts) or a CDN
+  script. The title names the idea (`Prototype · 15 kanban board`); the `markdown` summary and mind map nodes refer to it by it.
+- **Look like the product.** Read the project's design tokens (CSS variables, fonts, radii, the status colors) and copy
+  them into a `:root` block; fill it with realistic data from the project (its real names, statuses, costs), not lorem ipsum.
+- **A note banner on top:** which idea, what changes for the user, and what it takes on the server (routes, columns), so
+  the author judges the scope from the picture.
+- **Interactive where the interaction is the idea:** drag and drop, toggles, hover tooltips, shift-click ranges, an open
+  popover. Fake the effect (a toast with the API call it would make); nothing talks to a server.
+- **The frame:** a sandboxed iframe (`allow-scripts allow-popups`, opaque origin), about 900px wide on desktop and 560px
+  tall (the author can drag it taller), white underneath. Put the key content in the first 560px, set your own `body`
+  background, make it work at phone width (~360px). `localStorage`, cookies, `alert()`, form submits and requests to
+  specdrop don't work in it. Images: upload them as files first (section 4) and use the absolute `$H/files/...` URL.
+- **Build a set from one stylesheet:** shared CSS in `base.css`, each page's body in `<name>.body.html`, and a few lines
+  of Node or shell that wrap every body into `<!doctype html>…<style>` + base.css + `</style>…`: each page stays
+  self-contained and they all match.
+- **Look before posting:** screenshot each page, look at it, fix overlaps and clipping:
+
+```bash
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"   # Linux: google-chrome or chromium
+"$CHROME" --headless=new --hide-scrollbars --window-size=900,600 --screenshot=$PWD/kanban.png file://$PWD/kanban.html
+```
+
+- **Post** (JSON bodies are capped at 1 MB, so keep pages lean):
+
+```bash
+jq -n --rawfile h kanban.html --arg t "Prototype · kanban board" '{kind:"html",title:$t,html:$h}' |
+  curl -s -X POST $H/api/tasks/$ID/runs/$RUN/items -H 'content-type: application/json' -d @-
+```
+
+- **Pick them up again:** `## Previous runs` in the task Markdown lists earlier pages; fetch one as plain text with
+  `curl -s $H/api/tasks/$ID/items/<item>/html > kanban.html`, iterate on the file and post the new version as a new item
+  (only the author edits or deletes old ones). A task made from a brainstorm's picks has the picked prototypes attached as
+  `.html` files: download them and build to that look.
 
 ## 5. Finish
 
