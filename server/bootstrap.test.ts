@@ -36,7 +36,7 @@ test('reopening a migrated DB is a no-op; tasks without a share id get one, temp
   expect(again.db.prepare('select user_id, name, hash from tokens').all()).toEqual([{ user_id: 'u-old', name: 'agent token', hash: 'oldhash' }])
   expect(again.db.prepare(`select api_token from users where id = 'u-old'`).get()).toEqual({ api_token: null })
   again.db.exec(`delete from tasks where id in ('noshare', 'tplshare'); delete from users where id = 'u-old'`)
-  expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(15)
+  expect((again.db.prepare('pragma table_info(tasks)').all() as unknown[]).length).toBe(16)
   again.db.close()
   vi.resetModules()
 })

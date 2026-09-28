@@ -38,6 +38,8 @@ const TPL = (await j('POST', '/api/templates', { cookie: alice })).body.id
 await j('PUT', `/api/tasks/${TPL}`, { cookie: alice, body: { title: 'Secret template', snippet: true, input: [{ type: 'paragraph', content: [{ type: 'text', text: 'secret snippet', styles: {} }], children: [] }] } })
 const NOTE = (await j('POST', '/api/notes', { cookie: alice })).body.id
 await j('PUT', `/api/tasks/${NOTE}`, { cookie: alice, body: { title: 'Secret note', input: [{ type: 'paragraph', content: [{ type: 'text', text: 'secret note text', styles: {} }], children: [] }] } })
+const PNOTE = (await j('POST', '/api/notes', { cookie: alice, body: { title: 'Secret project note', project: P } })).body.id
+await j('PUT', '/api/openrouter', { cookie: alice, body: { key: 'sk-or-v1-secretkey9876' } })
 const R = (await j('POST', `/api/tasks/${T}/runs`, { body: {} })).body.id
 const M = (await j('POST', `/api/tasks/${T}/runs/${R}/items`, { body: { kind: 'markdown', text: 'secret output' } })).body.id
 const Q = (await j('POST', `/api/tasks/${T}/runs/${R}/items`, { body: { kind: 'question', text: 'secret question?' } })).body.id
@@ -52,7 +54,7 @@ const MT = (await j('POST', `/api/projects/${MP}/tasks`, { cookie: mallory, body
 const MR = (await j('POST', `/api/tasks/${MT}/runs`, { body: {} })).body.id
 const malloryToken = (await j('POST', '/api/tokens', { cookie: mallory })).body.token
 
-const SECRETS = ['Secret', 'secret', aliceId, P, TPL, NOTE, child, token.id, 'alice@x.dev', 'Alice']
+const SECRETS = ['Secret', 'secret', '9876', aliceId, P, TPL, NOTE, PNOTE, child, token.id, 'alice@x.dev', 'Alice']
 const leaks = (text: string) => SECRETS.filter((s) => text.includes(s))
 
 // every owner route, aimed at alice's rows
@@ -65,6 +67,7 @@ const OWNER_ROUTES: [string, string, unknown?][] = [
   ['PUT', `/api/tasks/${T}`, { title: 'pwned', status: 'done', input: [] }], ['DELETE', `/api/tasks/${T}`],
   ['PUT', `/api/tasks/${TPL}`, { title: 'pwned' }], ['DELETE', `/api/tasks/${TPL}`], ['GET', `/api/tasks/${TPL}`], ['GET', `/api/tasks/${TPL}/md`],
   ['PUT', `/api/tasks/${NOTE}`, { title: 'pwned' }], ['DELETE', `/api/tasks/${NOTE}`], ['GET', `/api/tasks/${NOTE}`], ['GET', `/api/tasks/${NOTE}/md`],
+  ['PUT', `/api/tasks/${PNOTE}`, { title: 'pwned' }], ['GET', `/api/tasks/${PNOTE}`], ['POST', '/api/notes', { title: 'planted', project: P }],
   ['POST', `/api/tasks/${T}/snippets`, { ids: [TPL] }], ['POST', `/api/tasks/${MT}/snippets`, { ids: [TPL] }],
   ['POST', `/api/tasks/${T}/promote`, { picks: [{ item: M }] }],
   ['POST', `/api/tasks/${T}/duplicate`], ['POST', `/api/tasks/${TPL}/duplicate`], ['POST', `/api/projects/${P}/archive-done`, { brainstorm: false }],
@@ -100,10 +103,11 @@ test('an admin is no superuser for content: owner routes 404 for them too', asyn
 
 test('without a session every owner route is 401', async () => {
   for (const [method, url, body] of [...OWNER_ROUTES, ['GET', '/api/projects'], ['GET', '/api/templates'], ['GET', '/api/notes'], ['GET', '/api/search'], ['GET', '/api/active'],
-    ['GET', '/api/tokens'], ['POST', '/api/tokens', {}], ['POST', '/api/logout-all'], ['POST', '/api/projects', {}], ['POST', '/api/templates'], ['POST', '/api/notes']] as [string, string, unknown?][]) {
+    ['GET', '/api/tokens'], ['POST', '/api/tokens', {}], ['POST', '/api/logout-all'], ['POST', '/api/projects', {}], ['POST', '/api/templates'], ['POST', '/api/notes'],
+    ['GET', '/api/openrouter'], ['PUT', '/api/openrouter', { key: 'planted' }]] as [string, string, unknown?][]) {
     // template and note routes answer 404 to strangers (they look like public task routes); everything else asks for a login
     const r = await j(method, url, { body })
-    expect(r.status === 401 || ((url.includes(TPL) || url.includes(NOTE)) && r.status === 404), `${method} ${url} → ${r.status}`).toBe(true)
+    expect(r.status === 401 || ((url.includes(TPL) || url.includes(NOTE) || url.includes(PNOTE)) && r.status === 404), `${method} ${url} → ${r.status}`).toBe(true)
     expect(leaks(r.text), `${method} ${url}`).toEqual([])
   }
   // a cookie signed with another secret, or a made-up session id, is nobody
@@ -117,6 +121,7 @@ test('lists, search, quick bar and tokens show only your own', async () => {
   expect(ids(await j('GET', '/api/projects', { cookie: mallory }))).toEqual([MP])
   expect((await j('GET', '/api/templates', { cookie: mallory })).body).toEqual([])
   expect((await j('GET', '/api/notes', { cookie: mallory })).body).toEqual([])
+  expect((await j('GET', '/api/openrouter', { cookie: mallory })).body).toEqual({ key: null }) // your own key only
   expect((await j('GET', `/api/tokens`, { cookie: mallory })).body.map((k: { name: string }) => k.name)).toEqual(['computer 1'])
   // recent= carries ids visited in this browser: someone else's task id isn't listed, whatever the query
   for (const q of ['', 'Secret', '%']) {
@@ -176,6 +181,8 @@ test('after all that, alice\'s data is as she left it', async () => {
   const p = (await j('GET', `/api/projects/${P}`, { cookie: alice })).body
   expect(p.project).toMatchObject({ title: 'Secret project', archived: 0, agent_context: 'secret context' })
   expect(p.tasks.map((t: { title: string }) => t.title).sort()).toEqual(['Secret child', 'Secret task'])
+  expect(p.notes.map((n: { title: string }) => n.title)).toEqual(['Secret project note'])
+  expect((await j('GET', '/api/openrouter', { cookie: alice })).body).toEqual({ key: '…9876' })
   const t = (await j('GET', `/api/tasks/${T}`, { cookie: alice })).body
   expect(t.task).toMatchObject({ title: 'Secret task', status: 'in_progress' })
   expect(t.runs[0].items.map((i: { kind: string }) => i.kind)).toEqual(['markdown', 'question', 'comment'])

@@ -11,7 +11,7 @@ import { secureHeaders } from 'hono/secure-headers'
 import { blocksToMarkdown, markdownToBlocks, normalizeDiagram, normalizeMindmap, taskToMarkdown } from './markdown.ts'
 import type { Block, MindNode } from './markdown.ts'
 import {
-  DATA_DIR, STALE_SQL, UPLOADS, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, sessionSecret, staleCutoff, verifyPassword,
+  DATA_DIR, STALE_SQL, UPLOADS, autoArchive, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, seal, sessionSecret, staleCutoff, unseal, verifyPassword,
 } from './db.ts'
 import type { User } from './db.ts'
 
@@ -259,6 +259,21 @@ app.delete('/api/tokens/:id', auth, (c) => {
   const info = db.prepare('delete from tokens where id = ? and user_id = ?').run(c.req.param('id')!, me(c).id)
   return info.changes ? c.json({ ok: true }) : c.json({ error: 'Not found' }, 404)
 })
+// Your OpenRouter API key: stored sealed (AES-256-GCM, db.ts) and not used yet. Only its last 4 characters come back.
+// ponytail: an unreadable one (the encryption key changed) reads as not set; saving a new one replaces it
+const keyHint = (sealed: string | null) => { try { return sealed ? `…${unseal(sealed).slice(-4)}` : null } catch { return null } }
+app.get('/api/openrouter', auth, (c) =>
+  c.json({ key: keyHint((db.prepare('select openrouter_key from users where id = ?').get(me(c).id) as { openrouter_key: string | null }).openrouter_key) }))
+// key: '' removes it
+app.put('/api/openrouter', auth, async (c) => {
+  const { key } = await json<{ key?: unknown }>(c)
+  const k = typeof key === 'string' ? key.trim() : null
+  // at least 20 characters: the last 4 that come back must not be the whole key (OpenRouter's are about 70)
+  if (k == null || (k && k.length < 20) || k.length > 300 || /\s/.test(k)) return c.json({ error: 'key: an API key (20 to 300 characters, no spaces), or ‘’ to remove it' }, 400)
+  db.prepare('update users set openrouter_key = ? where id = ?').run(k ? seal(k) : null, me(c).id)
+  return c.json({ key: k ? `…${k.slice(-4)}` : null })
+})
+
 const adminOnly = async (c: Context, next: Next) => {
   if (!me(c).admin) return c.json({ error: 'Admins only' }, 403)
   await next()
@@ -420,7 +435,8 @@ app.get('/api/projects/:id', auth, (c) => {
     .map(({ input, labels, ...t }) => ({ ...t, labels: JSON.parse(labels), checks: checklist(input) }))
   const labels = db.prepare(`select l.id, l.name, count(tl.task_id) as tasks from labels l left join task_labels tl on tl.label_id = l.id
     where l.project_id = ? group by l.id order by l.name`).all(p.id)
-  return c.json({ project: p, tasks, labels })
+  const notes = db.prepare(`select id, title, created_at, updated_at from tasks where note_project_id = ? and title like ? order by updated_at desc`).all(p.id, q)
+  return c.json({ project: p, tasks, labels, notes })
 })
 
 // a label comes off every task that has it; the tasks stay
@@ -432,16 +448,21 @@ app.delete('/api/projects/:id/labels/:labelId', auth, (c) => {
 
 // website, github, link: '' clears; anything else must be an http(s) URL (rendered as a link on the project page)
 const LINKS = ['website', 'github', 'link'] as const
+// auto_archive: days after which done tasks are archived, one of these (0: never)
+const AUTO_ARCHIVE_DAYS = [0, 1, 2, 3, 5, 7, 10, 14, 30]
 app.put('/api/projects/:id', auth, async (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  const body = await json<{ title?: string; description?: string; archived?: boolean; agent_context?: string } & Partial<Record<(typeof LINKS)[number], unknown>>>(c)
-  const { title, description, archived, agent_context } = body
+  const body = await json<{ title?: string; description?: string; archived?: boolean; agent_context?: string; auto_archive?: unknown } & Partial<Record<(typeof LINKS)[number], unknown>>>(c)
+  const { title, description, archived, agent_context, auto_archive } = body
   const links = LINKS.map((k) => (body[k] == null ? null : String(body[k]).trim()))
   if (links.some((l) => l && (l.length > 500 || !/^https?:\/\/\S+$/i.test(l)))) return c.json({ error: 'Links must be http(s) URLs' }, 400)
+  if (auto_archive != null && !AUTO_ARCHIVE_DAYS.includes(auto_archive as number)) return c.json({ error: `auto_archive: one of ${AUTO_ARCHIVE_DAYS.join(', ')} days` }, 400)
   db.prepare(`update projects set title = coalesce(?, title), description = coalesce(?, description), archived = coalesce(?, archived),
     agent_context = coalesce(?, agent_context), website = coalesce(?, website), github = coalesce(?, github), link = coalesce(?, link),
-    updated_at = ? where id = ?`).run(title ?? null, description ?? null,
-    archived == null ? null : Number(archived === true), agent_context == null ? null : String(agent_context), ...links, now(), p.id)
+    auto_archive = coalesce(?, auto_archive), updated_at = ? where id = ?`).run(title ?? null, description ?? null,
+    archived == null ? null : Number(archived === true), agent_context == null ? null : String(agent_context), ...links,
+    (auto_archive as number) ?? null, now(), p.id)
+  if (auto_archive) autoArchive()
   return c.json({ ok: true })
 })
 
@@ -471,7 +492,7 @@ app.post('/api/projects/:id/archive-done', auth, async (c) => {
 
 app.delete('/api/projects/:id', auth, (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  removeUploads((db.prepare('select id from tasks where project_id = ?').all(p.id) as { id: string }[]).map((t) => t.id))
+  removeUploads((db.prepare('select id from tasks where project_id = ? or note_project_id = ?').all(p.id, p.id) as { id: string }[]).map((t) => t.id))
   db.prepare('delete from projects where id = ?').run(p.id)
   return c.json({ ok: true })
 })
@@ -522,17 +543,20 @@ app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
 })
 
 // ---------- templates, and notes (rows like templates with note = 1: owner-only, edited on their own page) ----------
+// /notes lists your own notes; a project's notes (note_project_id) come with the project (its notes tab)
 for (const [route, note] of [['templates', 0], ['notes', 1]] as const) {
   app.get(`/api/${route}`, auth, (c) => {
     const q = `%${c.req.query('q') ?? ''}%`
     return c.json(db.prepare(`select id, title, status, snippet, created_at, updated_at from tasks
-      where template = 1 and note = ? and user_id = ? and title like ? order by ${note ? 'updated_at' : 'created_at'} desc`).all(note, me(c).id, q))
+      where template = 1 and note = ? and note_project_id is null and user_id = ? and title like ? order by ${note ? 'updated_at' : 'created_at'} desc`).all(note, me(c).id, q))
   })
+  // title: ⌘K's query becomes a new note's title; project (notes): the project whose notes tab it goes to
   app.post(`/api/${route}`, auth, async (c) => {
     const id = randomUUID()
-    const { title } = await c.req.json<{ title?: unknown }>().catch(() => ({ title: '' })) // ⌘K: the query becomes a new note's title
-    db.prepare('insert into tasks (id, user_id, title, template, note, created_at, updated_at) values (?, ?, ?, 1, ?, ?, ?)')
-      .run(id, me(c).id, typeof title === 'string' ? title.trim().slice(0, 200) : '', note, now(), now())
+    const body = await c.req.json<{ title?: unknown; project?: unknown }>().catch(() => null)
+    const project = note && body?.project != null ? owned<{ id: string; user_id: string }>(c, 'projects', String(body.project)).id : null
+    db.prepare('insert into tasks (id, user_id, title, template, note, note_project_id, created_at, updated_at) values (?, ?, ?, 1, ?, ?, ?, ?)')
+      .run(id, me(c).id, typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '', note, project, now(), now())
     return c.json({ id })
   })
 }
@@ -557,7 +581,7 @@ app.get('/api/search', auth, (c) => {
   const tasks = db.prepare(`select t.id, t.title, p.title as sub,
     case when t.note = 1 then 'note' when t.template = 1 then 'template' when t.brainstorm = 1 then 'brainstorm' else 'task' end as type,
     case t.template when 1 then null else t.status end as status
-    from tasks t left join projects p on p.id = t.project_id
+    from tasks t left join projects p on p.id = coalesce(t.project_id, t.note_project_id)
     where t.user_id = ? and ${match} order by t.title like ? desc, t.updated_at desc limit 12`).all(uid, ...mq, q) as { id: string }[]
   return c.json([...recent, ...projects, ...tasks.filter((t) => !recent.some((r) => r.id === t.id))])
 })
@@ -675,9 +699,11 @@ function neighbours(id: string, projectId: string, status: string, user: string,
 app.get('/api/tasks/:id', async (c) => {
   const t = await task(c)
   const owner = !!t.user_id && t.user_id === (await currentUser(c))?.id
-  const project = owner && t.project_id ? db.prepare('select id, title from projects where id = ?').get(t.project_id) : null
+  // a project's note: its project, for the breadcrumbs
+  const pid = t.project_id ?? t.note_project_id
+  const project = owner && pid ? db.prepare('select id, title from projects where id = ?').get(pid) : null
   // other tasks' ids are write keys: the created tasks and the neighbours go to the owner only
-  const { user_id, project_id, parent_id, ...pub } = t
+  const { user_id, project_id, parent_id, note_project_id, ...pub } = t
   return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [],
     nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status, t.user_id!, c.req.query('nav') === 'all') : null,
     // labels are the owner's way to sort their tasks: not for the task link or a share

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { Admin, Docs, Login, ProfilePage, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
@@ -203,6 +203,35 @@ describe('ProjectPage', () => {
     expect(loc.href).toBe('/t/b3')
     fireEvent.click(screen.getByRole('tab', { name: 'tasks 1' }))
     screen.getByText('+ new task')
+  })
+
+  it('notes tab: the project’s notes, + new note in the project, delete after asking; #notes opens it', async () => {
+    routes['GET /api/projects/p1?q='] = { ...data(), notes: [{ id: 'n1', title: 'Deploy steps', updated_at: when }, { id: 'n2', title: '', updated_at: when }] }
+    routes['POST /api/notes'] = { id: 'n3' }
+    await mount(<ProjectPage id="p1" />)
+    fireEvent.click(screen.getByRole('tab', { name: 'notes 2' }))
+    expect(loc.href).toBe('')
+    expect(screen.getByText('Deploy steps').closest('a')!.getAttribute('href')).toBe('/notes/n1')
+    screen.getByText('Untitled note')
+    expect(screen.queryByText('Do it')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Filter by status/ })).toBeNull()
+    screen.getByPlaceholderText('grep notes…')
+    fireEvent.click(screen.getAllByText('delete')[0])
+    screen.getByText('delete “Deploy steps”?')
+    await confirmDelete('delete note')
+    expect(called('DELETE /api/tasks/n1')).toHaveLength(1)
+    screen.getByRole('tab', { name: 'notes 1' })
+    await act(async () => { fireEvent.click(screen.getByText('+ new note')) })
+    expect(called('POST /api/notes')[0].body).toEqual({ project: 'p1' })
+    expect(loc.href).toBe('/notes/n3')
+    cleanup()
+    routes['GET /api/projects/p1?q='] = data()
+    Object.assign(loc, { hash: '#notes' })
+    await mount(<ProjectPage id="p1" />).finally(() => Object.assign(loc, { hash: '' }))
+    screen.getByText(/no notes yet/)
+    fireEvent.keyDown(document.body, { key: 'n' }) // n: a new note on this tab
+    await tick()
+    expect(called('POST /api/notes')).toHaveLength(2)
   })
 
   it('#brainstorms opens that tab; empty and all-archived texts', async () => {
@@ -529,6 +558,18 @@ describe('ProjectSettings', () => {
     screen.getByText('saved')
   })
 
+  it('auto-archive: never, or after one of the fixed day counts', async () => {
+    routes['GET /api/projects/p1'] = { project: { ...project, auto_archive: 0 }, tasks: [] }
+    await mount(<ProjectSettings id="p1" />)
+    const pick = screen.getByLabelText('auto-archive done tasks') as HTMLSelectElement
+    expect([...pick.options].map((o) => o.textContent)).toEqual(['never', 'after 1 day', ...[2, 3, 5, 7, 10, 14, 30].map((d) => `after ${d} days`)])
+    expect(pick.value).toBe('0')
+    fireEvent.change(pick, { target: { value: '7' } })
+    expect(pick.value).toBe('7')
+    await tick(700)
+    expect(called('PUT /api/projects/p1')[0].body).toEqual({ auto_archive: 7 })
+  })
+
   it('lists the labels with their task counts and deletes one after asking', async () => {
     routes['GET /api/projects/p1'] = { project, tasks: [], labels: [{ id: 1, name: 'bug', tasks: 2 }, { id: 2, name: 'idea', tasks: 0 }] }
     await mount(<ProjectSettings id="p1" />)
@@ -769,6 +810,29 @@ describe('ProfilePage', () => {
     await act(async () => { fireEvent.submit(screen.getByLabelText('new password').closest('form')!) })
     screen.getByText('too short')
     expect(screen.queryByText(/password changed/)).toBeNull()
+  })
+
+  it('OpenRouter key: saved encrypted, shown by its last 4 characters, replaced or removed', async () => {
+    routes['GET /api/openrouter'] = { key: null }
+    routes['PUT /api/openrouter'] = (b: { key: string }) => ({ key: b.key ? `…${b.key.slice(-4)}` : null })
+    await mount(<ProfilePage />)
+    const input = screen.getByLabelText('OpenRouter API key') as HTMLInputElement
+    expect(input.type).toBe('password')
+    const save = within(input.closest('form')!).getByRole('button') as HTMLButtonElement
+    expect([save.textContent, save.disabled]).toEqual(['save', true])
+    fireEvent.change(input, { target: { value: 'sk-or-v1-abcd1234' } })
+    await act(async () => { fireEvent.submit(input.closest('form')!) })
+    expect(called('PUT /api/openrouter')[0].body).toEqual({ key: 'sk-or-v1-abcd1234' })
+    screen.getByText('saved key …1234')
+    expect(input.value).toBe('')
+    expect(save.textContent).toBe('replace')
+    await act(async () => { fireEvent.click(screen.getByText('remove')) })
+    expect(called('PUT /api/openrouter')[1].body).toEqual({ key: '' })
+    expect(screen.queryByText(/saved key/)).toBeNull()
+    routes['PUT /api/openrouter'] = new Fail(400, 'key: no spaces')
+    fireEvent.change(input, { target: { value: 'a b' } })
+    await act(async () => { fireEvent.submit(input.closest('form')!) })
+    screen.getByText('key: no spaces')
   })
 
   it('agent tokens panel lists your tokens', async () => {

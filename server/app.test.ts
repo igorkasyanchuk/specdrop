@@ -15,7 +15,7 @@ fs.writeFileSync(path.join(DATA_DIR, 'assets', 'old-build.css'), 'body{}')
 fs.writeFileSync(path.join(DATA_DIR, 'assets', 'stale.css'), 'body{}')
 fs.utimesSync(path.join(DATA_DIR, 'assets', 'stale.css'), new Date(0), new Date(0))
 const { app } = await import('./app.ts')
-const { db } = await import('./db.ts')
+const { autoArchive, db } = await import('./db.ts')
 
 // a failed assertion mid-test must not leave Date frozen for the rest of the story
 afterEach(() => { vi.useRealTimers() })
@@ -1391,4 +1391,79 @@ test('quick access bar: the agent’s latest % in a live run', async () => {
   // a new run starts without one
   await j('POST', `/api/tasks/${t}/runs`, { body: {} })
   expect(await pct()).toBeNull()
+})
+
+test('auto-archive: done tasks leave the list after the project’s days; other projects and newer ones stay', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: {} })).body.id
+  const other = (await j('POST', '/api/projects', { cookie: kim, body: {} })).body.id
+  const mk = async (pid: string, status: string, daysAgo: number) => {
+    const t = (await j('POST', `/api/projects/${pid}/tasks`, { cookie: kim, body: { title: `${status} ${daysAgo}` } })).body.id
+    db.prepare('update tasks set status = ?, updated_at = ? where id = ?').run(status, new Date(Date.now() - daysAgo * 864e5).toISOString(), t)
+    return t
+  }
+  const old = await mk(p, 'done', 8), fresh = await mk(p, 'done', 6), failed = await mk(p, 'failed', 40), elsewhere = await mk(other, 'done', 40)
+  const status = (t: string) => (db.prepare('select status from tasks where id = ?').get(t) as { status: string }).status
+  expect(autoArchive()).toBe(0) // off by default
+  for (const bad of [4, '7', -1, 31, true]) expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { auto_archive: bad } })).status, String(bad)).toBe(400)
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { auto_archive: 7 } })).status).toBe(200) // archives right away
+  expect([old, fresh, failed, elsewhere].map(status)).toEqual(['archived', 'done', 'failed', 'done'])
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project.auto_archive).toBe(7)
+  db.prepare('update tasks set updated_at = ? where id = ?').run(new Date(Date.now() - 8 * 864e5).toISOString(), fresh)
+  expect(autoArchive()).toBe(1) // the timer's run (index.ts)
+  expect(status(fresh)).toBe('archived')
+  // other fields leave it alone; 0 turns it off
+  await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { title: 'Auto' } })
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project.auto_archive).toBe(7)
+  await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { auto_archive: 0 } })
+  await mk(p, 'done', 90)
+  expect(autoArchive()).toBe(0)
+})
+
+test('OpenRouter key: stored sealed, only its last 4 characters come back', async () => {
+  const get = async () => (await j('GET', '/api/openrouter', { cookie: kim })).body
+  const stored = () => (db.prepare('select openrouter_key as k from users where email = ?').get('kim@x.dev') as { k: string | null }).k
+  expect(await get()).toEqual({ key: null })
+  for (const bad of [{}, { key: 5 }, { key: 'sk-or-v1-secret key1234' }, { key: 'x'.repeat(301) }, { key: 'abcd' }, { key: 'x'.repeat(19) }])
+    expect((await j('PUT', '/api/openrouter', { cookie: kim, body: bad })).status, JSON.stringify(bad).slice(0, 20)).toBe(400)
+  expect((await j('PUT', '/api/openrouter', { cookie: kim, body: { key: ' sk-or-v1-secretkey1234 ' } })).body).toEqual({ key: '…1234' })
+  expect(await get()).toEqual({ key: '…1234' })
+  expect(stored()).toMatch(/^v1:/)
+  expect(stored()).not.toContain('secretkey')
+  // a new key replaces it; the same text seals differently each time
+  const first = stored()
+  await j('PUT', '/api/openrouter', { cookie: kim, body: { key: 'sk-or-v1-secretkey1234' } })
+  expect(stored()).not.toBe(first)
+  // tampered (or sealed under another key): reads as not set
+  db.prepare('update users set openrouter_key = ? where email = ?').run(first!.slice(0, -4) + 'AAAA', 'kim@x.dev')
+  expect(await get()).toEqual({ key: null })
+  expect((await j('PUT', '/api/openrouter', { cookie: kim, body: { key: '' } })).body).toEqual({ key: null })
+  expect(stored()).toBeNull()
+  // never in /api/me
+  expect(JSON.stringify((await j('GET', '/api/me', { cookie: kim })).body)).not.toContain('openrouter')
+})
+
+test('project notes: made in a project, listed with it (not under /notes), gone with it', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'Noted' } })).body.id
+  const personal = (await j('POST', '/api/notes', { cookie: kim, body: { title: 'Mine' } })).body.id
+  const note = (await j('POST', '/api/notes', { cookie: kim, body: { title: 'Deploy steps', project: p } })).body.id
+  expect((await j('POST', '/api/notes', { cookie: kim, body: { project: 'nope' } })).status).toBe(404)
+  const proj = (await j('GET', `/api/projects/${p}`, { cookie: kim })).body
+  expect(proj.notes.map((n: { id: string }) => n.id)).toEqual([note])
+  expect(proj.tasks).toEqual([])
+  expect((await j('GET', `/api/projects/${p}?q=zzz`, { cookie: kim })).body.notes).toEqual([])
+  const mine = (await j('GET', '/api/notes', { cookie: kim })).body.map((n: { id: string }) => n.id)
+  expect(mine).toContain(personal)
+  expect(mine).not.toContain(note)
+  const page = (await j('GET', `/api/tasks/${note}`, { cookie: kim })).body
+  expect(page.project).toEqual({ id: p, title: 'Noted' })
+  expect(page.task).toMatchObject({ note: 1, template: 1 })
+  expect(page.task).not.toHaveProperty('note_project_id')
+  expect((await j('GET', `/api/tasks/${note}`)).status).toBe(404) // owner-only, like every note
+  expect((await j('GET', `/api/search?q=Deploy`, { cookie: kim })).body.find((h: { id: string }) => h.id === note)).toMatchObject({ type: 'note', sub: 'Noted' })
+  const up = await call('POST', `/api/tasks/${note}/files`, { cookie: kim, body: form('a.png', 10, 'image/png') })
+  expect(up.status).toBe(200)
+  expect(fs.existsSync(path.join(DATA_DIR, 'uploads', note))).toBe(true)
+  await j('DELETE', `/api/projects/${p}`, { cookie: kim })
+  expect(db.prepare('select 1 from tasks where id = ?').get(note)).toBeUndefined()
+  expect(fs.existsSync(path.join(DATA_DIR, 'uploads', note))).toBe(false)
 })

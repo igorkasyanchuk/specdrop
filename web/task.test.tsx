@@ -389,7 +389,7 @@ describe('TaskPage viewer and template', () => {
   })
 
   it('note: a template page without the template switches', async () => {
-    payload.task = { ...task, title: '', note: 1 }
+    payload = { ...payload, task: { ...task, title: '', note: 1 }, project: null }
     await open(true)
     expect(screen.getByText('notes').getAttribute('href')).toBe('/notes')
     screen.getByText('Untitled note', { selector: '.crumb' })
@@ -406,6 +406,13 @@ describe('TaskPage viewer and template', () => {
 describe('debug mode', () => {
   afterEach(() => localStorage.clear())
 
+
+  it('a project’s note: the breadcrumb leads to the project’s notes tab', async () => {
+    payload.task = { ...task, title: 'Deploy notes', note: 1 }
+    await open(true)
+    expect(screen.getByText('Alpha').getAttribute('href')).toBe('/p/p1#notes')
+    screen.getByText('Deploy notes', { selector: '.crumb' })
+  })
   it('off by default: no prompt button', async () => {
     await open()
     more()

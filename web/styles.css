@@ -484,6 +484,7 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 .pref { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); font: 0.8125rem var(--mono); color: var(--muted); }
 .pref input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
 .pref select { max-width: 60%; }
+.settings select.auto-archive { align-self: flex-start; }
 .template-tag .check { margin-left: 12px; }
 dialog.snippets .choices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 50vh; overflow-y: auto; }
 dialog.snippets .check { font-size: 0.8125rem; color: var(--ink); }
@@ -1059,6 +1060,22 @@ html:has(dialog.sd-modal[open]) { overflow: hidden; }
 .sd-edit { display: flex; flex-direction: column; gap: 4px; position: absolute; top: -4px; left: 50%; transform: translateX(-50%); z-index: 10; min-width: 200px; padding: 8px; background: var(--paper); border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25); }
 .sd-edit input, .sd-edit textarea { font-size: 12px; padding: 4px 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 3px; resize: vertical; outline: none; }
 .sd-edit textarea { font-family: var(--mono); }
+
+/* tasks that just finished (web/shell.tsx), above the page until dismissed */
+.finished { position: fixed; right: 16px; bottom: 16px; z-index: 1500; pointer-events: none; display: flex; flex-direction: column; gap: 8px; width: min(340px, calc(100vw - 32px)); }
+.finished-card {
+  display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; background: var(--paper); border: 1px solid var(--line);
+  border-left: 3px solid var(--ok); border-radius: 6px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); animation: finished-in 0.2s ease-out; pointer-events: auto;
+}
+.finished-card.failed { border-left-color: var(--bad); }
+.finished-card a { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 0; color: var(--ink); text-decoration: none; font: 0.8125rem var(--mono); }
+.finished-card b { color: var(--ok); font-weight: 600; }
+.finished-card.failed b { color: var(--bad); }
+.finished-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finished-card a:hover span { color: var(--accent); }
+.finished-card .x { border: none; background: none; padding: 4px 8px; font-size: 1.125rem; line-height: 1; color: var(--soft); }
+@keyframes finished-in { from { transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .finished-card { animation: none; } }
 
 /* copy toast (web/api.ts) */
 .toast {

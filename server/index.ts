@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server'
 import { app, report } from './app.ts'
 import { backup, backupDue } from './backup.ts'
-import { db } from './db.ts'
+import { autoArchive, db } from './db.ts'
 
 const port = Number(process.env.PORT ?? 3000)
 const server = serve({ fetch: app.fetch, port }, () =>
@@ -18,6 +18,11 @@ const runBackup = () => {
   ).finally(() => { running = false })
 }
 if (hours > 0) setInterval(() => !running && backupDue(hours) && runBackup(), 10 * 60_000).unref()
+
+// project settings → auto-archive: done tasks leave their project's list after N days
+const archiveDone = () => { try { autoArchive() } catch (err) { report(err as Error, 'auto-archive', 'CRON') } }
+archiveDone()
+setInterval(archiveDone, 10 * 60_000).unref()
 
 // Deploys stop the old container with SIGTERM: finish in-flight requests, close the DB, exit before Docker's SIGKILL.
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {

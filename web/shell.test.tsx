@@ -260,6 +260,9 @@ describe('Shell', () => {
     await poll()
     expect(document.title).toBe('(1) ✗ specdrop')
     expect(shown.map((n) => [n.title, n.opts.body, n.opts.tag])).toEqual([['an agent asks you', 'Build', 'a1:asks'], ['✗ failed', 'T a2', 'a2:failed']])
+    // and a card in the corner, until dismissed or the next page
+    const cards = () => [...document.querySelectorAll('.finished-card a')].map((a) => [a.textContent, a.getAttribute('href')])
+    expect(cards()).toEqual([['✗ failedT a2', '/t/a2']])
     shown[0].onclick!()
     expect(loc.href).toBe('/t/a1')
     act(() => { dispatchEvent(new Event('focus')) }) // seen
@@ -268,6 +271,9 @@ describe('Shell', () => {
     await poll()
     expect(document.title).toBe('✓ specdrop')
     expect(shown.at(-1)).toMatchObject({ title: '✓ done', opts: { body: 'T a1' } })
+    expect(cards()).toEqual([['✗ failedT a2', '/t/a2'], ['✓ doneT a1', '/t/a1']])
+    fireEvent.click(screen.getByRole('button', { name: 'dismiss T a2' }))
+    expect(cards()).toEqual([['✓ doneT a1', '/t/a1']])
     focused.mockReturnValue(true) // looking at the tab: the mark goes with the next poll, and no notifications
     await poll()
     expect(document.title).toBe('specdrop')

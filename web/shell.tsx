@@ -15,7 +15,7 @@ export function Shell({ crumbs = [], title, actions, keys, children }: { crumbs?
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
   const [help, setHelp] = useState(false)
-  const active = useActive(!!me, title ?? crumbs.map((c) => c.label).reverse().join(' · '))
+  const { tasks: active, finished, dismiss } = useActive(!!me, title ?? crumbs.map((c) => c.label).reverse().join(' · '))
   const pageKeys = useRef(keys)
   pageKeys.current = keys
 
@@ -72,6 +72,15 @@ export function Shell({ crumbs = [], title, actions, keys, children }: { crumbs?
         )}
       </nav>
       {children}
+      {/* always there, empty: screen readers announce what appears inside a live region that already exists */}
+      <div className="finished" role="status" aria-label="Finished tasks">
+        {finished.map((t) => (
+          <div key={t.id} className={`finished-card ${t.status}`}>
+            <a href={`/t/${t.id}`}><b>{t.status === 'done' ? '✓ done' : '✗ failed'}</b><span>{t.title || 'Untitled task'}</span></a>
+            <button className="x" aria-label={`dismiss ${t.title || 'Untitled task'}`} onClick={() => dismiss(t.id)}>×</button>
+          </div>
+        ))}
+      </div>
       {search && <SearchPalette onClose={() => setSearch(false)} />}
       {help && <Shortcuts onClose={() => setHelp(false)} />}
     </main>
@@ -109,8 +118,9 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
 
 type Active = { id: string; title: string; waiting?: number; progress?: number | null }
 // every task an agent is working on (for the quick access bar). A chime and a desktop notification when one starts asking you
-// something, a notification when one leaves the list done or failed, and the tab title shows it: `(2) specdrop` while two
-// agents ask, `✓` / `✗` for a finish until the tab gets focus. Polled in background tabs too: it's for when you look elsewhere.
+// something; when one leaves the list done or failed, a card in the corner (`finished`, until dismissed or the next page),
+// a desktop notification, and the tab title shows it: `(2) specdrop` while two agents ask, `✓` / `✗` for a finish until
+// the tab gets focus. Polled in background tabs too: it's for when you look elsewhere.
 // Each list outlives the page (sessionStorage): every link is a page load, and a change in between still counts.
 const ASKED = 'specdrop:asked', BUSY = 'specdrop:busy'
 // the ids this tab saw last time; undefined on its first poll, which never alerts
@@ -120,9 +130,11 @@ function lastSeen(key: string, now: string[]) {
   return Array.isArray(was) ? (was as string[]) : undefined
 }
 type Ended = 'done' | 'failed' | null
+type Finished = { id: string; title: string; status: 'done' | 'failed' }
 function useActive(on: boolean, page: string) {
   const [tasks, setTasks] = useState<Active[]>([])
   const [ended, setEnded] = useState<Ended>(null)
+  const [finished, setFinished] = useState<Finished[]>([])
   useEffect(() => {
     if (!on) return
     const load = () => api<Active[]>('/api/active').then((ts) => {
@@ -137,6 +149,7 @@ function useActive(on: boolean, page: string) {
         api<{ task: { title: string; status: string } }>(`/api/tasks/${id}`).then(({ task }) => {
           if (task.status !== 'done' && task.status !== 'failed') return
           setEnded((e) => (e === 'failed' ? e : task.status as Ended))
+          setFinished((f) => [...f.filter((x) => x.id !== id), { id, title: task.title, status: task.status as Finished['status'] }].slice(-3))
           notify(task.status === 'done' ? '✓ done' : '✗ failed', task.title, id, task.status)
         }).catch(() => {})
       }
@@ -152,7 +165,7 @@ function useActive(on: boolean, page: string) {
     const asking = tasks.filter((t) => t.waiting).length
     document.title = tabTitle(page, [asking ? `(${asking})` : '', ended === 'failed' ? '✗' : ended ? '✓' : ''].filter(Boolean).join(' '))
   }, [tasks, ended, page])
-  return tasks
+  return { tasks, finished, dismiss: (id: string) => setFinished((f) => f.filter((x) => x.id !== id)) }
 }
 
 // center of the header: one click to any task an agent is working on (profile → quick access bar)

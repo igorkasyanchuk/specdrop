@@ -134,9 +134,10 @@ function InstallSkill() {
 
 // ---------- /p/:id : project ----------
 type ProjectData = {
-  project: { id: string; title: string; description: string; archived: number; agent_context: string; website?: string; github?: string; link?: string }
+  project: { id: string; title: string; description: string; archived: number; agent_context: string; website?: string; github?: string; link?: string; auto_archive?: number }
   tasks: Row[]
   labels: Label[]
+  notes?: Row[]
 }
 type Label = { id: number; name: string; tasks: number }
 // the project's links, labelled by what they point at: the host, or owner/repo for GitHub
@@ -180,7 +181,9 @@ function RunLine({ r }: { r: Row }) {
 }
 
 // status and label filters behind the funnel next to search, remembered per project; "all" leaves archived ones out, which
-// have an entry of their own. Tabs: tasks | brainstorms (#brainstorms, so back and a brainstorm's breadcrumb land on it)
+// have an entry of their own. Tabs: tasks | brainstorms | notes (#brainstorms, #notes: back and a breadcrumb land on them)
+const VIEWS = ['tasks', 'brainstorms', 'notes'] as const
+type View = (typeof VIEWS)[number]
 const FILTER = (id: string) => `specdrop:filter:${id}`
 const LABEL = (id: string) => `specdrop:label:${id}`
 const stored = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
@@ -198,8 +201,9 @@ export function ProjectPage({ id }: { id: string }) {
   const [labelPick, setLabelPick] = useState(() => stored(LABEL(id)) ?? '')
   const pickLabel = (l: string) => { setLabelPick(l); remember(LABEL(id), l) }
   const [newTask, setNewTask] = useState(false)
-  const [ideas, setIdeas] = useState(() => location.hash === '#brainstorms')
-  const noun = ideas ? 'brainstorm' : 'task'
+  const [view, setView] = useState(() => VIEWS.find((v) => location.hash === `#${v}`) ?? 'tasks')
+  const ideas = view === 'brainstorms', notes = view === 'notes'
+  const noun = ideas ? 'brainstorm' : notes ? 'note' : 'task'
   const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
   const [askDelete, dialog] = useConfirmRow('delete', noun, 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
@@ -208,6 +212,8 @@ export function ProjectPage({ id }: { id: string }) {
     setData((d) => d && { ...d, tasks: d.tasks.map((x) => (x.id === r.id ? { ...x, status } : x)) })
   }
   const [askArchive, archiveDialog] = useConfirmRow('archive', noun, TASK_ARCHIVE, (r) => setStatus(r, 'archived'))
+  const [askDeleteNote, noteDialog] = useConfirmRow('delete', 'note', 'Its blocks and uploaded files are removed for good.',
+    async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, notes: d.notes?.filter((x) => x.id !== r.id) }) })
   const [archivingDone, setArchivingDone] = useState(false)
   const archiveDone = async () => {
     await api(`/api/projects/${id}/archive-done`, { method: 'POST', body: { brainstorm: ideas } })
@@ -220,7 +226,11 @@ export function ProjectPage({ id }: { id: string }) {
     api<{ id: string }>(`/api/projects/${id}/tasks`, { method: 'POST', body: { brainstorm: true } })
       .then((r) => { location.href = `/t/${r.id}` }, () => setBusy(false))
   }
-  const tab = (on: boolean) => { setIdeas(on); history.replaceState(null, '', on ? '#brainstorms' : location.pathname) }
+  const newNote = () => {
+    setBusy(true)
+    api<{ id: string }>('/api/notes', { method: 'POST', body: { project: id } }).then((r) => { location.href = `/notes/${r.id}` }, () => setBusy(false))
+  }
+  const tab = (v: View) => { setView(v); history.replaceState(null, '', v === 'tasks' ? location.pathname : `#${v}`) }
 
   if (data === null) return <ErrorPage code={404} detail="no such project" />
   if (!data) return <Shell><p className="muted">Loading…</p></Shell>
@@ -235,37 +245,37 @@ export function ProjectPage({ id }: { id: string }) {
   const countLabel = (l: string) => mine.filter(shows(filter)).filter(tagged(l)).length
   const tasks = mine.filter(shows(filter)).filter(tagged(label))
   const filtered = filter !== 'all' || !!label
-  const live = (on: boolean) => data.tasks.filter((t) => !!t.brainstorm === on && t.status !== 'archived').length
+  const live = (v: View) => (v === 'notes' ? data.notes?.length ?? 0 : data.tasks.filter((t) => !!t.brainstorm === (v === 'brainstorms') && t.status !== 'archived').length)
   // every done one, whatever the label filter: the server archives them all
   const done = mine.filter(shows('done')).length
 
   return (
-    <Shell crumbs={[{ label: project.title || 'Untitled project' }]} keys={{ n: () => (ideas ? !busy && brainstorm() : setNewTask(true)) }}>
+    <Shell crumbs={[{ label: project.title || 'Untitled project' }]} keys={{ n: () => (notes ? !busy && newNote() : ideas ? !busy && brainstorm() : setNewTask(true)) }}>
       {!!project.archived && <p className="eyebrow template-tag">archived project · unarchive it in settings or on the archived page</p>}
       <header className="task-head">
         <h1>{project.title || <span className="muted">Untitled project</span>}</h1>
-        {ideas
-          ? <button className="primary" disabled={busy} onClick={brainstorm}>+ new brainstorm</button>
+        {notes ? <button className="primary" disabled={busy} onClick={newNote}>+ new note</button>
+          : ideas ? <button className="primary" disabled={busy} onClick={brainstorm}>+ new brainstorm</button>
           : <button className="primary" onClick={() => setNewTask(true)}>+ new task</button>}
         <Popover label="⋯" title="Project actions">
           <a href={`/p/${id}/settings`}>settings</a>
           {/* the server archives every done one; while a search narrows the list its count would be short */}
-          {!q && done > 0 && <button onClick={() => setArchivingDone(true)} title={`Archive every done ${noun} in this project`}>archive done {noun}s ({done})</button>}
+          {!q && !notes && done > 0 && <button onClick={() => setArchivingDone(true)} title={`Archive every done ${noun} in this project`}>archive done {noun}s ({done})</button>}
         </Popover>
       </header>
       {project.description && <p className="description">{project.description}</p>}
       <ProjectLinks project={project} />
       <ProjectStatsView id={id} />
-      <div className="tabs" role="tablist" aria-label="Tasks or brainstorms">
-        {[false, true].map((on) => (
-          <button key={String(on)} role="tab" aria-selected={ideas === on} className={ideas === on ? 'on' : ''} onClick={() => tab(on)}>
-            {on ? 'brainstorms' : 'tasks'} <span className="muted">{live(on)}</span>
+      <div className="tabs" role="tablist" aria-label="Tasks, brainstorms or notes">
+        {VIEWS.map((v) => (
+          <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => tab(v)}>
+            {v} <span className="muted">{live(v)}</span>
           </button>
         ))}
       </div>
       <div className="list-tools">
         <Search q={q} setQ={setQ} noun={`${noun}s`} />
-        {!!mine.length && <Popover className={`filter${filtered ? ' active' : ''}`} title={`Filter by status: ${filter.replace('_', ' ')}${label ? `, label: ${label}` : ''}`}
+        {!notes && !!mine.length && <Popover className={`filter${filtered ? ' active' : ''}`} title={`Filter by status: ${filter.replace('_', ' ')}${label ? `, label: ${label}` : ''}`}
           label={<><FilterIcon />{[filter !== 'all' && filter.replace('_', ' '), label && `#${label}`].filter(Boolean).join(' ')}</>}>
           <p className="menu-head">status</p>
           {CHIPS.filter((f) => f === 'all' || f === filter || count(f)).map((f) => (
@@ -284,7 +294,9 @@ export function ProjectPage({ id }: { id: string }) {
           </>}
         </Popover>}
       </div>
-      {!tasks.length ? <p className="empty">{q || (mine.length && filtered) ? 'nothing matches.' : count('archived') ? `every ${noun} here is archived.` : ideas
+      {notes ? !data.notes?.length ? <p className="empty">{q ? 'nothing matches.' : 'no notes yet — links, commands and decisions for this project. Only you see them; agents never do.'}</p> : (
+        <Rows rows={data.notes} noun="note" href={(r) => `/notes/${r.id}`} actions={(r) => <button onClick={() => askDeleteNote(r)}>delete</button>} />
+      ) : !tasks.length ? <p className="empty">{q || (mine.length && filtered) ? 'nothing matches.' : count('archived') ? `every ${noun} here is archived.` : ideas
         ? 'no brainstorms yet — start one to explore an idea with your agent (options, mockups, mind maps), then turn what you like into tasks.'
         : 'no tasks yet — hit “new task” to start blank or from a template.'}</p> : (
         <Rows rows={tasks} noun={noun} href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
@@ -300,6 +312,7 @@ export function ProjectPage({ id }: { id: string }) {
           </>} />
       )}
       {dialog}
+      {noteDialog}
       {archiveDialog}
       {archivingDone && <ConfirmDialog plain title={`archive ${done} done ${noun}${done === 1 ? '' : 's'}?`} action="archive"
         body="They leave the list (the “archived” status filter shows them) and their specs lock. Runs, files and links are kept."
@@ -346,6 +359,7 @@ function ProjectStatsView({ id }: { id: string }) {
 // the server takes http(s) URLs (up to 500 characters) or '': a pasted "github.com/me/app" gets https://
 const withScheme = (v: string) => (v.trim() && !/^https?:\/\//i.test(v.trim()) ? `https://${v.trim()}` : v.trim())
 // unsaved while it can't be a URL: autosave would keep re-sending it (and its 400) with every later edit
+const AUTO_ARCHIVE_DAYS = [0, 1, 2, 3, 5, 7, 10, 14, 30]
 const badLink = (v: string) => { const u = withScheme(v); return !!u && (u.length > 500 || !/^https?:\/\/\S+$/i.test(u)) }
 export function ProjectSettings({ id }: { id: string }) {
   const [project, setProject] = useState<ProjectData['project'] | null>(null)
@@ -384,6 +398,11 @@ export function ProjectSettings({ id }: { id: string }) {
         <textarea id="p-context" className="field mono-field" rows={8}
           placeholder={'Repo, branch, stack, test commands, rules. Added as “## Project context” at the top of every task’s Markdown for agents, e.g.\n\nRepo: github.com/me/app (branch main)\nTests: npm test\nRules: small PRs, no new dependencies'}
           value={project.agent_context ?? ''} onChange={(e) => edit({ agent_context: e.target.value })} />
+        <label className="eyebrow section-label" htmlFor="p-auto-archive">auto-archive done tasks</label>
+        <select id="p-auto-archive" className="auto-archive" value={project.auto_archive ?? 0} onChange={(e) => edit({ auto_archive: Number(e.target.value) })}>
+          {AUTO_ARCHIVE_DAYS.map((d) => <option key={d} value={d}>{d ? `after ${d} day${d === 1 ? '' : 's'}` : 'never'}</option>)}
+        </select>
+        <p className="hint">A done task or brainstorm moves to archived once it has been done this long. Nothing is deleted; the archived filter still shows it.</p>
       </form>
       <p className="eyebrow section-label">default project for agents</p>
       <p className="hint">Put this line in a repo’s gitignored <code>.env</code> (or export it), next to your agent token: “add a specdrop task: …” then lands here without the agent asking which project.</p>
@@ -473,7 +492,7 @@ export function Docs() {
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
         <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar,
-          the tab title counts the questions and a chime plays in any open specdrop tab (a desktop notification too, if you turn it on in your profile); answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too); <kbd>⌘↵</kbd> sends an answer or a comment.</li>
+          the tab title counts the questions and a chime plays in any open specdrop tab (a desktop notification too, if you turn it on in your profile; when a task is done or failed, a card in the corner of the page says so); answer under the question on the task page, typed or with <b>● dictate</b> (works from your phone too); <kbd>⌘↵</kbd> sends an answer or a comment.</li>
         <li><b>review</b> the output. The spec locks while the agent works or when it is done: <b>unlock spec</b> in the task's <b>⋯</b> menu edits it anyway.
           A running run shows how long it has run and when the agent last reported (amber after 15 quiet minutes), and its header (and the task's pill in the header bar) shows the agent's latest % estimate; one that goes quiet for an hour shows as <b>stale</b>: <b>mark failed</b> if the agent died.
           The icon next to <b>output</b> shows each run's items newest first, links still on top (per project). <b>copy md</b> in a run's <b>⋯</b> menu copies its summary, links and write-ups for a PR description or Slack. <b>run again</b> on a done or failed task copies the prompt once more (after a confirmation).{' '}
@@ -490,14 +509,14 @@ export function Docs() {
           then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say, unless the repo’s <code>.env</code> has the{' '}
           <code>SPECDROP_DEFAULT_PROJECT_UUID=…</code> line from a project's settings: then it adds it there. A token can only list projects and add tasks; revoke one without touching the others.</li>
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick <b>archived</b> in its status filter;{' '}
-          <b>archive done</b> in a project's <b>⋯</b> menu archives every done task at once;
+          <b>archive done</b> in a project's <b>⋯</b> menu archives every done task at once, and <b>auto-archive</b> in its settings does it by itself after 1 to 30 days;
           an archived project moves to <b>projects → archived</b>. The funnel next to a project's search filters its list by status and label
           (add labels on a task page: a new name makes a new label; delete them in project settings). Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
-        <li><b>notes</b> (account menu → <b>notes</b>): pages for yourself in the same editor, for links, commands and code snippets you want to find again; <kbd>⌘K</kbd> searches them. Only you see them: no share link, no agent.</li>
+        <li><b>notes</b> (account menu → <b>notes</b>): pages for yourself in the same editor, for links, commands and code snippets you want to find again; <kbd>⌘K</kbd> searches them. A project's <b>notes</b> tab holds notes for that project. Only you see them: no share link, no agent.</li>
         <li><b>duplicate</b> a task (the <b>⋯</b> menu on its page or its row) for a new draft with the same spec and files, without the runs. <b>download .md</b> in the task's <b>⋯</b> menu saves the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
       <p className="hint"><b>copy share link</b> in a task's <b>⋯</b> menu copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
-        <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header, shaded by the agent’s progress), the chime, desktop notifications, <b>maximize output when a task starts</b>, ← / → across all projects and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs), lists your last 3 visited tasks first and ends with <b>new note</b> and <b>notes</b>.
+        <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens, an OpenRouter API key (stored encrypted, for features to come) and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header, shaded by the agent’s progress), the chime, desktop notifications, <b>maximize output when a task starts</b>, ← / → across all projects and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs), lists your last 3 visited tasks first and ends with <b>new note</b> and <b>notes</b>.
         Keys: <kbd>n</kbd> new task, <kbd>c</kbd> copy the prompt, <kbd>j</kbd> / <kbd>k</kbd> move through a list, <kbd>⌘⇧D</kbd> starts / stops dictation (also while typing), <kbd>?</kbd> lists them.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
     </Shell>
@@ -533,6 +552,8 @@ export function ProfilePage() {
         {passwordSaved && <p className="hint">password changed: your other sessions and the agent tokens ended</p>}
         <p className="eyebrow section-label">agent tokens</p>
         <TokenPanel />
+        <p className="eyebrow section-label">openrouter api key</p>
+        <OpenRouterKey />
         <p className="eyebrow section-label">preferences · this browser</p>
         <label className="pref">theme
           <select value={theme} onChange={(e) => { const t = e.target.value as Theme; setTheme(t); pickTheme(t) }}>
@@ -599,6 +620,31 @@ export function ProfilePage() {
         onClose={() => setLeaving(false)} />}
     </Shell>
   )
+}
+
+// stored encrypted on the server, not used yet; only its last 4 characters come back
+function OpenRouterKey() {
+  const [key, setKey] = useState<string | null | undefined>(undefined) // undefined until loaded: a late load must not undo a save
+  const [draft, setDraft] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { api<{ key: string | null }>('/api/openrouter').then((r) => setKey(r.key), (e) => { setKey(null); setError((e as Error).message) }) }, [])
+  const put = (value: string) => {
+    setBusy(true)
+    api<{ key: string | null }>('/api/openrouter', { method: 'PUT', body: { key: value } })
+      .then((r) => { setKey(r.key); setDraft(''); setError('') }, (e) => setError((e as Error).message)).finally(() => setBusy(false))
+  }
+  return <>
+    <p className="hint">Your <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter</a> key, for AI features to come: nothing uses it yet.
+      It is stored encrypted and never shown again, only its last 4 characters.</p>
+    {key && <div className="row-actions"><span className="mono">saved key {key}</span><button disabled={busy} onClick={() => put('')}>remove</button></div>}
+    {error && <p className="error">{error}</p>}
+    <form className="row-actions token-new" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) put(draft) }}>
+      <input className="field" type="password" autoComplete="off" aria-label="OpenRouter API key" maxLength={300}
+        placeholder={key ? 'a new key replaces it' : 'sk-or-v1-…'} value={draft} onChange={(e) => setDraft(e.target.value)} />
+      <button className="primary" disabled={busy || key === undefined || !draft.trim()}>{key ? 'replace' : 'save'}</button>
+    </form>
+  </>
 }
 
 // ---------- /templates, /notes (your own notes: same editor, no project, never shown to agents) ----------

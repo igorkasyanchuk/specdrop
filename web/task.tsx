@@ -143,7 +143,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   // the spec alone as a .md file (repo docs, other tools): no API section, no write keys
   const mdFile = `${title.replace(/[\\/:*?"<>|]+/g, '_')}.md`
   const crumbs = template
-    ? [{ label: `${noun}s`, href: `/${noun}s` }, { label: title }]
+    ? note && project ? [{ label: project.title || 'Untitled project', href: `/p/${project.id}#notes` }, { label: title }] : [{ label: `${noun}s`, href: `/${noun}s` }, { label: title }]
     : project ? [{ label: project.title || 'Untitled project', href: `/p/${project.id}${brainstorm ? '#brainstorms' : ''}` }, { label: title }] : []
   return (
     <Shell crumbs={crumbs} title={crumbs.length ? undefined : title} keys={owner && !template && !share ? { c: () => copy(aiPrompt(id)) } : undefined} actions={<>
