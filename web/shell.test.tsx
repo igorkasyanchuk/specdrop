@@ -10,6 +10,7 @@ const hits = [
   { id: 't1', title: '', sub: 'Proj', type: 'task', status: 'in_progress' },
   { id: 'm1', title: 'Tpl', sub: null, type: 'template' },
   { id: 'b1', title: '', sub: 'Proj', type: 'brainstorm', status: 'done' },
+  { id: 'n1', title: 'Cmds', sub: null, type: 'note' },
 ]
 let fetch: ReturnType<typeof vi.fn>
 const loc = { href: '', pathname: '/' }
@@ -134,6 +135,7 @@ describe('Shell', () => {
     fireEvent.click(screen.getByTitle('ann@x.io'))
     screen.getByText('zed Q · ann@x.io')
     expect(screen.getByText('admin').getAttribute('href')).toBe('/admin')
+    expect(screen.getByText('notes').getAttribute('href')).toBe('/notes')
     expect(screen.getByText('profile & settings').getAttribute('href')).toBe('/profile')
     expect(screen.getByText('docs').getAttribute('href')).toBe('/docs')
     expect(screen.queryByText('log out everywhere')).toBeNull() // lives on /profile
@@ -288,13 +290,14 @@ describe('SearchPalette', () => {
   it('loads immediately, then debounces queries', async () => {
     const { input } = await open()
     expect(fetch).toHaveBeenCalledWith('/api/search?q=&recent=', expect.anything())
-    expect(screen.getAllByRole('option')).toHaveLength(4)
+    expect(screen.getAllByRole('option')).toHaveLength(5)
     screen.getByText('Untitled task')
     screen.getByText('Untitled brainstorm')
     expect(screen.getByLabelText('in progress').className).toBe('status status-in_progress') // status dot: tasks and brainstorms
     expect(document.querySelectorAll('.hit-status .status')).toHaveLength(2)
     screen.getByRole('img', { name: 'project' }) // projects and templates get an icon instead of a blank
     screen.getByRole('img', { name: 'template' })
+    screen.getByRole('img', { name: 'note' })
     fireEvent.change(input, { target: { value: 'z' } })
     fireEvent.change(input, { target: { value: 'zzz' } })
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })
@@ -325,8 +328,11 @@ describe('SearchPalette', () => {
     const selected = () => screen.getAllByRole('option').findIndex((o) => o.getAttribute('aria-selected') === 'true')
     fireEvent.keyDown(input, { key: 'ArrowUp' })
     expect(selected()).toBe(0)
-    for (let i = 0; i < 4; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
-    expect(selected()).toBe(3)
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(selected()).toBe(4)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(loc.href).toBe('/notes/n1')
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
     expect(input.getAttribute('aria-activedescendant')).toBe('hit-3')
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(loc.href).toBe('/t/b1') // brainstorms live at /t/ like tasks

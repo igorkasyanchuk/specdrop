@@ -45,6 +45,8 @@ if (!cols.includes('snippet')) db.exec('alter table tasks add column snippet int
 if (!cols.includes('brainstorm')) db.exec('alter table tasks add column brainstorm integer not null default 0')
 // makes_tasks: the agent's outcome is new draft tasks in the project, not the work itself
 if (!cols.includes('makes_tasks')) db.exec('alter table tasks add column makes_tasks integer not null default 0')
+// note: a template-like row (owner-only, no project) that is the owner's private note, never a template to start from
+if (!cols.includes('note')) db.exec('alter table tasks add column note integer not null default 0')
 // parent_id: the task this one was created from (by its agent, or from a brainstorm's picks)
 if (!cols.includes('parent_id')) db.exec('alter table tasks add column parent_id text references tasks(id) on delete set null')
 const userCols = (db.prepare('pragma table_info(users)').all() as { name: string }[]).map((c) => c.name)

@@ -79,7 +79,7 @@ export function Projects({ archived = false }: { archived?: boolean }) {
   const archivedCount = rows?.filter((r) => r.archived).length
   const create = async () => {
     const { id } = await api<{ id: string }>('/api/projects', { method: 'POST', body: {} })
-    location.href = `/p/${id}`
+    location.href = `/p/${id}/settings` // name and describe it first
   }
   const toggle = async (r: Row) => { await archive(r.id, !archived); setRows((rs) => rs!.map((x) => (x.id === r.id ? { ...x, archived: archived ? 0 : 1 } : x))) }
   const [askArchive, archiveDialog] = useConfirmRow('archive', 'project', PROJECT_ARCHIVE, toggle)
@@ -368,7 +368,7 @@ export function ProjectSettings({ id }: { id: string }) {
       <header className="task-head"><h1>project settings</h1></header>
       <form className="settings" onSubmit={(e) => e.preventDefault()}>
         <label className="eyebrow section-label" htmlFor="p-title">name</label>
-        <input id="p-title" className="field" placeholder="Untitled project" maxLength={200} value={project.title} onChange={(e) => edit({ title: e.target.value })} />
+        <input id="p-title" className="field" placeholder="Untitled project" maxLength={200} value={project.title} autoFocus={!project.title} onChange={(e) => edit({ title: e.target.value })} />
         <label className="eyebrow section-label" htmlFor="p-desc">description</label>
         <textarea id="p-desc" className="field" rows={6} placeholder="What is this project: the app, repo or client, links. Shown under the project name; agents don’t see it (that’s agent context below)."
           value={project.description} onChange={(e) => edit({ description: e.target.value })} />
@@ -385,6 +385,10 @@ export function ProjectSettings({ id }: { id: string }) {
           placeholder={'Repo, branch, stack, test commands, rules. Added as “## Project context” at the top of every task’s Markdown for agents, e.g.\n\nRepo: github.com/me/app (branch main)\nTests: npm test\nRules: small PRs, no new dependencies'}
           value={project.agent_context ?? ''} onChange={(e) => edit({ agent_context: e.target.value })} />
       </form>
+      <p className="eyebrow section-label">default project for agents</p>
+      <p className="hint">Put this line in a repo’s gitignored <code>.env</code> (or export it), next to your agent token: “add a specdrop task: …” then lands here without the agent asking which project.</p>
+      <pre>SPECDROP_DEFAULT_PROJECT_UUID={id}</pre>
+      <div className="row-actions"><CopyButton label="copy" text={`SPECDROP_DEFAULT_PROJECT_UUID=${id}`} /></div>
       <p className="eyebrow section-label">labels</p>
       <p className="hint">Add labels on a task page: a new name makes a new label. Filter by them with the funnel on the project page. Deleting one takes it off its tasks; the tasks stay.</p>
       {labels.length ? <ul className="label-list">{labels.map((l) => (
@@ -483,11 +487,13 @@ export function Docs() {
         <li><b>plan, then build</b>: tick <b>creates tasks</b> in a draft's <b>⋯</b> menu (or a template's) and its agent splits the spec into one or more draft tasks in the project instead of doing the work.
           Review them, then hand each to an agent. Run it again and it sees what it already made.</li>
         <li><b>add tasks from your agent</b> without a task link: <a href="/profile">profile &amp; settings</a> → <b>agent tokens</b> (one per computer, named), put the <code>export SPECDROP_TOKEN=…</code> line in that computer’s shell profile (or the project’s gitignored <code>.env</code>),
-          then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say. A token can only list projects and add tasks; revoke one without touching the others.</li>
+          then say “add a specdrop task: …”. The agent lists your projects and asks which one if you didn’t say, unless the repo’s <code>.env</code> has the{' '}
+          <code>SPECDROP_DEFAULT_PROJECT_UUID=…</code> line from a project's settings: then it adds it there. A token can only list projects and add tasks; revoke one without touching the others.</li>
         <li><b>archive</b> what you are done with instead of deleting it: <b>archive</b> on a task (or its status) hides it from the project until you pick <b>archived</b> in its status filter;{' '}
           <b>archive done</b> in a project's <b>⋯</b> menu archives every done task at once;
           an archived project moves to <b>projects → archived</b>. The funnel next to a project's search filters its list by status and label
           (add labels on a task page: a new name makes a new label; delete them in project settings). Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
+        <li><b>notes</b> (account menu → <b>notes</b>): pages for yourself in the same editor, for links, commands and code snippets you want to find again; <kbd>⌘K</kbd> searches them. Only you see them: no share link, no agent.</li>
         <li><b>duplicate</b> a task (the <b>⋯</b> menu on its page or its row) for a new draft with the same spec and files, without the runs. <b>download .md</b> in the task's <b>⋯</b> menu saves the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
       <p className="hint"><b>copy share link</b> in a task's <b>⋯</b> menu copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
@@ -583,28 +589,31 @@ export function ProfilePage() {
   )
 }
 
-// ---------- /templates ----------
-export function Templates() {
+// ---------- /templates, /notes (your own notes: same editor, no project, never shown to agents) ----------
+export function Templates({ notes = false }: { notes?: boolean }) {
   const [q, setQ] = useState('')
-  const [rows, setRows] = useList<Row[]>((q) => `/api/templates?q=${encodeURIComponent(q)}`, q)
-  const [askDelete, dialog] = useConfirmRow('delete', 'template', 'Its blocks and uploaded files are removed for good. Tasks already created from it keep their copy.',
+  const [noun, route] = notes ? ['note', 'notes'] : ['template', 'templates']
+  const [rows, setRows] = useList<Row[]>((q) => `/api/${route}?q=${encodeURIComponent(q)}`, q)
+  const [askDelete, dialog] = useConfirmRow('delete', noun,
+    notes ? 'Its blocks and uploaded files are removed for good.' : 'Its blocks and uploaded files are removed for good. Tasks already created from it keep their copy.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setRows((rs) => rs!.filter((x) => x.id !== r.id)) })
   const create = async () => {
-    const { id } = await api<{ id: string }>('/api/templates', { method: 'POST' })
-    location.href = `/templates/${id}`
+    const { id } = await api<{ id: string }>(`/api/${route}`, { method: 'POST' })
+    location.href = `/${route}/${id}`
   }
   return (
-    <Shell crumbs={[{ label: 'templates' }]}>
+    <Shell crumbs={[{ label: route }]}>
       <header className="task-head">
-        <h1>templates</h1>
-        <button className="primary" onClick={create}>+ new template</button>
+        <h1>{route}</h1>
+        <button className="primary" onClick={create}>+ new {noun}</button>
       </header>
-      <p className="hint">Start a task from a template with + new task in any project.</p>
-      <Search q={q} setQ={setQ} noun="templates" />
+      <p className="hint">{notes ? 'Links, commands, code snippets: notes for yourself. Only you see them; agents never do.' : 'Start a task from a template with + new task in any project.'}</p>
+      <Search q={q} setQ={setQ} noun={route} />
       {rows === undefined ? <p className="muted">Loading…</p> : !rows?.length ? (
-        <p className="empty">{q ? 'nothing matches.' : 'no templates yet — create one with the blocks you reuse (checklists, sections, diagrams).'}</p>
+        <p className="empty">{q ? 'nothing matches.' : notes ? 'no notes yet — keep links, commands and snippets you want to find again.'
+          : 'no templates yet — create one with the blocks you reuse (checklists, sections, diagrams).'}</p>
       ) : (
-        <Rows rows={rows} noun="template" href={(r) => `/templates/${r.id}`} actions={(r) => <button onClick={() => askDelete(r)}>delete</button>} />
+        <Rows rows={rows} noun={noun} href={(r) => `/${route}/${r.id}`} actions={(r) => <button onClick={() => askDelete(r)}>delete</button>} />
       )}
       {dialog}
     </Shell>
@@ -613,7 +622,7 @@ export function Templates() {
 
 // ---------- /admin ----------
 type Stats = {
-  users: number; admins: number; projects: number; tasks: number; templates: number; runs: number; items: number; storage: number; content: number
+  users: number; admins: number; projects: number; tasks: number; templates: number; notes?: number; runs: number; items: number; storage: number; content: number
   tasksByStatus: Record<string, number>; runsByStatus: Record<string, number>; activity: { day: string; tasks: number; runs: number }[]
 }
 type UserRow = { id: string; email: string; first_name: string; last_name: string; admin: number; created_at: string; projects: number; tasks: number; last_active: string | null; content: number; files: number }
@@ -652,7 +661,7 @@ export function Admin() {
         <>
           <div className="stats">
             {([['users', `${stats.users}`, `${stats.admins} admin${stats.admins === 1 ? '' : 's'}`], ['projects', stats.projects, ''],
-              ['tasks', stats.tasks, `${stats.templates} templates`], ['agent runs', stats.runs, `${stats.items} output items`],
+              ['tasks', stats.tasks, `${stats.templates} templates · ${stats.notes ?? 0} notes`], ['agent runs', stats.runs, `${stats.items} output items`],
               ['files', bytes(stats.storage), 'uploads on disk'], ['content', bytes(stats.content), 'specs + output in the DB']] as const).map(([label, value, sub]) => (
               <div key={label} className="stat"><span className="stat-label">{label}</span><span className="stat-value">{value}</span><span className="stat-sub">{sub}</span></div>
             ))}

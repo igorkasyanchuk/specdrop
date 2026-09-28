@@ -13,7 +13,7 @@ vi.mock('./pages.tsx', async () => {
     Login: () => <p>login</p>,
     ProjectPage: ({ id }: { id: string }) => <p>project {id}</p>,
     Projects: () => <p>projects {useContext(MeContext)?.email}</p>,
-    Templates: () => <p>templates</p>,
+    Templates: ({ notes }: { notes?: boolean }) => <p>{notes ? 'notes' : 'templates'}</p>,
   }
 })
 
@@ -43,6 +43,8 @@ describe('App routing', () => {
     ['/t/t-1', 'task t-1'],
     ['/templates', 'templates'],
     ['/templates/tp1', 'template tp1'],
+    ['/notes', 'notes'],
+    ['/notes/n1', 'template n1'], // TaskPage tells a note by its row
     ['/admin', 'admin'],
   ])('%s → %s', async (path, text) => {
     await visit(path)

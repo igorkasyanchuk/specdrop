@@ -356,6 +356,20 @@ describe('TaskPage viewer and template', () => {
     expect(puts()).toEqual([{ snippet: true }])
     expect(snippet.checked).toBe(true)
   })
+
+  it('note: a template page without the template switches', async () => {
+    payload.task = { ...task, title: '', note: 1 }
+    await open(true)
+    expect(screen.getByText('notes').getAttribute('href')).toBe('/notes')
+    screen.getByText('Untitled note', { selector: '.crumb' })
+    expect(screen.queryByText(/^template ·/)).toBeNull()
+    expect(screen.queryByLabelText(/snippet/)).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Status' })).toBeNull()
+    expect(screen.queryByText('output')).toBeNull()
+    more()
+    expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
+    screen.getByText('download .md')
+  })
 })
 
 describe('debug mode', () => {

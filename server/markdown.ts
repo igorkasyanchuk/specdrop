@@ -75,7 +75,7 @@ export type Run = {
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
 export type Task = {
-  id: string; title: string; status: string; input: Block[]; template?: number; snippet?: number; brainstorm?: number; makes_tasks?: number
+  id: string; title: string; status: string; input: Block[]; template?: number; note?: number; snippet?: number; brainstorm?: number; makes_tasks?: number
   created_at: string; updated_at: string
 }
 

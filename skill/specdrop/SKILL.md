@@ -252,20 +252,24 @@ use their **agent token**. It can only list their projects and add tasks to them
 ```bash
 # env var first, then the project's .env (like SPECDROP_HOST); never print it or write it into files or commits
 SPECDROP_TOKEN=${SPECDROP_TOKEN:-$(sed -nE "s/^(export +)?SPECDROP_TOKEN=[\"']?([^\"' #]+).*/\2/p" .env 2>/dev/null | tr -d '\r' | tail -1)}
+# the project to add to when the user names none (copied from the project's settings page), same lookup
+SPECDROP_DEFAULT_PROJECT_UUID=${SPECDROP_DEFAULT_PROJECT_UUID:-$(sed -nE "s/^(export +)?SPECDROP_DEFAULT_PROJECT_UUID=[\"']?([^\"' #]+).*/\2/p" .env 2>/dev/null | tr -d '\r' | tail -1)}
 curl -s $H/api/projects -H "authorization: Bearer $SPECDROP_TOKEN"
 # → [{"id","title","description","archived","tasks","updated_at"}], last updated first
 ```
 
 - No token, or `401`: tell the user to make one on `$H` (account menu → **profile & settings** → agent tokens, one per computer, or `$H/profile`) and put the
   `export SPECDROP_TOKEN=…` line it shows in their shell profile or the project's gitignored `.env`. Stop there.
-- Pick the project the user named (match titles loosely). If they named none, or the name matches no project or
-  several, **ask the user which one**: list the titles of the projects that are not archived, numbered, and wait
-  for the answer. Never pick one silently; one project whose title plainly matches the current repo is fine to
-  suggest, but still ask.
+- Pick the project the user named (match titles loosely). If they named none and `$SPECDROP_DEFAULT_PROJECT_UUID` is set,
+  add it there without asking, and name that project (its title from the list) when you report the task (a `404` means
+  it is not their project: tell them, then ask as below). Otherwise, when they named none, or the name matches no project
+  or several, **ask the user which one**: list the titles of the projects that are not archived, numbered, and wait
+  for the answer. Without that variable, never pick one silently; one project whose title plainly matches the current
+  repo is fine to suggest, but still ask.
 - Then write the spec (`text` is Markdown, same rules as follow-up tasks above) and add it:
 
 ```bash
-PROJECT=<id of the chosen project>
+PROJECT=<id of the chosen project>   # or $SPECDROP_DEFAULT_PROJECT_UUID
 jq -n --arg title "Fix login redirect" --rawfile text spec.md '{title:$title,text:$text}' |
   curl -s -X POST $H/api/projects/$PROJECT/tasks -H "authorization: Bearer $SPECDROP_TOKEN" -H 'content-type: application/json' -d @-
 # → {"id":"<new id>","url":"$H/t/<new id>"}

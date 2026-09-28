@@ -61,6 +61,7 @@ export function Shell({ crumbs = [], actions, keys, children }: { crumbs?: Crumb
               <p className="menu-head">{fullName(me) ? `${fullName(me)} · ${me.email}` : me.email}</p>
               <a href="/">projects</a>
               <a href="/templates">templates</a>
+              <a href="/notes">notes</a>
               {!!me.admin && <a href="/admin">admin</a>}
               <a href="/profile">profile &amp; settings</a>
               <a href="/docs">docs</a>
@@ -186,18 +187,18 @@ export function visitTask(id: string) {
   try { localStorage.setItem(RECENT, JSON.stringify([id, ...recentTasks().filter((x) => x !== id)].slice(0, 3))) } catch {}
 }
 
-type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template' | 'brainstorm'; status?: string | null; recent?: number }
-const hitUrl = (h: Hit) => (h.type === 'project' ? `/p/${h.id}` : h.type === 'template' ? `/templates/${h.id}` : `/t/${h.id}`)
+type Hit = { id: string; title: string; sub: string | null; type: 'project' | 'task' | 'template' | 'note' | 'brainstorm'; status?: string | null; recent?: number }
+const hitUrl = (h: Hit) => (h.type === 'project' ? `/p/${h.id}` : h.type === 'template' ? `/templates/${h.id}` : h.type === 'note' ? `/notes/${h.id}` : `/t/${h.id}`)
 
-// projects and templates have no status: a folder / a dashed page fills the dot column
-function HitIcon({ type, archived }: { type: 'project' | 'template'; archived: boolean }) {
+// projects, templates and notes have no status: a folder / a dashed page / a page fills the dot column
+function HitIcon({ type, archived }: { type: 'project' | 'template' | 'note'; archived: boolean }) {
   const label = archived ? `archived ${type}` : type
   return (
     <svg className={archived ? 'hit-icon archived' : 'hit-icon'} viewBox="0 0 16 16" role="img" aria-label={label}>
       <title>{label}</title>
       {type === 'project'
         ? <path d="M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z" />
-        : <><rect x="3" y="1.5" width="10" height="13" rx="1" strokeDasharray="2.2 1.6" /><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" /></>}
+        : <><rect x="3" y="1.5" width="10" height="13" rx="1" strokeDasharray={type === 'template' ? '2.2 1.6' : undefined} /><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" /></>}
     </svg>
   )
 }
@@ -223,7 +224,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
       onClick={(e) => { if (e.target === ref.current) onClose() }}>
       <div className="palette-input">
         <span aria-hidden>&gt;</span>
-        <input autoFocus placeholder="search projects, tasks, templates…" value={q} onChange={(e) => setQ(e.target.value)}
+        <input autoFocus placeholder="search projects, tasks, templates, notes…" value={q} onChange={(e) => setQ(e.target.value)}
           role="combobox" aria-expanded aria-controls="palette-results" aria-activedescendant={list[active] && `hit-${active}`}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, list.length - 1)) }

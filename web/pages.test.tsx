@@ -89,7 +89,7 @@ describe('Projects', () => {
     fireEvent.change(screen.getByPlaceholderText('grep projects…'), { target: { value: '' } })
 
     await act(async () => { fireEvent.click(screen.getByText('+ new project')) })
-    expect(loc.href).toBe('/p/new')
+    expect(loc.href).toBe('/p/new/settings') // name it first
   })
 
   it('empty state', async () => {
@@ -490,10 +490,18 @@ describe('ProjectSettings', () => {
     screen.getByText(/boom/)
   })
 
+  it('a new project (no name yet) opens with its name field focused', async () => {
+    routes['GET /api/projects/p1'] = { project: { ...project, title: '' }, tasks: [] }
+    await mount(<ProjectSettings id="p1" />)
+    expect(document.activeElement).toBe(screen.getByLabelText('name'))
+  })
+
   it('edits name and description with autosave', async () => {
     routes['GET /api/projects/p1'] = { project, tasks: [] }
     await mount(<ProjectSettings id="p1" />)
     expect(screen.getByText('Alpha', { selector: '.crumb' }).getAttribute('href')).toBe('/p/p1')
+    expect(document.activeElement).not.toBe(screen.getByLabelText('name')) // named already: only a new project's name takes focus
+    screen.getByText('SPECDROP_DEFAULT_PROJECT_UUID=p1') // for a repo's .env: "add a specdrop task" lands here
     fireEvent.change(screen.getByLabelText('name'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('description'), { target: { value: 'new desc' } })
     fireEvent.change(screen.getByLabelText('agent context'), { target: { value: 'Repo: o/r' } })
@@ -594,11 +602,25 @@ describe('Templates', () => {
     await mount(<Templates />)
     screen.getByText(/no templates yet/)
   })
+  it('notes: the same list at /notes, for your own notes', async () => {
+    routes['GET /api/notes?q='] = [{ id: 'n1', title: 'Deploy', updated_at: when }]
+    routes['POST /api/notes'] = { id: 'n2' }
+    await mount(<Templates notes />)
+    screen.getByText('notes', { selector: '.crumb' })
+    expect(screen.getByText('Deploy').closest('a')!.getAttribute('href')).toBe('/notes/n1')
+    fireEvent.click(screen.getByText('delete'))
+    await confirmDelete('delete note')
+    expect(called('DELETE /api/tasks/n1')).toHaveLength(1)
+    screen.getByText(/no notes yet/)
+    screen.getByPlaceholderText('grep notes…')
+    await act(async () => { fireEvent.click(screen.getByText('+ new note')) })
+    expect(loc.href).toBe('/notes/n2')
+  })
 })
 
 describe('Admin', () => {
   const stats = (storage: number, admins = 1) => ({
-    users: 2, admins, projects: 3, tasks: 4, templates: 1, runs: 5, items: 6, storage, content: 70,
+    users: 2, admins, projects: 3, tasks: 4, templates: 1, notes: 2, runs: 5, items: 6, storage, content: 70,
     tasksByStatus: { draft: 2, in_progress: 1 }, runsByStatus: {},
     activity: [{ day: '2026-01-02', tasks: 1, runs: 3 }, { day: '2026-01-03', tasks: 0, runs: 0 }],
   })
@@ -630,6 +652,7 @@ describe('Admin', () => {
     await mount(<Admin />)
     screen.getByText(text)
     screen.getByText('2 admins')
+    screen.getByText('1 templates · 2 notes')
   })
 
   it('shows stats and manages users', async () => {

@@ -18,7 +18,7 @@ type Run = {
   input_tokens?: number | null; output_tokens?: number | null; items: Item[]
 }
 type Task = {
-  id: string; title: string; status: string; input: unknown[]; share_id?: string; snippet?: number | boolean; brainstorm?: number; makes_tasks?: number | boolean
+  id: string; title: string; status: string; input: unknown[]; share_id?: string; note?: number; snippet?: number | boolean; brainstorm?: number; makes_tasks?: number | boolean
 }
 type Child = { id: string; title: string; status: string }
 type Nav = { prev: { id: string; title: string }; next: { id: string; title: string } } | null
@@ -41,7 +41,7 @@ const readSplit = (id: string) => {
   } catch { return 0 }
 }
 
-// template: same editor for /templates/:id — no status, sharing or output. share: read-only /s/:id view
+// template: same editor for /templates/:id and /notes/:id — no status, sharing or output. share: read-only /s/:id view
 export function TaskPage({ id, template = false, share = false }: { id: string; template?: boolean; share?: boolean }) {
   const [task, setTask] = useState<Task | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
@@ -123,15 +123,16 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const sideBySide = cols && !template
   const brainstorm = !!task.brainstorm && !template
   const makesTasks = !!task.makes_tasks && !task.brainstorm
+  const note = template && !!task.note // the row says, whichever URL opened it
   // the owner reworks a brainstorm's output: edit or delete items, pick them (and mind map nodes) for a new task
   const rework = brainstorm && owner && !share
-  const noun = template ? 'template' : brainstorm ? 'brainstorm' : 'task'
+  const noun = note ? 'note' : template ? 'template' : brainstorm ? 'brainstorm' : 'task'
   const title = task.title || `Untitled ${noun}`
   const duplicate = () => { setCopying(true); duplicateTask(id).catch(() => setCopying(false)) }
   // the spec alone as a .md file (repo docs, other tools): no API section, no write keys
   const mdFile = `${title.replace(/[\\/:*?"<>|]+/g, '_')}.md`
   const crumbs = template
-    ? [{ label: 'templates', href: '/templates' }, { label: title }]
+    ? [{ label: `${noun}s`, href: `/${noun}s` }, { label: title }]
     : project ? [{ label: project.title || 'Untitled project', href: `/p/${project.id}${brainstorm ? '#brainstorms' : ''}` }, { label: title }] : []
   return (
     <Shell crumbs={crumbs} keys={owner && !template && !share ? { c: () => copy(aiPrompt(id)) } : undefined} actions={<>
@@ -145,13 +146,13 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         {owner && !template && <button disabled={copying} onClick={duplicate} title="A new draft with this spec and its files, without the runs">duplicate</button>}
         {!template && task.share_id && <CopyButton label="copy share link" title="A read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
         {/* an agent reads it when it starts: past the draft, switching it changes nothing */}
-        {owner && !task.brainstorm && (template || task.status === 'draft') && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
+        {owner && !task.brainstorm && !note && (template || task.status === 'draft') && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
           <input type="checkbox" checked={makesTasks} onChange={(e) => patch({ makes_tasks: e.target.checked }, 0)} /> creates tasks
         </label>}
         {!template && getDebug() && <button className="menu-sep" title="Debug mode (profile): what the agent receives" onClick={() => setConfirm('prompt')}>prompt</button>}
       </Popover>}
     </>}>
-      {template && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project
+      {template && !note && <p className="eyebrow template-tag">template · start tasks from it with + new task in a project
         {owner && <label className="check" title="Also offer it under /snippet in any task, to insert its blocks where the cursor is">
           <input type="checkbox" checked={!!task.snippet} onChange={(e) => patch({ snippet: e.target.checked }, 0)} /> snippet (insert with /snippet)
         </label>}</p>}

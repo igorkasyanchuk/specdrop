@@ -31,6 +31,9 @@ export function App() {
     const template = match(/^\/templates\/([\w-]+)$/)
     if (template) return <TaskPage id={template} template />
     if (p === '/templates') return <Templates />
+    const note = match(/^\/notes\/([\w-]+)$/)
+    if (note) return <TaskPage id={note} template />
+    if (p === '/notes') return <Templates notes />
     if (p === '/admin') return <Admin />
     if (p === '/profile') return <ProfilePage />
     if (p === '/') return <Projects />

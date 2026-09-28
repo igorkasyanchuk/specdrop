@@ -298,7 +298,7 @@ app.get('/api/admin/stats', auth, adminOnly, (c) => {
   const days = Array.from({ length: 14 }, (_, i) => new Date(Date.parse(since) + i * 864e5).toISOString().slice(0, 10))
   return c.json({
     users: count('users'), admins: count('users where admin = 1'), projects: count('projects'),
-    tasks: count('tasks where template = 0'), templates: count('tasks where template = 1'),
+    tasks: count('tasks where template = 0'), templates: count('tasks where template = 1 and note = 0'), notes: count('tasks where note = 1'),
     runs: count('runs'), items: count('items'), storage: dirSize(UPLOADS),
     content: (db.prepare(`select coalesce(sum(${CONTENT}), 0) as n from users u`).get() as { n: number }).n,
     tasksByStatus: grouped('select status as k, count(*) as n from tasks where template = 0 group by status'),
@@ -508,7 +508,7 @@ app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
   let { title, input } = body.template ? { title: '', input: '[]' } : agentSpec(body.title, body.text)
   const tpl = typeof body.template === 'string' ? getTask(body.template) : null
   if (body.template) {
-    if (!tpl?.template || tpl.user_id !== me(c).id) return c.json({ error: 'Template not found' }, 404)
+    if (!tpl?.template || tpl.note || tpl.user_id !== me(c).id) return c.json({ error: 'Template not found' }, 404)
     // suffix: client-local date, e.g. "Bug report · Sep 23"
     const suffix = String(body.suffix ?? now().slice(0, 10)).slice(0, 40)
     title = tpl.title && `${tpl.title} · ${suffix}`
@@ -521,20 +521,21 @@ app.post('/api/projects/:id/tasks', agentAuth, async (c) => {
   return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
 })
 
-// ---------- templates ----------
-app.get('/api/templates', auth, (c) => {
-  const q = `%${c.req.query('q') ?? ''}%`
-  return c.json(db.prepare(`select id, title, status, snippet, created_at, updated_at from tasks
-    where template = 1 and user_id = ? and title like ? order by created_at desc`).all(me(c).id, q))
-})
+// ---------- templates, and notes (rows like templates with note = 1: owner-only, edited on their own page) ----------
+for (const [route, note] of [['templates', 0], ['notes', 1]] as const) {
+  app.get(`/api/${route}`, auth, (c) => {
+    const q = `%${c.req.query('q') ?? ''}%`
+    return c.json(db.prepare(`select id, title, status, snippet, created_at, updated_at from tasks
+      where template = 1 and note = ? and user_id = ? and title like ? order by ${note ? 'updated_at' : 'created_at'} desc`).all(note, me(c).id, q))
+  })
+  app.post(`/api/${route}`, auth, (c) => {
+    const id = randomUUID()
+    db.prepare('insert into tasks (id, user_id, template, note, created_at, updated_at) values (?, ?, 1, ?, ?, ?)').run(id, me(c).id, note, now(), now())
+    return c.json({ id })
+  })
+}
 
-app.post('/api/templates', auth, (c) => {
-  const id = randomUUID()
-  db.prepare('insert into tasks (id, user_id, template, created_at, updated_at) values (?, ?, 1, ?, ?)').run(id, me(c).id, now(), now())
-  return c.json({ id })
-})
-
-// ---------- search (⌘K): your projects, tasks, templates; recent first when q is empty ----------
+// ---------- search (⌘K): your projects, tasks, templates, notes; recent first when q is empty ----------
 // recent=<ids>: the tasks last visited in this browser, listed first in that order
 // a task matches by title or by words in its spec (text runs only, not block JSON keys like type); title hits rank first
 // ponytail: json_tree scans every spec on each search; an FTS5 table when it gets slow
@@ -552,7 +553,7 @@ app.get('/api/search', auth, (c) => {
   const projects = db.prepare(`select id, title, description as sub, 'project' as type, case archived when 1 then 'archived' end as status from projects
     where user_id = ? and (title like ? or description like ?) order by updated_at desc limit 6`).all(uid, q, q)
   const tasks = db.prepare(`select t.id, t.title, p.title as sub,
-    case when t.template = 1 then 'template' when t.brainstorm = 1 then 'brainstorm' else 'task' end as type,
+    case when t.note = 1 then 'note' when t.template = 1 then 'template' when t.brainstorm = 1 then 'brainstorm' else 'task' end as type,
     case t.template when 1 then null else t.status end as status
     from tasks t left join projects p on p.id = t.project_id
     where t.user_id = ? and ${match} order by t.title like ? desc, t.updated_at desc limit 12`).all(uid, ...mq, q) as { id: string }[]
@@ -583,7 +584,7 @@ app.put('/api/tasks/:id', auth, async (c) => {
   const body = await json<{ title?: string; input?: unknown[]; status?: string; snippet?: unknown; makes_tasks?: unknown; labels?: unknown }>(c)
   if (body.status && !TASK_STATUSES.includes(body.status)) return c.json({ error: 'Bad status' }, 400)
   if (body.input !== undefined && !Array.isArray(body.input)) return c.json({ error: 'input must be an array' }, 400)
-  if (body.snippet != null && !t.template) return c.json({ error: 'Only templates can be snippets' }, 400)
+  if (body.snippet != null && (!t.template || t.note)) return c.json({ error: 'Only templates can be snippets' }, 400)
   const bad = (['snippet', 'makes_tasks'] as const).find((k) => body[k] != null && typeof body[k] !== 'boolean')
   if (bad) return c.json({ error: `${bad} must be true or false` }, 400)
   const flag = (v: unknown) => (v == null ? null : Number(v))
@@ -1135,13 +1136,16 @@ app.all('/assets/*', (c) => { c.header('cache-control', 'no-store'); return c.te
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path
-  const m = p.match(/^\/(t|s|templates|p)\/([\w-]+)$/) ?? p.match(/^\/(p)\/([\w-]+)\/settings$/)
+  const m = p.match(/^\/(t|s|templates|notes|p)\/([\w-]+)$/) ?? p.match(/^\/(p)\/([\w-]+)\/settings$/)
   // a share page carries its link preview; '' is no such share
   const meta = m?.[1] === 's' ? shareMeta(m[2]) : ''
-  const exists = (kind: string, id: string) => kind === 'p'
-    ? !!db.prepare('select 1 from projects where id = ?').get(id)
-    : kind === 's' ? !!meta : getTask(id)?.template === (kind === 'templates' ? 1 : 0)
-  const found = ['/', '/login', '/templates', '/admin', '/docs', '/archived', '/profile'].includes(p) || (m && exists(m[1], m[2]))
+  const exists = (kind: string, id: string) => {
+    if (kind === 'p') return !!db.prepare('select 1 from projects where id = ?').get(id)
+    if (kind === 's') return !!meta
+    const t = getTask(id)
+    return !!t && t.template === Number(kind !== 't') && t.note === Number(kind === 'notes')
+  }
+  const found = ['/', '/login', '/templates', '/notes', '/admin', '/docs', '/archived', '/profile'].includes(p) || (m && exists(m[1], m[2]))
   let html = fs.existsSync(path.join(DIST, 'index.html')) ? fs.readFileSync(path.join(DIST, 'index.html'), 'utf8') : '<!doctype html><head></head>'
   if (meta) html = html.replace('</head>', `${meta}</head>`)
   c.header('cache-control', 'no-cache')

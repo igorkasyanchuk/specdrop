@@ -287,6 +287,30 @@ test('public task view: owner flag, templates hidden', async () => {
   expect((await j('GET', '/api/tasks/orphan')).body.owner).toBe(false)
 })
 
+test('notes: your own pages, never a template or snippet, closed to task links', async () => {
+  const note = (await j('POST', '/api/notes', { cookie: root })).body.id
+  const up = (await j('POST', `/api/tasks/${note}/files`, { cookie: root, body: form('cmds.txt', 10) })).body
+  await j('PUT', `/api/tasks/${note}`, { cookie: root, body: { title: 'Zebra commands', input: [{ type: 'file', props: { url: up.url } }] } })
+  expect((await j('GET', '/api/notes', { cookie: root })).body.map((n: any) => n.id)).toEqual([note])
+  expect((await j('GET', '/api/notes?q=zzz', { cookie: root })).body).toEqual([])
+  expect((await j('GET', '/api/notes', { cookie: bob })).body).toEqual([])
+  expect((await j('GET', '/api/notes')).status).toBe(401)
+  expect((await j('GET', '/api/templates', { cookie: root })).body.map((t: any) => t.id)).not.toContain(note)
+  expect((await j('GET', '/api/notes', { cookie: root })).body.map((t: any) => t.id)).not.toContain(tplId)
+  expect((await j('POST', `/api/projects/${project}/tasks`, { cookie: root, body: { template: note } })).status).toBe(404)
+  expect((await j('PUT', `/api/tasks/${note}`, { cookie: root, body: { snippet: true } })).body.error).toBe('Only templates can be snippets')
+  // the owner's only: not through a task link, nor to another user
+  for (const [method, url, cookie] of [['GET', `/api/tasks/${note}`, ''], ['GET', `/api/tasks/${note}`, bob], ['GET', `/api/tasks/${note}/md`, ''],
+    ['POST', `/api/tasks/${note}/runs`, ''], ['PUT', `/api/tasks/${note}`, bob], ['DELETE', `/api/tasks/${note}`, bob]])
+    expect((await j(method, url, { cookie, body: method === 'GET' ? undefined : {} })).status, `${method} ${url}`).toBe(404)
+  expect((await j('GET', `/api/tasks/${note}`, { cookie: root })).body).toMatchObject({ owner: true, project: null, task: { title: 'Zebra commands', note: 1 } })
+  expect((await j('GET', '/api/search?q=zebra', { cookie: root })).body).toEqual([expect.objectContaining({ id: note, type: 'note', status: null })])
+  for (const [url, status] of [['/notes', 200], [`/notes/${note}`, 200], [`/templates/${note}`, 404], [`/t/${note}`, 404], [`/notes/${tplId}`, 404], [`/notes/${taskId}`, 404]] as const)
+    expect([url, (await call('GET', url)).status]).toEqual([url, status])
+  expect((await j('DELETE', `/api/tasks/${note}`, { cookie: root })).status).toBe(200)
+  expect((await call('GET', up.url)).status).toBe(404)
+})
+
 test('search', async () => {
   const all = (await j('GET', '/api/search', { cookie: root })).body
   expect(all.find((r: any) => r.id === project)).toMatchObject({ type: 'project', sub: 'first' })
