@@ -1,7 +1,7 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { api } from './api.ts'
-import { Logo, Modal, Popover, chime, fullName, getQuick, notify } from './ui.tsx'
+import { Logo, Modal, Popover, chime, fullName, getQuick, getQuickFill, notify, tabTitle } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
 export const MeContext = createContext<Me>(null)
@@ -9,12 +9,13 @@ export type Crumb = { label: string; href?: string }
 
 // Page frame: logo + breadcrumbs, page actions, account menu, ⌘K search, keyboard shortcuts (? lists them).
 // keys: the page's own single-key shortcuts (n on a project, c on a task)
+// title: the browser tab's, by default the crumbs from the last one back (`Fix bug · Alpha · specdrop`)
 // Phones (styles.css): logo, crumbs, search and account on one line; the quick access bar and page actions on the next.
-export function Shell({ crumbs = [], actions, keys, children }: { crumbs?: Crumb[]; actions?: ReactNode; keys?: Record<string, () => void>; children: ReactNode }) {
+export function Shell({ crumbs = [], title, actions, keys, children }: { crumbs?: Crumb[]; title?: string; actions?: ReactNode; keys?: Record<string, () => void>; children: ReactNode }) {
   const me = useContext(MeContext)
   const [search, setSearch] = useState(false)
   const [help, setHelp] = useState(false)
-  const active = useActive(!!me)
+  const active = useActive(!!me, title ?? crumbs.map((c) => c.label).reverse().join(' · '))
   const pageKeys = useRef(keys)
   pageKeys.current = keys
 
@@ -23,9 +24,9 @@ export function Shell({ crumbs = [], actions, keys, children }: { crumbs?: Crumb
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setSearch((s) => !s); return }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'd' && !e.repeat) { if (dictate()) { e.preventDefault(); e.stopPropagation() } return }
-      // single keys: not while typing (fields, the editor) or with a dialog open
+      // single keys: not while typing (fields, the editor) or with a dialog or a menu open (its letters are its items')
       const el = e.target as HTMLElement
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || document.querySelector('dialog[open]')) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || document.querySelector('dialog[open], .menu-pop')) return
       const run = e.key === '?' ? () => setHelp(true) : e.key === 'j' || e.key === 'k' ? () => stepRow(e.key === 'j' ? 1 : -1) : pageKeys.current?.[e.key]
       if (!run) return
       e.preventDefault()
@@ -119,7 +120,7 @@ function lastSeen(key: string, now: string[]) {
   return Array.isArray(was) ? (was as string[]) : undefined
 }
 type Ended = 'done' | 'failed' | null
-function useActive(on: boolean) {
+function useActive(on: boolean, page: string) {
   const [tasks, setTasks] = useState<Active[]>([])
   const [ended, setEnded] = useState<Ended>(null)
   useEffect(() => {
@@ -148,11 +149,9 @@ function useActive(on: boolean) {
     return () => { clearInterval(t); removeEventListener('focus', seen) }
   }, [on])
   useEffect(() => {
-    if (!on) return
     const asking = tasks.filter((t) => t.waiting).length
-    const mark = [asking ? `(${asking})` : '', ended === 'failed' ? '✗' : ended ? '✓' : ''].filter(Boolean).join(' ')
-    document.title = mark ? `${mark} specdrop` : 'specdrop'
-  }, [on, tasks, ended])
+    document.title = tabTitle(page, [asking ? `(${asking})` : '', ended === 'failed' ? '✗' : ended ? '✓' : ''].filter(Boolean).join(' '))
+  }, [tasks, ended, page])
   return tasks
 }
 
@@ -161,14 +160,14 @@ function QuickAccess({ tasks }: { tasks: Active[] }) {
   return (
     <div className="quick" aria-label="In-progress tasks">
       {tasks.length ? tasks.map((t) => {
-        // the agent's estimate fills the pill from the left
+        // the agent's estimate fills the pill from the left (profile: off leaves it in the tooltip only)
         const pct = typeof t.progress === 'number' ? t.progress : null
+        const fill = pct != null && getQuickFill()
         return (
-          <a key={t.id} href={`/t/${t.id}`} className={[t.waiting && 'waiting', pct != null && 'pct'].filter(Boolean).join(' ') || undefined} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}
-            style={pct == null ? undefined : { '--pct': `${pct}%` } as CSSProperties}
+          <a key={t.id} href={`/t/${t.id}`} className={[t.waiting && 'waiting', fill && 'pct'].filter(Boolean).join(' ') || undefined} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}
+            style={fill ? { '--pct': `${pct}%` } as CSSProperties : undefined}
             title={`${t.title || 'Untitled task'}${pct == null ? '' : ` · ${pct}% done`}${t.waiting ? ' — the agent asks you something' : ''}`}>
             <span className={`status status-${t.waiting ? 'waiting' : 'in_progress'}`} aria-hidden /><span>{t.title || 'Untitled task'}</span>
-            {pct != null && <span className="quick-pct">{pct}%</span>}
             {!!t.waiting && <span className="quick-ask">asks you</span>}
           </a>
         )
@@ -203,21 +202,36 @@ function HitIcon({ type, archived }: { type: 'project' | 'template' | 'note'; ar
   )
 }
 
+type Row = { key: string; hit?: Hit; label?: string; icon?: string; go: () => void }
 export function SearchPalette({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Hit[] | null>(null)
+  const [hitsFor, setHitsFor] = useState<string | null>(null) // the query the hits answer: Enter waits for the current one
   const [active, setActive] = useState(0)
+  const making = useRef(false)
 
   useEffect(() => { ref.current?.showModal() }, [])
+  useEffect(() => { document.getElementById(`hit-${active}`)?.scrollIntoView?.({ block: 'nearest' }) }, [active])
   useEffect(() => {
+    let live = true // a slow answer to an older query must not replace a newer one
     const t = setTimeout(() => api<Hit[]>(`/api/search?q=${encodeURIComponent(q)}&recent=${encodeURIComponent(recentTasks().join(','))}`)
-      .then((h) => { setHits(h); setActive(0) }).catch(() => setHits([])), q ? 120 : 0)
-    return () => clearTimeout(t)
+      .then((h) => { if (live) { setHits(h); setActive(0) } }).catch(() => { if (live) setHits([]) }).finally(() => { if (live) setHitsFor(q) }), q ? 120 : 0)
+    return () => { live = false; clearTimeout(t) }
   }, [q])
 
-  const go = (h?: Hit) => { if (h) location.href = hitUrl(h) }
-  const list = hits ?? []
+  // under the hits, whatever the query: quick ways to your notes (a new one takes the query as its title)
+  const found: Row[] = (hits ?? []).map((h) => ({ key: h.type + h.id, hit: h, go: () => { location.href = hitUrl(h) } }))
+  const title = q.trim()
+  const actions: Row[] = [
+    { key: 'new-note', label: title ? `new note “${title}”` : 'new note', icon: '+',
+      go: () => {
+        if (making.current) return // one note per Enter / click, however quick the second
+        making.current = true
+        api<{ id: string }>('/api/notes', { method: 'POST', body: { title } }).then(({ id }) => { location.href = `/notes/${id}` }).catch(() => { making.current = false })
+      } },
+    { key: 'notes', label: 'notes', icon: '→', go: () => { location.href = '/notes' } }]
+  const rows = [...found, ...actions]
   return (
     <dialog ref={ref} className="palette" aria-label="Search"
       onCancel={(e) => { e.preventDefault(); onClose() }}
@@ -225,27 +239,35 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
       <div className="palette-input">
         <span aria-hidden>&gt;</span>
         <input autoFocus placeholder="search projects, tasks, templates, notes…" value={q} onChange={(e) => setQ(e.target.value)}
-          role="combobox" aria-expanded aria-controls="palette-results" aria-activedescendant={list[active] && `hit-${active}`}
+          role="combobox" aria-expanded aria-controls="palette-results" aria-activedescendant={`hit-${active}`}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, list.length - 1)) }
+            if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, rows.length - 1)) }
             if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
-            if (e.key === 'Enter') go(list[active])
+            if (e.key === 'Enter' && hitsFor === q) rows[active]?.go()
           }} />
       </div>
-      <ul id="palette-results" role="listbox">
-        {list.map((h, i) => (
-          <li key={h.type + h.id} id={`hit-${i}`} role="option" aria-selected={i === active} className={i === active ? 'on' : ''}
-            onMouseEnter={() => setActive(i)} onClick={() => go(h)}>
-            <span className="hit-type">{h.recent ? 'recent' : h.type}</span>
-            <span className="hit-status">{h.type === 'task' || h.type === 'brainstorm'
-              ? h.status && <span className={`status status-${h.status}`} role="img" title={h.status.replace('_', ' ')} aria-label={h.status.replace('_', ' ')} />
-              : <HitIcon type={h.type} archived={h.status === 'archived'} />}</span>
-            <span className="hit-title">{h.title || `Untitled ${h.type}`}</span>
-            {h.sub && <span className="hit-sub">{h.sub}</span>}
-          </li>
-        ))}
-      </ul>
-      {hits && !list.length && <p className="menu-note">nothing matches “{q}”</p>}
+      {hits && !hits.length && <p className="menu-note">nothing matches “{q}”</p>}
+      {/* the actions stay in sight under the scrolling hits */}
+      {[found, actions].map((part, p) => (
+        <ul key={p} id={p ? undefined : 'palette-results'} role="listbox" aria-label={p ? 'Actions' : undefined} className={p ? 'palette-actions' : undefined}>
+        {part.map((r, j) => {
+          const i = p ? found.length + j : j
+          const h = r.hit, status = h && (h.type === 'task' || h.type === 'brainstorm') ? h.status : null
+          return (
+            <li key={r.key} id={`hit-${i}`} role="option" aria-selected={i === active} className={i === active ? 'on' : ''}
+              onMouseEnter={() => setActive(i)} onClick={r.go}>
+              <span className="hit-type">{!h ? 'action' : h.recent ? 'recent' : h.type}</span>
+              <span className="hit-status">{!h ? <span aria-hidden>{r.icon}</span>
+                : status ? <span className={`status status-${status}`} role="img" title={status.replace('_', ' ')} aria-label={status.replace('_', ' ')} />
+                : h.type === 'task' || h.type === 'brainstorm' ? null : <HitIcon type={h.type} archived={h.status === 'archived'} />}</span>
+              <span className="hit-title">{h ? h.title || `Untitled ${h.type}` : r.label}</span>
+              {status && <span className={`hit-state state-${status}`} aria-hidden>{status.replace('_', ' ')}</span>}
+              {h?.sub && <span className="hit-sub">{h.sub}</span>}
+            </li>
+          )
+        })}
+        </ul>
+      ))}
       <p className="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>↵</kbd> open · <kbd>esc</kbd> close</p>
     </dialog>
   )

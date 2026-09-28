@@ -718,6 +718,7 @@ describe('Admin', () => {
 describe('Login', () => {
   it('logs in and redirects', async () => {
     const { container } = await mount(<Login />, null)
+    expect(document.title).toBe('log in · specdrop')
     fireEvent.change(screen.getByPlaceholderText('email'), { target: { value: 'ann@x.io' } })
     fireEvent.change(screen.getByPlaceholderText('password'), { target: { value: 'pw' } })
     await act(async () => { fireEvent.submit(container.querySelector('form')!) })
@@ -783,7 +784,7 @@ describe('ProfilePage', () => {
     const theme = screen.getByLabelText('theme') as HTMLSelectElement
     expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
       'gruvbox dark', 'catppuccin mocha', 'monokai', 'solarized light', 'github light', 'catppuccin latte', 'rose pine dawn', 'one light',
-      'synthwave 84', 'sakura', 'matrix', 'blueprint', 'newsprint', 'aurora'])
+      'synthwave 84', 'sakura', 'matrix', 'blueprint', 'newsprint', 'aurora', 'risograph', 'deep sea', 'amber crt', 'dune'])
     fireEvent.change(theme, { target: { value: 'catppuccin-latte' } })
     expect(document.documentElement.dataset).toMatchObject({ theme: 'light', palette: 'catppuccin-latte' })
     expect(localStorage.getItem('specdrop:theme')).toBe('catppuccin-latte')
@@ -800,10 +801,21 @@ describe('ProfilePage', () => {
     fireEvent.change(dates, { target: { value: 'iso' } })
     expect(localStorage.getItem('specdrop:datefmt')).toBe('iso')
     expect(dates.value).toBe('iso')
-    const quick = screen.getByLabelText(/quick access bar/) as HTMLInputElement
+    const fill = screen.getByLabelText(/progress fill/) as HTMLInputElement // on by default, only with the bar
+    expect(fill.checked).toBe(true)
+    fireEvent.click(fill)
+    expect(localStorage.getItem('specdrop:quick-fill')).toBe('off')
+    const quick = screen.getByLabelText(/^quick access bar/) as HTMLInputElement
     expect(quick.checked).toBe(true)
     fireEvent.click(quick)
     expect(localStorage.getItem('specdrop:quick')).toBe('off')
+    expect(screen.queryByLabelText(/progress fill/)).toBeNull()
+    for (const [label, key] of [[/maximize output/, 'maximize'], [/across all your projects/, 'nav-all']] as const) {
+      const box = screen.getByLabelText(label) as HTMLInputElement // off by default
+      expect(box.checked).toBe(false)
+      fireEvent.click(box)
+      expect([localStorage.getItem(`specdrop:${key}`), box.checked]).toEqual(['on', true])
+    }
     const sound = screen.getByLabelText(/sound when an agent asks/) as HTMLInputElement
     expect(sound.checked).toBe(true)
     fireEvent.click(sound)

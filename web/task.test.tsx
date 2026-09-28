@@ -214,6 +214,37 @@ describe('TaskPage owner', () => {
     payload.nav = null
     await open()
     expect(screen.queryByRole('link', { name: /^(previous|next):/ })).toBeNull()
+    cleanup()
+    // profile → across projects: asks for all of them, and a neighbour from another project names it
+    localStorage.setItem('specdrop:nav-all', 'on')
+    url = '/api/tasks/t1?nav=all'
+    payload.nav = { prev: { id: 't0', title: 'Newer', project: 'Beta' }, next: { id: 't2', title: 'Same' } }
+    await open()
+    expect(screen.getByRole('link', { name: 'previous: Newer (Beta)' }).getAttribute('title')).toBe('previous draft or in-progress: Newer (Beta)')
+    expect(screen.getByRole('link', { name: 'next: Same' }).getAttribute('title')).toBe('next draft or in-progress: Same')
+    localStorage.clear()
+  })
+
+  it('profile → maximize output: the first run starting while you look switches to wide output columns, once', async () => {
+    const start = async (from: string, runs: number, on = true) => {
+      cleanup()
+      localStorage.clear()
+      if (on) localStorage.setItem('specdrop:maximize', 'on')
+      payload.task = { ...task, status: from }
+      payload.runs = []
+      const r = await open()
+      payload.task = { ...task, status: 'in_progress' }
+      payload.runs = Array.from({ length: runs }, (_, i) => ({ id: `r${i}`, status: 'in_progress', summary: '', created_at: when, finished_at: null, items: [] }))
+      await tick(5000)
+      return r.container.querySelector<HTMLElement>('.task-cols')?.style.gridTemplateColumns ?? null
+    }
+    expect(await start('draft', 1)).toBe('minmax(0, 20fr) 40px minmax(0, 80fr)')
+    expect(localStorage.getItem('specdrop:cols:t1')).toBe('20')
+    expect(await start('ready', 1)).not.toBeNull()
+    expect(await start('draft', 1, false)).toBeNull() // off by default
+    expect(await start('failed', 2)).toBeNull() // a rerun leaves your layout alone
+    expect(await start('in_progress', 1)).toBeNull() // already started when opened
+    localStorage.clear()
   })
 
   it('share link in the ⋯ menu, prompt by the status, plain empty output', async () => {
@@ -1050,6 +1081,13 @@ describe('run clock, copy md, duplicate, .md, c', () => {
     const bar = screen.getByRole('progressbar', { name: 'progress' })
     expect(bar.closest('.run > header')).not.toBeNull()
     expect([bar.textContent, bar.getAttribute('aria-valuenow'), bar.title]).toEqual(['45%', '45', '45 % · tests pass'])
+    const comment = (id: number) => ({ id, kind: 'comment', data: { text: 'more' }, created_at: when })
+    payload.runs = [run({ items: [comment(1), log(2, '45% · tests pass'), comment(3), comment(4)] })] // 5 less per comment since
+    await tick(5000)
+    expect(screen.getByRole('progressbar').textContent).toBe('35%')
+    payload.runs = [run({ items: [log(1, '10% · start'), ...[2, 3, 4].map(comment)] })]
+    await tick(5000)
+    expect(screen.getByRole('progressbar').textContent).toBe('0%')
     payload.runs = [run({ items: [log(1, '140% · over')] })]
     await tick(5000)
     expect(screen.getByRole('progressbar').textContent).toBe('100%')
@@ -1104,6 +1142,7 @@ describe('run clock, copy md, duplicate, .md, c', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
     screen.getByText('download .md')
     expect(screen.queryByText('duplicate')).toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' }) // an open menu takes letters for its items
     await act(async () => { fireEvent.keyDown(document.body, { key: 'c' }) })
     expect(writeText).not.toHaveBeenCalled()
     r.unmount()

@@ -528,9 +528,11 @@ for (const [route, note] of [['templates', 0], ['notes', 1]] as const) {
     return c.json(db.prepare(`select id, title, status, snippet, created_at, updated_at from tasks
       where template = 1 and note = ? and user_id = ? and title like ? order by ${note ? 'updated_at' : 'created_at'} desc`).all(note, me(c).id, q))
   })
-  app.post(`/api/${route}`, auth, (c) => {
+  app.post(`/api/${route}`, auth, async (c) => {
     const id = randomUUID()
-    db.prepare('insert into tasks (id, user_id, template, note, created_at, updated_at) values (?, ?, 1, ?, ?, ?)').run(id, me(c).id, note, now(), now())
+    const { title } = await c.req.json<{ title?: unknown }>().catch(() => ({ title: '' })) // ⌘K: the query becomes a new note's title
+    db.prepare('insert into tasks (id, user_id, title, template, note, created_at, updated_at) values (?, ?, ?, 1, ?, ?, ?)')
+      .run(id, me(c).id, typeof title === 'string' ? title.trim().slice(0, 200) : '', note, now(), now())
     return c.json({ id })
   })
 }
@@ -561,12 +563,15 @@ app.get('/api/search', auth, (c) => {
 })
 
 // header quick access: every task an agent is working on right now; waiting = a run asks you something; progress = the
-// agent's latest estimate in a live run (log lines starting "40% · …"), null without one.
+// agent's latest estimate in a live run (log lines starting "40% · …"), null without one, 5 less for each comment of
+// yours since (more work for the agent), never below 0.
 // Tasks whose runs all went stale drop out (the task page offers to mark them failed).
 const PERCENT = /^\s*(\d{1,3})\s*%/
 app.get('/api/active', auth, (c) => c.json((db.prepare(`select t.id, t.title,
     exists(select 1 from runs r where r.task_id = t.id and r.status = 'waiting') as waiting,
-    (select json_group_array(text) from (select json_extract(i.data, '$.text') as text from items i join runs r on r.id = i.run_id
+    (select json_group_array(json_array(text, comments)) from (select json_extract(i.data, '$.text') as text,
+        (select count(*) from items c where c.run_id = i.run_id and c.kind = 'comment' and c.id > i.id) as comments
+      from items i join runs r on r.id = i.run_id
       where r.task_id = t.id and r.status in ('in_progress', 'waiting') and i.kind = 'log' and ltrim(json_extract(i.data, '$.text')) glob '[0-9]*%*'
       order by i.id desc limit 5)) as logs
   from tasks t
@@ -574,8 +579,8 @@ app.get('/api/active', auth, (c) => c.json((db.prepare(`select t.id, t.title,
     not exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting'))
     or exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting') and not ${STALE_SQL}))
   order by t.updated_at desc limit 20`).all(me(c).id, staleCutoff()) as { logs: string }[]).map(({ logs, ...t }) => {
-    const m = (JSON.parse(logs) as unknown[]).map((l) => String(l).match(PERCENT)).find(Boolean)
-    return { ...t, progress: m ? Math.min(100, Number(m[1])) : null }
+    const log = (JSON.parse(logs) as [unknown, number][]).map(([l, comments]) => ({ m: String(l).match(PERCENT), comments })).find((l) => l.m)
+    return { ...t, progress: log ? Math.max(0, Math.min(100, Number(log.m![1])) - 5 * log.comments) : null }
   })))
 
 // ---------- task edits (owner) ----------
@@ -653,11 +658,16 @@ const childTasks = (id: string) =>
   db.prepare('select id, title, status from tasks where parent_id = ? order by created_at').all(id) as { id: string; title: string; status: string }[]
 
 // ← / → in the owner's task header: the project's drafts and in-progress tasks and brainstorms, in the project page's
-// order, wrapping around; this task counts for its place whatever its status, except done or archived: those get none
-function neighbours(id: string, projectId: string, status: string) {
+// order, wrapping around; this task counts for its place whatever its status, except done or archived: those get none.
+// all (?nav=all, a profile setting): the owner's other projects too (not archived ones), in the projects page's order;
+// a neighbour from another project carries that project's title
+function neighbours(id: string, projectId: string, status: string, user: string, all: boolean) {
   if (['done', 'archived'].includes(status)) return null
-  const ts = db.prepare(`select id, title from tasks where project_id = ? and (status in ('draft', 'in_progress') or id = ?)
-    order by created_at desc, rowid desc`).all(projectId, id) as { id: string; title: string }[]
+  const ts = (db.prepare(`select t.id, t.title, p.id as pid, p.title as project from tasks t join projects p on p.id = t.project_id
+    where ${all ? '(p.id = $project or p.user_id = $user and p.archived = 0)' : 'p.id = $project'} and (t.status in ('draft', 'in_progress') or t.id = $id)
+    order by ${all ? 'p.updated_at desc, p.rowid desc, ' : ''}t.created_at desc, t.rowid desc`)
+    .all(all ? { project: projectId, user, id } : { project: projectId, id }) as { id: string; title: string; pid: string; project: string }[])
+    .map(({ pid, project, ...t }) => (pid === projectId ? t : { ...t, project }))
   const i = ts.findIndex((t) => t.id === id), n = ts.length
   return n < 2 ? null : { prev: ts[(i - 1 + n) % n], next: ts[(i + 1) % n] }
 }
@@ -669,7 +679,7 @@ app.get('/api/tasks/:id', async (c) => {
   // other tasks' ids are write keys: the created tasks and the neighbours go to the owner only
   const { user_id, project_id, parent_id, ...pub } = t
   return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [],
-    nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status) : null,
+    nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status, t.user_id!, c.req.query('nav') === 'all') : null,
     // labels are the owner's way to sort their tasks: not for the task link or a share
     labels: owner && t.project_id ? taskLabels(t.id) : [], project_labels: owner && t.project_id ? projectLabels(t.project_id) : [] })
 })

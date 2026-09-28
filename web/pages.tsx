@@ -5,8 +5,8 @@ import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import {
   ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, Popover, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
-  TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getNotify, getQuick, getSound, getTheme, getWidth, getFontSize, notifyWorks, setDebug, setNotify, setQuick, setSound, setTheme,
-  setWidth, setFontSize, useAutosave,
+  TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getMaximize, getNavAll, getNotify, getQuick, getQuickFill, getSound, getTheme, getWidth, getFontSize, notifyWorks, setDebug, setMaximize, setNavAll, setNotify, setQuick, setQuickFill, setSound, setTheme,
+  setWidth, setFontSize, useAutosave, useTitle,
 } from './ui.tsx'
 import type { FontSize, Theme, Width } from './ui.tsx'
 
@@ -84,7 +84,7 @@ export function Projects({ archived = false }: { archived?: boolean }) {
   const toggle = async (r: Row) => { await archive(r.id, !archived); setRows((rs) => rs!.map((x) => (x.id === r.id ? { ...x, archived: archived ? 0 : 1 } : x))) }
   const [askArchive, archiveDialog] = useConfirmRow('archive', 'project', PROJECT_ARCHIVE, toggle)
   return (
-    <Shell crumbs={archived ? [{ label: 'archived projects' }] : []}>
+    <Shell crumbs={archived ? [{ label: 'archived projects' }] : []} title={archived ? undefined : 'projects'}>
       <header className="task-head">
         <h1>{archived ? 'archived projects' : 'projects'}</h1>
         {archived ? <a className="btn" href="/">← projects</a> : <>
@@ -295,7 +295,7 @@ export function ProjectPage({ id }: { id: string }) {
               <button disabled={busy} onClick={() => duplicate(r)} title="A new draft with this spec and its files, without the runs">duplicate</button>
               {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
               <button onClick={() => (r.status === 'archived' ? setStatus(r, 'draft') : askArchive(r))}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
-              <button onClick={() => askDelete(r)}>delete</button>
+              <button data-key="d" onClick={() => askDelete(r)}>delete</button>
             </Popover>
           </>} />
       )}
@@ -497,7 +497,7 @@ export function Docs() {
         <li><b>duplicate</b> a task (the <b>⋯</b> menu on its page or its row) for a new draft with the same spec and files, without the runs. <b>download .md</b> in the task's <b>⋯</b> menu saves the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
       <p className="hint"><b>copy share link</b> in a task's <b>⋯</b> menu copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
-        <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header), the chime, desktop notifications and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs) and lists your last 3 visited tasks first.
+        <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header, shaded by the agent’s progress), the chime, desktop notifications, <b>maximize output when a task starts</b>, ← / → across all projects and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs), lists your last 3 visited tasks first and ends with <b>new note</b> and <b>notes</b>.
         Keys: <kbd>n</kbd> new task, <kbd>c</kbd> copy the prompt, <kbd>j</kbd> / <kbd>k</kbd> move through a list, <kbd>⌘⇧D</kbd> starts / stops dictation (also while typing), <kbd>?</kbd> lists them.</p>
       {!me && <p><a className="btn primary" href="/login">log in →</a></p>}
     </Shell>
@@ -512,6 +512,9 @@ export function ProfilePage() {
   const [fontSize, pickFontSize] = useState(getFontSize)
   const [dateFormat, pickDateFormat] = useState(getDateFormat)
   const [quick, pickQuick] = useState(getQuick)
+  const [quickFill, pickQuickFill] = useState(getQuickFill)
+  const [maximize, pickMaximize] = useState(getMaximize)
+  const [navAll, pickNavAll] = useState(getNavAll)
   const [sound, pickSound] = useState(getSound)
   const [debug, pickDebug] = useState(getDebug)
   const [notifyOn, pickNotify] = useState(getNotify)
@@ -557,6 +560,15 @@ export function ProfilePage() {
         </label>
         <label className="pref">quick access bar (in-progress tasks in the header)
           <input type="checkbox" checked={quick} onChange={(e) => { setQuick(e.target.checked); pickQuick(e.target.checked) }} />
+        </label>
+        {quick && <label className="pref">progress fill in the quick access bar (the agent’s % shades its task)
+          <input type="checkbox" checked={quickFill} onChange={(e) => { setQuickFill(e.target.checked); pickQuickFill(e.target.checked) }} />
+        </label>}
+        <label className="pref">maximize output view when a task starts (columns, narrow input; once, as it goes from draft to in progress)
+          <input type="checkbox" checked={maximize} onChange={(e) => { setMaximize(e.target.checked); pickMaximize(e.target.checked) }} />
+        </label>
+        <label className="pref">allow ← / → on a task to navigate between tasks across all your projects
+          <input type="checkbox" checked={navAll} onChange={(e) => { setNavAll(e.target.checked); pickNavAll(e.target.checked) }} />
         </label>
         <div className="pref"><label htmlFor="pref-sound">sound when an agent asks you something</label>
           <span className="row-actions">
@@ -804,6 +816,7 @@ export function Login() {
     e.preventDefault()
     try { await api('/api/login', { method: 'POST', body: { email, password } }); location.href = '/' } catch (err) { setError((err as Error).message) }
   }
+  useTitle('log in')
   return (
     <main className="page login">
       <Logo />

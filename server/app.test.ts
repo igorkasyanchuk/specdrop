@@ -298,6 +298,9 @@ test('notes: your own pages, never a template or snippet, closed to task links',
   expect((await j('GET', '/api/templates', { cookie: root })).body.map((t: any) => t.id)).not.toContain(note)
   expect((await j('GET', '/api/notes', { cookie: root })).body.map((t: any) => t.id)).not.toContain(tplId)
   expect((await j('POST', `/api/projects/${project}/tasks`, { cookie: root, body: { template: note } })).status).toBe(404)
+  const named = (await j('POST', '/api/notes', { cookie: root, body: { title: '  from ⌘K ' } })).body.id // the palette's query
+  expect((await j('GET', `/api/tasks/${named}`, { cookie: root })).body.task.title).toBe('from ⌘K')
+  await j('DELETE', `/api/tasks/${named}`, { cookie: root })
   expect((await j('PUT', `/api/tasks/${note}`, { cookie: root, body: { snippet: true } })).body.error).toBe('Only templates can be snippets')
   // the owner's only: not through a task link, nor to another user
   for (const [method, url, cookie] of [['GET', `/api/tasks/${note}`, ''], ['GET', `/api/tasks/${note}`, bob], ['GET', `/api/tasks/${note}/md`, ''],
@@ -1225,6 +1228,18 @@ test('project rows: last run and checklist progress; ←/→ in the task header'
   expect(await nav(a, '')).toBeNull()
   for (const id of [c, d]) await j('PUT', `/api/tasks/${id}`, { cookie: kim, body: { status: 'done' } })
   expect(await nav(a)).toBeNull() // nothing else to go to
+
+  // ?nav=all (profile): the other projects too, in the projects page's order; a neighbour from another one names it
+  const navAll = async (id: string, cookie = kim) => (await j('GET', `/api/tasks/${id}?nav=all`, { cookie })).body.nav
+  const p2 = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'other' } })).body.id
+  const e = (await j('POST', `/api/projects/${p2}/tasks`, { cookie: kim })).body.id
+  expect(await nav(e)).toBeNull()
+  expect((await navAll(e)).next).toEqual({ id: a, title: '', project: 'rows' })
+  expect(await navAll(a)).toMatchObject({ prev: { id: e, project: 'other' } })
+  expect(await navAll(a, root)).toBeNull()
+  await j('PUT', `/api/projects/${p2}`, { cookie: kim, body: { archived: true } }) // archived projects drop out, except your own
+  expect(JSON.stringify(await navAll(a))).not.toContain(e)
+  expect((await navAll(e)).next).toMatchObject({ id: a })
 })
 
 test('duplicate, archive done, the spec as a plain .md, spec text search, share link unfurls', async () => {
@@ -1363,6 +1378,13 @@ test('quick access bar: the agent’s latest % in a live run', async () => {
   await log('3 files changed') // starts with a digit, no %: the one before counts
   await log({ x: 1 })
   expect(await pct()).toBe(45)
+  const comment = () => j('POST', `/api/tasks/${t}/runs/${run}/comments`, { cookie: kim, body: { text: 'one more thing' } })
+  await comment()
+  expect(await pct()).toBe(40) // each comment of yours since: 5 less
+  await log('5% · almost nothing')
+  await comment()
+  await comment()
+  expect(await pct()).toBe(0) // never below 0
   await log('140% · over')
   expect(await pct()).toBe(100)
   await j('PATCH', `/api/tasks/${t}/runs/${run}`, { body: { status: 'done' } })

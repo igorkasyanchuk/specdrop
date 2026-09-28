@@ -6,7 +6,7 @@ import { InputEditor } from './editor.tsx'
 import { DiagramView, DiagramViewer } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 import { api, aiPrompt, copy, duplicateTask, duration, fmtDate, fmtTime, shareLink } from './api.ts'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, Popover, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, useAutosave, useLightbox, useVoice } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, Popover, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, getMaximize, getNavAll, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 import { MindmapItem, Picks } from './mindmap.tsx'
 import type { Pick } from './mindmap.tsx'
@@ -21,7 +21,9 @@ type Task = {
   id: string; title: string; status: string; input: unknown[]; share_id?: string; note?: number; snippet?: number | boolean; brainstorm?: number; makes_tasks?: number | boolean
 }
 type Child = { id: string; title: string; status: string }
-type Nav = { prev: { id: string; title: string }; next: { id: string; title: string } } | null
+type Near = { id: string; title: string; project?: string } // project: another project's title (profile → across projects)
+type Nav = { prev: Near; next: Near } | null
+const elsewhere = (n: Near) => (n.project != null ? ` (${n.project || 'Untitled project'})` : '')
 
 // an agent is on it, finished, or the task is archived: editing the spec needs an explicit unlock (also stops a stale tab overwriting it)
 const LOCKED = ['in_progress', 'done', 'archived']
@@ -34,6 +36,7 @@ const COLS = (id: string) => `specdrop:cols:${id}`
 const ORDER = (projectId: string) => `specdrop:order:${projectId}`
 const clampSplit = (n: number) => Math.round(Math.min(80, Math.max(20, n)))
 const gridColumns = (n: number) => `minmax(0, ${n}fr) 40px minmax(0, ${100 - n}fr)`
+const writeSplit = (id: string, n: number) => { try { localStorage.setItem(COLS(id), String(n)) } catch {} }
 const readSplit = (id: string) => {
   try {
     const n = Number(localStorage.getItem(COLS(id)))
@@ -70,14 +73,22 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   }, [runs])
   const cols = split > 0
   const loaded = useRef(false)
+  const was = useRef<string | null>(null) // the status the last poll saw
   const { save, state } = useAutosave(`/api/tasks/${id}`)
   const [inputPics, inputLightbox] = useLightbox('[data-content-type="image"] img')
   const [outputPics, outputLightbox] = useLightbox('.out-image img')
 
   useEffect(() => {
     let alive = true
-    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project; children?: Child[]; nav?: Nav; labels?: string[]; project_labels?: string[] }>(share ? `/api/share/${id}` : `/api/tasks/${id}`).then((d) => {
+    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project; children?: Child[]; nav?: Nav; labels?: string[]; project_labels?: string[] }>(share ? `/api/share/${id}` : `/api/tasks/${id}${getNavAll() ? '?nav=all' : ''}`).then((d) => {
       if (!alive) return
+      // profile → maximize output: the first run starting while you look (draft / ready → in progress) makes the output wide, once
+      // ponytail: seen by polling an open page only; a task that starts while no tab shows it keeps its layout
+      if (d.owner && !template && getMaximize() && (was.current === 'draft' || was.current === 'ready') && d.task.status === 'in_progress' && d.runs.length === 1) {
+        setSplit(clampSplit(0))
+        writeSplit(id, clampSplit(0))
+      }
+      was.current = d.task.status
       // labels change on this page: a later poll (maybe sent before a change landed) must not put an older list back
       if (!loaded.current) setLabels(Array.isArray(d.labels) ? d.labels : [])
       loaded.current = true
@@ -118,7 +129,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const editable = owner && (!lockable || unlocked)
   const saveSplit = (n: number) => {
     setSplit(n)
-    try { localStorage.setItem(COLS(id), String(n)) } catch {}
+    writeSplit(id, n)
   }
   const sideBySide = cols && !template
   const brainstorm = !!task.brainstorm && !template
@@ -135,7 +146,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
     ? [{ label: `${noun}s`, href: `/${noun}s` }, { label: title }]
     : project ? [{ label: project.title || 'Untitled project', href: `/p/${project.id}${brainstorm ? '#brainstorms' : ''}` }, { label: title }] : []
   return (
-    <Shell crumbs={crumbs} keys={owner && !template && !share ? { c: () => copy(aiPrompt(id)) } : undefined} actions={<>
+    <Shell crumbs={crumbs} title={crumbs.length ? undefined : title} keys={owner && !template && !share ? { c: () => copy(aiPrompt(id)) } : undefined} actions={<>
       {owner && <SaveState state={state} />}
       {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} aria-label="columns" onClick={() => saveSplit(-split || 50)}
         title={cols ? 'Columns: input above output' : 'Columns: input and output side by side (this task)'}><ColumnsIcon /></button>}
@@ -166,8 +177,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
         {/* the server sends none for a done or archived task; this hides them as soon as the owner picks that status */}
         {nav && !['done', 'archived'].includes(task.status) && <span className="task-nav">
           {(['prev', 'next'] as const).map((k) => (
-            <a key={k} className="btn" href={`/t/${nav[k].id}`} aria-label={`${k === 'prev' ? 'previous' : 'next'}: ${nav[k].title || 'Untitled'}`}
-              title={`${k === 'prev' ? 'previous' : 'next'} draft or in-progress: ${nav[k].title || 'Untitled'}`}>{k === 'prev' ? '←' : '→'}</a>
+            <a key={k} className="btn" href={`/t/${nav[k].id}`} aria-label={`${k === 'prev' ? 'previous' : 'next'}: ${nav[k].title || 'Untitled'}${elsewhere(nav[k])}`}
+              title={`${k === 'prev' ? 'previous' : 'next'} draft or in-progress: ${nav[k].title || 'Untitled'}${elsewhere(nav[k])}`}>{k === 'prev' ? '←' : '→'}</a>
           ))}
         </span>}
         {!template && (owner
@@ -415,12 +426,14 @@ function RunView({ run, taskId, shareId, owner, rework = false, newest = false, 
   )
 }
 
-// the agent's latest estimate for a live run, on the right of its header: its log lines start with one ("40% · …")
+// the agent's latest estimate for a live run, on the right of its header: its log lines start with one ("40% · …");
+// each comment of yours since takes 5 off (more work for the agent), down to 0, like the quick access bar
 function Progress({ run }: { run: Run }) {
   const line = run.items.findLast((it) => it.kind === 'log' && /^\s*\d{1,3}\s*%/.test(str(it.data?.text)))
   if (!line) return null
   const text = str(line.data.text)
-  const pct = Math.min(100, parseInt(text))
+  const comments = run.items.filter((it) => it.kind === 'comment' && it.id > line.id).length
+  const pct = Math.max(0, Math.min(100, parseInt(text)) - 5 * comments)
   return (
     <span className="progress" role="progressbar" aria-label="progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} title={text}>
       <span className="progress-bar"><span style={{ width: `${pct}%` }} /></span>{pct}%

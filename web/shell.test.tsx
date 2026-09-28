@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MeContext, SearchPalette, Shell, recentTasks, visitTask } from './shell.tsx'
+import { Popover } from './ui.tsx'
 import type { Me } from './shell.tsx'
 
 const res = (data: unknown, status = 200) => ({ ok: status < 400, status, statusText: 'x', json: async () => data })
@@ -33,6 +34,19 @@ describe('Shell', () => {
     expect(screen.getByText('task').getAttribute('aria-current')).toBe('page')
     screen.getByText('act')
     screen.getByText('body')
+    expect(document.title).toBe('task · proj · specdrop') // the tab says which page it is
+  })
+
+  it('tab title: an explicit one, none, and signed out', async () => {
+    shell(me, { title: 'projects' })
+    await act(async () => {})
+    expect(document.title).toBe('projects · specdrop')
+    cleanup()
+    shell(null, { crumbs: [{ label: 'docs' }] })
+    expect(document.title).toBe('docs · specdrop')
+    cleanup()
+    shell(null)
+    expect(document.title).toBe('specdrop')
   })
 
   it('anonymous: no search, no account, logo not a link', () => {
@@ -63,6 +77,7 @@ describe('Shell', () => {
     render(<MeContext.Provider value={me}><Shell keys={{ n }}>
       <ul className="task-list"><li><a className="task-title" href="/t/a">A</a><button>copy A</button></li><li><a className="task-title" href="/t/b">B</a></li></ul>
       <input aria-label="field" />
+      <Popover label="⋯" title="More"><button>zap</button></Popover>
     </Shell></MeContext.Provider>)
     const key = (key: string, target: Element = document.body, extra = {}) => act(async () => { fireEvent.keyDown(target, { key, ...extra }) })
     const at = () => document.activeElement!.textContent
@@ -76,6 +91,10 @@ describe('Shell', () => {
     await key('n', document.body, { repeat: true })
     await key('x')
     expect(n).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'More' })) // an open menu keeps its letters
+    await key('n')
+    expect(n).toHaveBeenCalledTimes(1)
+    await key('Escape')
     await key('?')
     const dlg = screen.getByRole('dialog', { name: 'Keyboard shortcuts' })
     expect(dlg.textContent).toContain('copy prompt for ai')
@@ -160,12 +179,17 @@ describe('Shell', () => {
     expect(asks.querySelector('.status-waiting')).not.toBeNull()
     expect(asks.textContent).toContain('asks you') // not by color alone
     expect(bar.querySelectorAll('a')).toHaveLength(2)
-    // the agent's estimate fills the pill and shows as text; none without one
-    const deploy = screen.getByText('Deploy').closest('a')!
-    expect([deploy.style.getPropertyValue('--pct'), deploy.querySelector('.quick-pct')!.textContent, deploy.title]).toEqual(['40%', '40%', 'Deploy · 40% done'])
-    expect(asks.querySelector('.quick-pct')).toBeNull()
+    // the agent's estimate fills the pill (the number only in the tooltip); none without one
+    let deploy = screen.getByText('Deploy').closest('a')!
+    expect([deploy.style.getPropertyValue('--pct'), deploy.className, deploy.textContent, deploy.title]).toEqual(['40%', 'pct', 'Deploy', 'Deploy · 40% done'])
     expect(asks.getAttribute('style')).toBeNull()
     unmount()
+    localStorage.setItem('specdrop:quick-fill', 'off') // profile: no fill, the tooltip keeps it
+    const again = shell()
+    await act(async () => {})
+    deploy = screen.getByText('Deploy').closest('a')!
+    expect([deploy.getAttribute('style'), deploy.className, deploy.title]).toEqual([null, '', 'Deploy · 40% done'])
+    again.unmount()
     localStorage.setItem('specdrop:quick', 'off')
     shell()
     await act(async () => {})
@@ -290,7 +314,9 @@ describe('SearchPalette', () => {
   it('loads immediately, then debounces queries', async () => {
     const { input } = await open()
     expect(fetch).toHaveBeenCalledWith('/api/search?q=&recent=', expect.anything())
-    expect(screen.getAllByRole('option')).toHaveLength(5)
+    expect(screen.getAllByRole('option')).toHaveLength(7) // 5 hits, then new note and notes
+    expect(screen.getAllByRole('option').slice(5).map((o) => o.querySelector('.hit-title')!.textContent)).toEqual(['new note', 'notes'])
+    expect([...document.querySelectorAll('.hit-state')].map((s) => s.textContent)).toEqual(['in progress', 'done']) // tasks say their status
     screen.getByText('Untitled task')
     screen.getByText('Untitled brainstorm')
     expect(screen.getByLabelText('in progress').className).toBe('status status-in_progress') // status dot: tasks and brainstorms
@@ -323,13 +349,22 @@ describe('SearchPalette', () => {
     localStorage.clear()
   })
 
-  it('keyboard moves and opens hits', async () => {
+  it('keyboard moves and opens hits; Enter waits for the results of what you typed', async () => {
     const { input } = await open()
+    fireEvent.change(input, { target: { value: 'pro' } })
+    fireEvent.keyDown(input, { key: 'Enter' }) // the hits still answer '': nothing opens
+    expect(loc.href).toBe('')
+    fireEvent.change(input, { target: { value: '' } })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const selected = () => screen.getAllByRole('option').findIndex((o) => o.getAttribute('aria-selected') === 'true')
     fireEvent.keyDown(input, { key: 'ArrowUp' })
     expect(selected()).toBe(0)
-    for (let i = 0; i < 5; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
-    expect(selected()).toBe(4)
+    for (let i = 0; i < 9; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(selected()).toBe(6)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(loc.href).toBe('/notes')
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(loc.href).toBe('/notes/n1')
     fireEvent.keyDown(input, { key: 'ArrowUp' })
@@ -345,6 +380,20 @@ describe('SearchPalette', () => {
     fireEvent.keyDown(input, { key: 'x' })
   })
 
+  it('a slow answer to an older query does not replace the current one', async () => {
+    let slow: (v: unknown) => void = () => {}
+    fetch.mockImplementation((url: string) => (url.includes('q=a&') ? new Promise((r) => { slow = r }) : Promise.resolve(res([hits[0]]))))
+    const { input } = await open()
+    fireEvent.change(input, { target: { value: 'a' } })
+    await act(async () => { await vi.advanceTimersByTimeAsync(120) }) // 'a' is on its way
+    fireEvent.change(input, { target: { value: '' } })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    await act(async () => { slow(res(hits)) })
+    expect(document.querySelectorAll('#palette-results li')).toHaveLength(1)
+    fireEvent.keyDown(input, { key: 'Enter' }) // the hits still answer the current query
+    expect(loc.href).toBe('/p/p1')
+  })
+
   it('mouse hover + click opens, backdrop closes', async () => {
     const { onClose, dialog } = await open()
     fireEvent.mouseEnter(screen.getByText('Proj', { selector: '.hit-title' }).parentElement!)
@@ -356,11 +405,22 @@ describe('SearchPalette', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('failed search shows empty; Enter with no hits does nothing', async () => {
-    fetch.mockImplementation(async () => res({ error: 'x' }, 500))
+  it('failed search shows empty; Enter with no hits makes a new note', async () => {
+    fetch.mockImplementation(async (url: string) => (url === '/api/notes' ? res({ id: 'n9' }) : res({ error: 'x' }, 500)))
     const { input } = await open()
     screen.getByText('nothing matches “”')
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(loc.href).toBe('')
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalledWith('/api/notes', expect.objectContaining({ method: 'POST', body: '{"title":""}' }))
+    expect(loc.href).toBe('/notes/n9')
+    cleanup()
+    await open()
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: ' buy milk ' } }) // the query titles the new note
+    await act(async () => { await vi.advanceTimersByTimeAsync(120) })
+    screen.getByText('new note “buy milk”')
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' }) // a second one while the first is on its way: no second note
+    expect(fetch).toHaveBeenLastCalledWith('/api/notes', expect.objectContaining({ body: '{"title":"buy milk"}' }))
+    expect(fetch.mock.calls.filter(([u]) => u === '/api/notes')).toHaveLength(2)
   })
 })

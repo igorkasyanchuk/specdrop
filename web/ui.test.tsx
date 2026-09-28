@@ -101,6 +101,7 @@ describe('ErrorPage', () => {
     vi.stubGlobal('history', { length: 2, back })
     render(<ErrorPage code={404} />)
     screen.getByText('404')
+    expect(document.title).toBe('404 · specdrop')
     screen.getByText(/no such page/)
     fireEvent.click(screen.getByText('go back'))
     expect(back).toHaveBeenCalled()
@@ -215,10 +216,30 @@ describe('Popover', () => {
   it('closes on Esc only', () => {
     setup()
     fireEvent.click(toggle())
-    fireEvent.keyDown(window, { key: 'a' })
+    fireEvent.keyDown(window, { key: 'z' })
     screen.getByRole('menu')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('letters: each item shows one and a press clicks it; data-key goes first, fields and modifiers are left alone', () => {
+    const del = vi.fn(), dup = vi.fn(), arc = vi.fn()
+    render(<Popover label="L" title="menu"><p>note</p><button onClick={dup}>duplicate</button><button onClick={arc}>archive</button>
+      <button data-key="d" onClick={del}>delete</button><a href="#x">?!</a><input aria-label="field" /></Popover>)
+    fireEvent.click(toggle())
+    expect(['duplicate', 'archive', 'delete', '?!'].map((t) => screen.getByText(t).dataset.hint)).toEqual(['u', 'a', 'd', undefined])
+    expect(screen.getByText('note').dataset.hint).toBeUndefined()
+    fireEvent.keyDown(screen.getByLabelText('field'), { key: 'd' })
+    fireEvent.keyDown(window, { key: 'd', metaKey: true })
+    fireEvent.keyDown(window, { key: 'x' })
+    expect(del).not.toHaveBeenCalled()
+    screen.getByRole('menu')
+    fireEvent.keyDown(window, { key: 'd' })
+    expect(del).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('menu')).toBeNull() // the click closes it, like a mouse click
+    fireEvent.click(toggle())
+    fireEvent.keyDown(window, { key: 'u' })
+    expect(dup).toHaveBeenCalledTimes(1)
   })
 
   it('reports toggles', () => {

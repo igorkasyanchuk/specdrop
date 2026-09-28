@@ -24,8 +24,13 @@ export function CopyButton({ label, text, primary, title, onCopy }: { label: str
   )
 }
 
+// the browser tab: `page · specdrop` (the Shell adds the agent marks in front)
+export const tabTitle = (page = '', mark = '') => [mark, [page, 'specdrop'].filter(Boolean).join(' · ')].filter(Boolean).join(' ')
+export const useTitle = (page: string) => useEffect(() => { document.title = tabTitle(page) }, [page])
+
 export function ErrorPage({ code, detail }: { code: 404 | 500; detail?: string }) {
   const notFound = code === 404
+  useTitle(String(code))
   return (
     <main className="page error-page">
       <nav className="topbar"><Logo href="/" /></nav>
@@ -152,19 +157,38 @@ export function Popover({ label, title, className = '', onToggle, children }: {
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
     const outside = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    // a letter clicks the item it is shown on (not while typing in a field of the menu)
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setOpen(false); return }
+      const el = e.target as HTMLElement
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !/^[a-z]$/.test(e.key) || el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return
+      const item = pop.current?.querySelector<HTMLElement>(`[data-hint="${e.key}"]`)
+      if (!item) return
+      e.preventDefault()
+      item.click()
+    }
     addEventListener('pointerdown', outside)
-    addEventListener('keydown', esc)
-    return () => { removeEventListener('pointerdown', outside); removeEventListener('keydown', esc) }
+    addEventListener('keydown', key)
+    return () => { removeEventListener('pointerdown', outside); removeEventListener('keydown', key) }
   }, [open])
+  // every item gets a letter, shown on its right: its data-key, else the first free letter of its text
+  useEffect(() => {
+    const items = [...pop.current?.querySelectorAll<HTMLElement>(':scope > :is(a, button, label)') ?? []]
+    const taken = new Set(items.map((el) => el.dataset.key))
+    for (const el of items) {
+      const k = el.dataset.key ?? [...(el.textContent ?? '').toLowerCase()].find((ch) => /[a-z]/.test(ch) && !taken.has(ch))
+      if (k) { taken.add(k); el.dataset.hint = k } else delete el.dataset.hint
+    }
+  })
   return (
     <div className={`menu ${className}`} ref={ref}>
       <button aria-label={title} title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(!open); onToggle?.(!open) }}>{label}</button>
       {/* a copy button keeps it open: its "copied ✓" is the only sign the copy worked */}
-      {open && <div className="menu-pop" role="menu" onClick={(e) => { if ((e.target as Element).closest('a, button:not(.copy)')) setOpen(false) }}>{children}</div>}
+      {open && <div className="menu-pop" role="menu" ref={pop} onClick={(e) => { if ((e.target as Element).closest('a, button:not(.copy)')) setOpen(false) }}>{children}</div>}
     </div>
   )
 }
@@ -346,6 +370,7 @@ export const THEMES = {
   'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark', 'catppuccin-mocha': 'dark', monokai: 'dark',
   'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light', 'one-light': 'light',
   'synthwave-84': 'dark', sakura: 'light', matrix: 'dark', blueprint: 'dark', newsprint: 'light', aurora: 'dark',
+  risograph: 'light', 'deep-sea': 'dark', 'amber-crt': 'dark', dune: 'light',
 } as const
 export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'
@@ -386,18 +411,25 @@ export function setFontSize(f: FontSize) {
   try { localStorage.setItem(FONT, f) } catch {}
   document.documentElement.dataset.font = f
 }
-// Quick access bar in the header (in-progress tasks), per browser; on by default.
-const QUICK = 'specdrop:quick'
-export function getQuick() { try { return localStorage.getItem(QUICK) !== 'off' } catch { return true } }
-export function setQuick(on: boolean) { try { localStorage.setItem(QUICK, on ? 'on' : 'off') } catch {} }
+// an on / off preference of this browser, `def` until it is changed
+const flag = (key: string, def: boolean) => [
+  () => { try { const v = localStorage.getItem(key); return v ? v === 'on' : def } catch { return def } },
+  (on: boolean) => { try { localStorage.setItem(key, on ? 'on' : 'off') } catch {} },
+] as const
+// Quick access bar in the header (in-progress tasks); on by default.
+export const [getQuick, setQuick] = flag('specdrop:quick', true)
+// the agent's progress fills its quick access pill from the left
+export const [getQuickFill, setQuickFill] = flag('specdrop:quick-fill', true)
+// a task that starts while you look at it (draft / ready → in progress) switches to columns with the output wide, once
+export const [getMaximize, setMaximize] = flag('specdrop:maximize', false)
+// ← / → on a task also step into your other projects' drafts and in-progress tasks
+export const [getNavAll, setNavAll] = flag('specdrop:nav-all', false)
 const onTheme = (cb: () => void) => { addEventListener('themechange', cb); return () => removeEventListener('themechange', cb) }
 export const useColorScheme = () => useSyncExternalStore(onTheme, () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'))
 
 // Chime when an agent asks you something (Web Audio, no file to ship), per browser; on by default.
 // Browsers keep audio muted until the page got a click or key press: primeAudio() runs on the first one (main.tsx).
-const SOUND = 'specdrop:sound'
-export function getSound() { try { return localStorage.getItem(SOUND) !== 'off' } catch { return true } }
-export function setSound(on: boolean) { try { localStorage.setItem(SOUND, on ? 'on' : 'off') } catch {} }
+export const [getSound, setSound] = flag('specdrop:sound', true)
 // Desktop notifications (done, failed, asks you), per browser; off by default: the browser has to allow them first.
 // ponytail: `new Notification` only, no service worker (no-SW decision), so desktop browsers while a specdrop tab is open
 const NOTIFY = 'specdrop:notify'
@@ -419,9 +451,7 @@ export function notifyWorks() {
   try { new Notification('notifications are on', { body: 'specdrop tells you when a task finishes or an agent asks you', tag: 'specdrop:on', icon: '/icon-192.png' }); return true } catch { return false }
 }
 // Debug mode, per browser; off by default: a "prompt" button on tasks shows what the agent reads.
-const DEBUG = 'specdrop:debug'
-export function getDebug() { try { return localStorage.getItem(DEBUG) === 'on' } catch { return false } }
-export function setDebug(on: boolean) { try { localStorage.setItem(DEBUG, on ? 'on' : 'off') } catch {} }
+export const [getDebug, setDebug] = flag('specdrop:debug', false)
 let audio: AudioContext | undefined
 export function primeAudio() {
   try { audio ??= new AudioContext(); void audio.resume() } catch {}
