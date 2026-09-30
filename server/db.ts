@@ -75,6 +75,10 @@ for (const col of ['website', 'github', 'link'])
   if (!projectCols.includes(col)) db.exec(`alter table projects add column ${col} text not null default ''`)
 // auto_archive: days after which a done task of the project is archived (autoArchive()); 0 = never
 if (!projectCols.includes('auto_archive')) db.exec('alter table projects add column auto_archive integer not null default 0')
+// icon: the project's picture on the projects page, an upload (/files/<project id>/…) or ''
+if (!projectCols.includes('icon')) db.exec(`alter table projects add column icon text not null default ''`)
+// share_id: the project's public page (/pub/:id: its notes and brainstorms, read-only); null while it has none
+if (!projectCols.includes('share_id')) db.exec('alter table projects add column share_id text')
 // last_activity_at: bumped by every item and PATCH, so a run nobody reports to shows as stale
 const runCols = (db.prepare('pragma table_info(runs)').all() as { name: string }[]).map((c) => c.name)
 if (!runCols.includes('last_activity_at')) {
@@ -92,7 +96,14 @@ db.exec(`create index if not exists tasks_project on tasks(project_id); create i
   create index if not exists tasks_parent on tasks(parent_id);
   create index if not exists tasks_note_project on tasks(note_project_id);
   create unique index if not exists tasks_share on tasks(share_id);
-  update tasks set share_id = lower(hex(randomblob(16))) where share_id is null and template = 0`)
+  create unique index if not exists projects_share on projects(share_id);
+  update tasks set share_id = lower(hex(randomblob(16))) where share_id is null and (template = 0 or note = 1)`)
+
+// a project's files tab: uploads in DATA_DIR/uploads/<project id>/, like a task's
+db.exec(`create table if not exists project_files (
+  id text primary key, project_id text not null references projects(id) on delete cascade, name text not null,
+  url text not null, size integer not null, mime text not null default '', created_at text not null, updated_at text not null);
+  create index if not exists project_files_project on project_files(project_id)`)
 
 // labels: per project, made on first use from a task page; deleting one (project settings) takes it off its tasks
 db.exec(`create table if not exists labels (
@@ -209,8 +220,8 @@ export const autoArchive = () => db.prepare(`update tasks set status = 'archived
 export const removeUploads = (taskIds: string[]) =>
   taskIds.forEach((id) => fs.rmSync(path.join(UPLOADS, path.basename(id)), { recursive: true, force: true }))
 
-// Boot: upload dirs whose task is gone (deleted before deletes removed files, or a crash in between).
-// Dirs are listed before tasks: rows are inserted before their dirs, so a task created meanwhile (deploy overlap) is known.
+// Boot: upload dirs whose task or project is gone (deleted before deletes removed files, or a crash in between).
+// Dirs are listed before rows: rows are inserted before their dirs, so one created meanwhile (deploy overlap) is known.
 const dirs = fs.readdirSync(UPLOADS)
-const known = new Set((db.prepare('select id from tasks').all() as { id: string }[]).map((t) => t.id))
+const known = new Set((db.prepare('select id from tasks union all select id from projects').all() as { id: string }[]).map((t) => t.id))
 removeUploads(dirs.filter((d) => !known.has(d)))

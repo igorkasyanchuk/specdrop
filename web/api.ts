@@ -9,10 +9,12 @@ export async function api<T = any>(url: string, opts: { method?: string; body?: 
   return data
 }
 
-export async function upload(taskId: string, file: File): Promise<{ url: string; name: string; size: number }> {
+export const upload = (taskId: string, file: File) => uploadTo<{ url: string; name: string; size: number }>(`/api/tasks/${taskId}/files`, file)
+// a multipart {file} POST: a task's upload, a project's icon or files tab
+export async function uploadTo<T>(url: string, file: File): Promise<T> {
   const form = new FormData()
   form.append('file', file)
-  const r = await fetch(`/api/tasks/${taskId}/files`, { method: 'POST', body: form })
+  const r = await fetch(url, { method: 'POST', body: form })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.error ?? r.statusText)
   return data

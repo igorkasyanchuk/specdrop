@@ -48,6 +48,9 @@ const token = (await j('POST', '/api/tokens', { cookie: alice, body: { name: 'al
 const child = (await j('POST', `/api/tasks/${T}/tasks`, { body: { title: 'Secret child', text: 'x' } })).body.id
 await j('PUT', `/api/tasks/${T}`, { cookie: alice, body: { labels: ['secret label'] } })
 const L = (await j('GET', `/api/projects/${P}`, { cookie: alice })).body.labels[0].id
+const upload = new FormData()
+upload.append('file', new File(['secret file'], 'secret.txt', { type: 'text/plain' }))
+const F = await (await app.request(`/api/projects/${P}/files`, { method: 'POST', headers: { cookie: alice }, body: upload })).json() as { id: string; url: string }
 // mallory's own things, to aim alice's ids through
 const MP = (await j('POST', '/api/projects', { cookie: mallory, body: { title: 'Mine' } })).body.id
 const MT = (await j('POST', `/api/projects/${MP}/tasks`, { cookie: mallory, body: { title: 'Mine too' } })).body.id
@@ -62,6 +65,9 @@ const OWNER_ROUTES: [string, string, unknown?][] = [
   ['GET', `/api/projects/${P}`], ['PUT', `/api/projects/${P}`, { title: 'pwned', archived: true }], ['DELETE', `/api/projects/${P}`],
   ['GET', `/api/projects/${P}/stats`], ['POST', `/api/projects/${P}/tasks`, { title: 'planted' }], ['DELETE', `/api/projects/${P}/labels/${L}`],
   ['DELETE', `/api/projects/${MP}/labels/${L}`],
+  ['PUT', `/api/projects/${P}`, { public: true }], ['POST', `/api/projects/${P}/icon`, { from: 'website' }], ['DELETE', `/api/projects/${P}/icon`],
+  ['POST', `/api/projects/${P}/files`, {}], ['PUT', `/api/projects/${P}/files/${F.id}`, { name: 'pwned' }], ['DELETE', `/api/projects/${P}/files/${F.id}`],
+  ['PUT', `/api/projects/${MP}/files/${F.id}`, { name: 'pwned' }], ['DELETE', `/api/projects/${MP}/files/${F.id}`],
   ['PUT', `/api/tasks/${T}`, { labels: ['planted'] }],
   ['POST', `/api/projects/${P}/tasks`, { template: TPL }], ['POST', `/api/projects/${MP}/tasks`, { template: TPL }],
   ['PUT', `/api/tasks/${T}`, { title: 'pwned', status: 'done', input: [] }], ['DELETE', `/api/tasks/${T}`],
@@ -177,11 +183,27 @@ test('a share link shows the spec and output, never an id that writes', async ()
     expect((await j(method, url, { body })).status, `${method} ${url}`).toBe(404)
 })
 
+test('a public project page and a note’s share link carry share ids and titles, never an id that writes or owns', async () => {
+  const sid = (await j('PUT', `/api/projects/${P}`, { cookie: alice, body: { public: true } })).body.share_id
+  const pub = await j('GET', `/api/pub/${sid}`)
+  expect(pub.body.notes.map((n: { title: string }) => n.title)).toEqual(['Secret project note'])
+  for (const [n, s] of Object.entries({ T, aliceId, P, PNOTE, NOTE, child, token: token.id, email: 'alice@x.dev' })) expect(pub.text, n).not.toContain(s)
+  const note = await j('GET', `/s/${pub.body.notes[0].id}`.replace('/s/', '/api/share/'))
+  expect(note.body.task.title).toBe('Secret project note')
+  for (const [n, s] of Object.entries({ aliceId, P, PNOTE })) expect(note.text, n).not.toContain(s)
+  // the share id opens nothing that writes, and alice's own notes page never lists it
+  expect((await j('PUT', `/api/tasks/${pub.body.notes[0].id}`, { cookie: mallory, body: { title: 'pwned' } })).status).toBe(404)
+  await j('PUT', `/api/projects/${P}`, { cookie: alice, body: { public: false } })
+  expect((await j('GET', `/api/pub/${sid}`)).status).toBe(404)
+})
+
 test('after all that, alice\'s data is as she left it', async () => {
   const p = (await j('GET', `/api/projects/${P}`, { cookie: alice })).body
   expect(p.project).toMatchObject({ title: 'Secret project', archived: 0, agent_context: 'secret context' })
   expect(p.tasks.map((t: { title: string }) => t.title).sort()).toEqual(['Secret child', 'Secret task'])
   expect(p.notes.map((n: { title: string }) => n.title)).toEqual(['Secret project note'])
+  expect(p.files.map((f: { id: string; name: string }) => [f.id, f.name])).toEqual([[F.id, 'secret.txt']])
+  expect(p.project).toMatchObject({ icon: '', share_id: null })
   expect((await j('GET', '/api/openrouter', { cookie: alice })).body).toEqual({ key: '…9876' })
   const t = (await j('GET', `/api/tasks/${T}`, { cookie: alice })).body
   expect(t.task).toMatchObject({ title: 'Secret task', status: 'in_progress' })

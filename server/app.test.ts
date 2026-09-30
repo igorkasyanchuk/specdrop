@@ -14,7 +14,7 @@ fs.mkdirSync(path.join(DATA_DIR, 'assets'))
 fs.writeFileSync(path.join(DATA_DIR, 'assets', 'old-build.css'), 'body{}')
 fs.writeFileSync(path.join(DATA_DIR, 'assets', 'stale.css'), 'body{}')
 fs.utimesSync(path.join(DATA_DIR, 'assets', 'stale.css'), new Date(0), new Date(0))
-const { app } = await import('./app.ts')
+const { app, iconHref } = await import('./app.ts')
 const { autoArchive, db } = await import('./db.ts')
 
 // a failed assertion mid-test must not leave Date frozen for the rest of the story
@@ -339,7 +339,8 @@ test('active: in-progress tasks of the signed-in user', async () => {
   expect((await j('GET', '/api/active')).status).toBe(401)
   expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([])
   await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'in_progress' } })
-  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([{ id: taskId, title: 'Fix login', waiting: 0, progress: null }])
+  expect((await j('GET', '/api/active', { cookie: root })).body).toEqual([{ id: taskId, title: 'Fix login', project: expect.any(String), waiting: 0, progress: null,
+    started: null, activity: null, last: null, question: null }])
   expect((await j('GET', '/api/active', { cookie: bob })).body).toEqual([])
   await j('PUT', `/api/tasks/${taskId}`, { cookie: root, body: { status: 'ready' } })
 })
@@ -641,7 +642,7 @@ test('uploads: missing field, size limit, task quota', async () => {
   expect(big).toEqual({ status: 413, body: { error: 'File larger than 0.001MB' } })
   expect((await j('POST', url, { body: form('a.bin', 900) })).status).toBe(200)
   expect((await j('POST', url, { body: form('b.bin', 900) })).status).toBe(200)
-  expect((await j('POST', url, { body: form('c.bin', 900) })).body.error).toBe('Task storage quota exceeded')
+  expect((await j('POST', url, { body: form('c.bin', 900) })).body.error).toBe('Storage quota exceeded (0.002MB per task or project)')
   expect((await j('POST', '/api/tasks/missing/files', { body: form('a', 1) })).status).toBe(404)
 })
 
@@ -1387,6 +1388,12 @@ test('quick access bar: the agent’s latest % in a live run', async () => {
   expect(await pct()).toBe(0) // never below 0
   await log('140% · over')
   expect(await pct()).toBe(100)
+  // the pill's hover card: project, the live run's times, the agent's latest word, the question it waits on
+  const card = async () => (await j('GET', '/api/active', { cookie: kim })).body.find((x: any) => x.id === t)
+  expect(await card()).toMatchObject({ project: '', started: expect.any(String), activity: expect.any(String), last: '140% · over', question: null, waiting: 0 })
+  const ask = `Postgres or SQLite? ${'x'.repeat(300)}`
+  await j('POST', `/api/tasks/${t}/runs/${run}/items`, { body: { kind: 'question', text: ask } })
+  expect(await card()).toMatchObject({ waiting: 1, question: ask.slice(0, 240), last: ask.slice(0, 240) }) // clipped
   await j('PATCH', `/api/tasks/${t}/runs/${run}`, { body: { status: 'done' } })
   // a new run starts without one
   await j('POST', `/api/tasks/${t}/runs`, { body: {} })
@@ -1466,4 +1473,128 @@ test('project notes: made in a project, listed with it (not under /notes), gone 
   await j('DELETE', `/api/projects/${p}`, { cookie: kim })
   expect(db.prepare('select 1 from tasks where id = ?').get(note)).toBeUndefined()
   expect(fs.existsSync(path.join(DATA_DIR, 'uploads', note))).toBe(false)
+})
+
+test('project icon: uploaded, or fetched from the website (public addresses only); files go with the project', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'Iconic' } })).body.id
+  const icon = (f: FormData | object) => j('POST', `/api/projects/${p}/icon`, { cookie: kim, body: f })
+  expect((await icon(form('notes.txt', 10, 'text/plain'))).status).toBe(400)
+  expect((await icon(new FormData())).status).toBe(400)
+  const first = (await icon(form('logo.png', 10, 'image/png'))).body.icon
+  expect(first).toMatch(new RegExp(`^/files/${p}/[\\w-]+/icon\\.png$`))
+  expect((await call('GET', first)).status).toBe(200)
+  const row = (await j('GET', '/api/projects', { cookie: kim })).body.find((x: { id: string }) => x.id === p)
+  expect(row).toMatchObject({ icon: first, in_progress: 0, waiting: 0 })
+  // a new one replaces it and its file
+  const second = (await icon(form('logo.svg', 10, 'image/svg+xml'))).body.icon
+  expect(second).toMatch(/icon\.svg$/)
+  expect(fs.existsSync(path.join(DATA_DIR, first.slice(1).replace('files', 'uploads')))).toBe(false)
+  // from the website: there must be one, and it must not be a private or local address (the server would fetch it)
+  expect((await icon({ from: 'elsewhere' })).status).toBe(400)
+  expect((await icon({ from: 'website' })).body.error).toMatch(/website first/)
+  for (const site of ['http://127.0.0.1:9/', 'http://localhost:9/', 'http://[::1]:9/', 'http://[::ffff:127.0.0.1]:9/', 'http://10.1.2.3/', 'http://169.254.169.254/']) {
+    await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { website: site } })
+    const r = await icon({ from: 'website' })
+    expect([r.status, r.body.error], site).toEqual([400, 'That website is on a private or local address'])
+  }
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project.icon).toBe(second) // unchanged by the failures
+  expect((await j('DELETE', `/api/projects/${p}/icon`, { cookie: kim })).status).toBe(200)
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project.icon).toBe('')
+  expect(fs.readdirSync(path.join(DATA_DIR, 'uploads', p))).toEqual([])
+  await j('DELETE', `/api/projects/${p}`, { cookie: kim })
+  expect(fs.existsSync(path.join(DATA_DIR, 'uploads', p))).toBe(false)
+})
+
+test('iconHref: the page’s icon link, absolute; none for mask icons or data URLs', () => {
+  const base = new URL('https://site.dev/app/')
+  expect(iconHref('<link rel="stylesheet" href="a.css"><link rel="shortcut icon" href="/fav.png?v=1&amp;x=2">', base)).toBe('https://site.dev/fav.png?v=1&x=2')
+  expect(iconHref(`<LINK HREF='img/i.svg' REL='icon' type="image/svg+xml">`, base)).toBe('https://site.dev/app/img/i.svg')
+  expect(iconHref('<link rel=apple-touch-icon href=//cdn.site.dev/t.png>', base)).toBe('https://cdn.site.dev/t.png')
+  expect(iconHref('<link rel="mask-icon" href="/m.svg"><link rel="icon" href="data:image/png;base64,AAA">', base)).toBeNull()
+  expect(iconHref('<link rel="icon">', base)).toBeNull()
+})
+
+test('project files: upload, list, search, rename, delete; capped like a task', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'Filed' } })).body.id
+  const up = (f: FormData) => j('POST', `/api/projects/${p}/files`, { cookie: kim, body: f })
+  expect((await up(new FormData())).status).toBe(400)
+  const a = (await up(form('brief.pdf', 10, 'application/pdf'))).body
+  expect(a).toMatchObject({ name: 'brief.pdf', size: 10, mime: 'application/pdf', url: expect.stringMatching(new RegExp(`^/files/${p}/`)) })
+  expect(await (await call('GET', a.url)).text()).toBe('x'.repeat(10))
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.files.map((f: { id: string }) => f.id)).toEqual([a.id])
+  expect((await j('GET', `/api/projects/${p}?q=zzz`, { cookie: kim })).body.files).toEqual([])
+  const rename = (id: string, name: unknown) => j('PUT', `/api/projects/${p}/files/${id}`, { cookie: kim, body: { name } })
+  expect((await rename(a.id, '  ')).status).toBe(400)
+  expect((await rename(a.id, 'x'.repeat(201))).status).toBe(400)
+  expect((await rename('nope', 'x')).status).toBe(404)
+  expect((await rename(a.id, ' Brief v2.pdf ')).body).toEqual({ ok: true, name: 'Brief v2.pdf' })
+  expect((await j('GET', `/api/projects/${p}?q=v2`, { cookie: kim })).body.files[0]).toMatchObject({ name: 'Brief v2.pdf', url: a.url })
+  expect((await up(form('big.bin', 2000))).status).toBe(413) // MAX_FILE_MB
+  await up(form('b.bin', 900))
+  await up(form('c.bin', 900))
+  expect((await up(form('d.bin', 900))).body.error).toBe('Storage quota exceeded (0.002MB per task or project)') // MAX_TASK_MB per project dir
+  expect((await j('DELETE', `/api/projects/${p}/files/${a.id}`, { cookie: kim })).status).toBe(200)
+  expect((await call('GET', a.url)).status).toBe(404)
+  expect((await j('DELETE', `/api/projects/${p}/files/${a.id}`, { cookie: kim })).status).toBe(404)
+  await j('DELETE', `/api/projects/${p}`, { cookie: kim })
+  expect(db.prepare('select 1 from project_files where project_id = ?').get(p)).toBeUndefined()
+})
+
+test('public page: a project’s notes and brainstorms by share ids; notes have share links; projects list agents at work', async () => {
+  const p = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'Open', description: 'shown publicly' } })).body.id
+  const note = (await j('POST', '/api/notes', { cookie: kim, body: { title: 'Runbook', project: p } })).body.id
+  const idea = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { brainstorm: true } })).body.id
+  await j('PUT', `/api/tasks/${idea}`, { cookie: kim, body: { title: 'Ideas' } })
+  const shelved = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { brainstorm: true } })).body.id
+  await j('PUT', `/api/tasks/${shelved}`, { cookie: kim, body: { status: 'archived' } })
+  const task = (await j('POST', `/api/projects/${p}/tasks`, { cookie: kim, body: { title: 'Private task' } })).body.id
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { public: 'yes' } })).status).toBe(400)
+  expect((await j('GET', `/api/projects/${p}`, { cookie: kim })).body.project.share_id).toBeNull()
+  const sid = (await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { public: true } })).body.share_id
+  expect(sid).toMatch(/^[0-9a-f]{32}$/)
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { public: true } })).body.share_id).toBe(sid) // on stays on
+  const res = await call('GET', `/api/pub/${sid}`)
+  const text = await res.text(), pub = JSON.parse(text)
+  const noteSid = (await j('GET', `/api/tasks/${note}`, { cookie: kim })).body.task.share_id
+  const ideaSid = (await j('GET', `/api/tasks/${idea}`, { cookie: kim })).body.task.share_id
+  expect(pub).toEqual({ project: { title: 'Open', description: 'shown publicly' }, notes: [{ id: noteSid, title: 'Runbook', updated_at: expect.any(String) }],
+    brainstorms: [{ id: ideaSid, title: 'Ideas', status: 'draft', updated_at: expect.any(String) }] })
+  for (const id of [p, note, idea, shelved, task]) expect(text).not.toContain(id)
+  expect((await call('GET', `/pub/${sid}`, { headers: { accept: 'text/html' } })).status).toBe(200)
+  // a note's share page: read-only, no note or project id; its files through the share id
+  const up = (await (await call('POST', `/api/tasks/${note}/files`, { cookie: kim, body: form('n.png', 10, 'image/png') })).json()) as { url: string }
+  await j('PUT', `/api/tasks/${note}`, { cookie: kim, body: { input: [{ type: 'image', props: { url: up.url }, children: [] }] } })
+  const shared = await (await call('GET', `/api/share/${noteSid}`)).text()
+  expect(JSON.parse(shared).task).toMatchObject({ id: noteSid, title: 'Runbook', note: 1 })
+  for (const id of [note, p]) expect(shared).not.toContain(id)
+  expect((await call('GET', up.url.replace(note, noteSid))).status).toBe(200)
+  const page = await (await call('GET', `/s/${noteSid}`, { headers: { accept: 'text/html' } })).text()
+  expect(page).toContain('content="Runbook"')
+  expect(page).toContain('content="note"')
+  // off: the link stops working; on again: a new one
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { public: false } })).body.share_id).toBeNull()
+  expect((await j('GET', `/api/pub/${sid}`)).status).toBe(404)
+  expect((await call('GET', `/pub/${sid}`, { headers: { accept: 'text/html' } })).status).toBe(404)
+  expect((await j('PUT', `/api/projects/${p}`, { cookie: kim, body: { public: true } })).body.share_id).not.toBe(sid)
+  // the projects list counts what agents are on, and which of them ask you something
+  const r = (await j('POST', `/api/tasks/${task}/runs`, { body: {} })).body.id
+  await j('POST', `/api/tasks/${idea}/runs`, { body: {} })
+  await j('POST', `/api/tasks/${task}/runs/${r}/items`, { body: { kind: 'question', text: 'Which DB?' } })
+  expect((await j('GET', '/api/projects', { cookie: kim })).body.find((x: { id: string }) => x.id === p)).toMatchObject({ in_progress: 2, waiting: 1, tasks: 1 })
+  await j('DELETE', `/api/projects/${p}`, { cookie: kim })
+})
+
+test('←/→ across projects by name when the projects page sorts by name', async () => {
+  await j('POST', '/api/users', { cookie: root, body: { email: 'nav@x.dev', password: 'navpass12' } })
+  const nav = await login('nav@x.dev', 'navpass12')
+  const task = async (project: string) => (await j('POST', `/api/projects/${project}/tasks`, { cookie: nav, body: { title: project } })).body.id
+  const b = (await j('POST', '/api/projects', { cookie: nav, body: { title: 'beta' } })).body.id
+  const a = (await j('POST', '/api/projects', { cookie: nav, body: { title: 'Alpha' } })).body.id
+  const c = (await j('POST', '/api/projects', { cookie: nav, body: { title: 'gamma' } })).body.id
+  const tc = await task(c), ta = await task(a), tb = await task(b)
+  // by last update: Alpha, gamma, beta
+  for (const [id, at] of [[a, '2030-01-03'], [c, '2030-01-02'], [b, '2030-01-01']]) db.prepare('update projects set updated_at = ? where id = ?').run(at, id)
+  const next = async (sort: string) => (await j('GET', `/api/tasks/${ta}?nav=all${sort}`, { cookie: nav })).body.nav.next.id
+  expect(await next('')).toBe(tc)
+  expect(await next('&sort=name')).toBe(tb) // Alpha, beta, gamma
 })

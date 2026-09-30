@@ -6,7 +6,7 @@ import { InputEditor } from './editor.tsx'
 import { DiagramView, DiagramViewer } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 import { api, aiPrompt, copy, duplicateTask, duration, fmtDate, fmtTime, shareLink } from './api.ts'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, Popover, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, getMaximize, getNavAll, useAutosave, useLightbox, useVoice } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, Popover, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, getMaximize, getNavAll, getSortByName, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 import { MindmapItem, Picks } from './mindmap.tsx'
 import type { Pick } from './mindmap.tsx'
@@ -44,7 +44,8 @@ const readSplit = (id: string) => {
   } catch { return 0 }
 }
 
-// template: same editor for /templates/:id and /notes/:id — no status, sharing or output. share: read-only /s/:id view
+// template: same editor for /templates/:id and /notes/:id — no status or output. share: read-only /s/:id view (of a task,
+// brainstorm or note)
 export function TaskPage({ id, template = false, share = false }: { id: string; template?: boolean; share?: boolean }) {
   const [task, setTask] = useState<Task | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
@@ -80,7 +81,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
 
   useEffect(() => {
     let alive = true
-    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project; children?: Child[]; nav?: Nav; labels?: string[]; project_labels?: string[] }>(share ? `/api/share/${id}` : `/api/tasks/${id}${getNavAll() ? '?nav=all' : ''}`).then((d) => {
+    const load = () => api<{ task: Task; runs: Run[]; owner: boolean; project: typeof project; children?: Child[]; nav?: Nav; labels?: string[]; project_labels?: string[] }>(share ? `/api/share/${id}` : `/api/tasks/${id}${getNavAll() ? `?nav=all${getSortByName() ? '&sort=name' : ''}` : ''}`).then((d) => {
       if (!alive) return
       // profile → maximize output: the first run starting while you look (draft / ready → in progress) makes the output wide, once
       // ponytail: seen by polling an open page only; a task that starts while no tab shows it keeps its layout
@@ -124,6 +125,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   if (error) return <ErrorPage code={error.status === 404 ? 404 : 500} detail={error.status === 404 ? 'no such task' : error.message} />
   if (!task) return <Shell><p className="muted">Loading…</p></Shell>
 
+  // a note's share page: no status, output or columns, like its own page
+  const page = template || !!task.note
   const lockable = owner && !template && LOCKED.includes(task.status)
   const unlocked = unlockedFor === task.status
   const editable = owner && (!lockable || unlocked)
@@ -131,10 +134,10 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
     setSplit(n)
     writeSplit(id, n)
   }
-  const sideBySide = cols && !template
+  const sideBySide = cols && !page
   const brainstorm = !!task.brainstorm && !template
   const makesTasks = !!task.makes_tasks && !task.brainstorm
-  const note = template && !!task.note // the row says, whichever URL opened it
+  const note = !!task.note // the row says, whichever URL opened it
   // the owner reworks a brainstorm's output: edit or delete items, pick them (and mind map nodes) for a new task
   const rework = brainstorm && owner && !share
   const noun = note ? 'note' : template ? 'template' : brainstorm ? 'brainstorm' : 'task'
@@ -148,14 +151,15 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   return (
     <Shell crumbs={crumbs} title={crumbs.length ? undefined : title} keys={owner && !template && !share ? { c: () => copy(aiPrompt(id)) } : undefined} actions={<>
       {owner && <SaveState state={state} />}
-      {!template && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} aria-label="columns" onClick={() => saveSplit(-split || 50)}
+      {!page && <button className={`lock cols-toggle${cols ? ' on' : ''}`} aria-pressed={cols} aria-label="columns" onClick={() => saveSplit(-split || 50)}
         title={cols ? 'Columns: input above output' : 'Columns: input and output side by side (this task)'}><ColumnsIcon /></button>}
       {!share && <Popover label="⋯" title="More">
         {lockable && <button onClick={() => setUnlockedFor(unlocked ? null : task.status)}
           title={unlocked ? 'Lock the spec again' : `The spec is locked while the task is ${task.status.replace('_', ' ')}`}>{unlocked ? 'lock spec' : 'unlock spec'}</button>}
         <a href={`/api/tasks/${id}/md?plain=1`} download={mdFile} title="The spec alone, for repo docs or other tools">download .md</a>
         {owner && !template && <button disabled={copying} onClick={duplicate} title="A new draft with this spec and its files, without the runs">duplicate</button>}
-        {!template && task.share_id && <CopyButton label="copy share link" title="A read-only link: people see the spec and output, and can't post to it" text={shareLink(task.share_id)} />}
+        {(!template || note) && task.share_id && <CopyButton label="copy share link" text={shareLink(task.share_id)}
+          title={note ? 'A read-only link: people see the note, and can’t change it' : 'A read-only link: people see the spec and output, and can’t post to it'} />}
         {/* an agent reads it when it starts: past the draft, switching it changes nothing */}
         {owner && !task.brainstorm && !note && (template || task.status === 'draft') && <label className="check" title="The agent splits the spec into draft tasks in this project instead of doing the work">
           <input type="checkbox" checked={makesTasks} onChange={(e) => patch({ makes_tasks: e.target.checked }, 0)} /> creates tasks
@@ -181,7 +185,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
               title={`${k === 'prev' ? 'previous' : 'next'} draft or in-progress: ${nav[k].title || 'Untitled'}${elsewhere(nav[k])}`}>{k === 'prev' ? '←' : '→'}</a>
           ))}
         </span>}
-        {!template && (owner
+        {!page && (owner
           ? <select className="status-select" aria-label="Status" value={task.status}
               onChange={(e) => (e.target.value === 'archived' ? setConfirm('archive') : patch({ status: e.target.value }, 0))}>
               {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
@@ -216,7 +220,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       </section>
 
       {sideBySide && <Splitter value={split} onDone={saveSplit} />}
-      {!template && <section onClick={outputPics}>
+      {!page && <section onClick={outputPics}>
         <p className="eyebrow section-label">output
           {runs.length > 0 && <button className={`order-toggle${newest ? ' on' : ''}`} aria-pressed={newest} aria-label="Newest first"
             title={newest ? 'Newest first in each run: click for oldest first' : 'Oldest first in each run: click for newest first'} onClick={flipOrder}><OrderIcon /></button>}

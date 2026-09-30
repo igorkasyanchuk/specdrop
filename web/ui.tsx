@@ -370,7 +370,7 @@ export const THEMES = {
   'one-dark': 'dark', dracula: 'dark', 'tokyo-night': 'dark', nord: 'dark', 'gruvbox-dark': 'dark', 'catppuccin-mocha': 'dark', monokai: 'dark',
   'solarized-light': 'light', 'github-light': 'light', 'catppuccin-latte': 'light', 'rose-pine-dawn': 'light', 'one-light': 'light',
   'synthwave-84': 'dark', sakura: 'light', matrix: 'dark', blueprint: 'dark', newsprint: 'light', aurora: 'dark',
-  risograph: 'light', 'deep-sea': 'dark', 'amber-crt': 'dark', dune: 'light',
+  risograph: 'light', 'deep-sea': 'dark', 'amber-crt': 'dark', dune: 'light', cyberpunk: 'dark', notebook: 'light',
 } as const
 export type Theme = keyof typeof THEMES
 const THEME = 'specdrop:theme'
@@ -424,6 +424,8 @@ export const [getQuickFill, setQuickFill] = flag('specdrop:quick-fill', true)
 export const [getMaximize, setMaximize] = flag('specdrop:maximize', false)
 // ← / → on a task also step into your other projects' drafts and in-progress tasks
 export const [getNavAll, setNavAll] = flag('specdrop:nav-all', false)
+// the projects page by name (A→Z) instead of the last updated first
+export const [getSortByName, setSortByName] = flag('specdrop:sort-name', false)
 const onTheme = (cb: () => void) => { addEventListener('themechange', cb); return () => removeEventListener('themechange', cb) }
 export const useColorScheme = () => useSyncExternalStore(onTheme, () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'))
 

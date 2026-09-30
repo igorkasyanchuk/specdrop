@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TaskPage } from './task.tsx'
-import { Admin, Docs, Landing, Login, ProfilePage, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
+import { Admin, Docs, Landing, Login, ProfilePage, ProjectPage, ProjectSettings, Projects, PublicProject, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
 import { ErrorBoundary, ErrorPage, applyTheme, primeAudio } from './ui.tsx'
@@ -20,6 +20,8 @@ export function App() {
     if (task) return <TaskPage id={task} /> // public: anyone with the link
     const shared = match(/^\/s\/([\w-]+)$/)
     if (shared) return <TaskPage id={shared} share /> // public, read-only
+    const pub = match(/^\/pub\/([\w-]+)$/)
+    if (pub) return <PublicProject id={pub} /> // public, read-only: a project's notes and brainstorms
     if (p === '/login') return <Login />
     if (p === '/docs') return <Docs /> // public
     if (!me && p === '/') return <Landing />

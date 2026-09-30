@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { Admin, Docs, Login, ProfilePage, ProjectPage, ProjectSettings, Projects, Templates } from './pages.tsx'
+import { Admin, Docs, Login, ProfilePage, ProjectPage, ProjectSettings, Projects, PublicProject, Templates } from './pages.tsx'
 import { MeContext } from './shell.tsx'
 import type { Me } from './shell.tsx'
 
@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => {}) } })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${url}`
-    const body = init?.body ? JSON.parse(init.body as string) : undefined
+    const body = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(init.body as string) : undefined
     calls.push({ key, body })
     let r = routes[key] ?? {}
     if (typeof r === 'function') r = await r(body)
@@ -92,6 +92,31 @@ describe('Projects', () => {
     expect(loc.href).toBe('/p/new/settings') // name it first
   })
 
+  it('icons (or a monogram), agents at work, no dates; sorted by name when picked, remembered', async () => {
+    routes['GET /api/projects'] = [
+      { id: 'p1', title: 'zeta', tasks: 2, in_progress: 2, waiting: 1, icon: '/files/p1/i/icon.png', updated_at: when },
+      { id: 'p2', title: '', tasks: 0, updated_at: when },
+      { id: 'p3', title: 'Alpha', tasks: 1, in_progress: 1, updated_at: when },
+    ]
+    const r = await mount(<Projects />)
+    const names = () => [...r.container.querySelectorAll('.task-list .name')].map((n) => n.textContent)
+    expect(names()).toEqual(['zeta', 'Untitled project', 'Alpha'])
+    expect(r.container.querySelector('img.project-icon')!.getAttribute('src')).toBe('/files/p1/i/icon.png')
+    expect([...r.container.querySelectorAll('.project-icon.blank')].map((m) => m.textContent)).toEqual(['·', 'A'])
+    screen.getByText('2 in progress')
+    screen.getByText('1 asks you')
+    screen.getByText('1 in progress')
+    expect(r.container.querySelector('.when')).toBeNull() // no dates on the projects page
+    fireEvent.change(screen.getByLabelText('Sort projects'), { target: { value: 'name' } })
+    expect(names()).toEqual(['Alpha', 'zeta', 'Untitled project'])
+    expect(localStorage.getItem('specdrop:sort-name')).toBe('on')
+    r.unmount()
+    const again = await mount(<Projects />)
+    expect([...again.container.querySelectorAll('.task-list .name')].map((n) => n.textContent)).toEqual(['Alpha', 'zeta', 'Untitled project'])
+    fireEvent.change(screen.getByLabelText('Sort projects'), { target: { value: 'recent' } })
+    expect(localStorage.getItem('specdrop:sort-name')).toBe('off')
+  })
+
   it('empty state', async () => {
     routes['GET /api/projects'] = []
     await mount(<Projects />)
@@ -135,6 +160,9 @@ describe('ProjectPage', () => {
     fireEvent.click(screen.getByLabelText('Project actions'))
 
     rowMenu()
+    fireEvent.click(screen.getByText('copy link')) // in the row's ⋯ now
+    await tick()
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('http://sd/t/t1')
     fireEvent.click(screen.getByText('delete'))
     screen.getByText('delete “Do it”?')
     await confirmDelete('delete task')
@@ -232,6 +260,71 @@ describe('ProjectPage', () => {
     fireEvent.keyDown(document.body, { key: 'n' }) // n: a new note on this tab
     await tick()
     expect(called('POST /api/notes')).toHaveLength(2)
+  })
+
+  it('files tab: upload (button or drop), list, rename, copy link, delete; n uploads; errors per file', async () => {
+    const f1 = { id: 'f1', name: 'shot.png', url: '/files/p1/a/shot.png', size: 2048, mime: 'image/png', created_at: when, updated_at: when }
+    routes['GET /api/projects/p1?q='] = { ...data(), files: [f1], project: { id: 'p1', title: 'Alpha', description: '', icon: '/files/p1/i/icon.png', share_id: 'pub1' } }
+    routes['POST /api/projects/p1/files'] = (body: FormData) => ((body.get('file') as File).name === 'huge.zip' ? new Fail(413, 'File larger than 10MB')
+      : { id: 'f2', name: (body.get('file') as File).name, url: '/files/p1/b/brief.pdf', size: 10, mime: 'application/pdf', created_at: when, updated_at: when })
+    const r = await mount(<ProjectPage id="p1" />)
+    expect(r.container.querySelector('.task-head img.project-icon')!.getAttribute('src')).toBe('/files/p1/i/icon.png')
+    fireEvent.click(screen.getByLabelText('Project actions'))
+    expect(screen.getByText('public page ↗').getAttribute('href')).toBe('/pub/pub1')
+    fireEvent.click(screen.getByLabelText('Project actions'))
+    fireEvent.click(screen.getByRole('tab', { name: /files/ }))
+    expect(loc.href).toBe('')
+    const link = screen.getByText('shot.png').closest('a')!
+    expect([link.getAttribute('href'), link.getAttribute('download')]).toEqual(['/files/p1/a/shot.png', 'shot.png'])
+    screen.getByText('2 KB · image/png')
+    expect(r.container.querySelector('img.file-thumb')!.getAttribute('src')).toBe('/files/p1/a/shot.png')
+    expect(screen.queryByLabelText('Filter by status: all')).toBeNull()
+    const input = screen.getByLabelText('Upload files') as HTMLInputElement
+    const click = vi.spyOn(input, 'click')
+    fireEvent.keyDown(window, { key: 'n' })
+    expect(click).toHaveBeenCalled()
+    await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'brief.pdf'), new File(['x'], 'huge.zip')] } }) })
+    await tick()
+    screen.getByText('brief.pdf')
+    screen.getByText('huge.zip: File larger than 10MB')
+    expect(r.container.querySelector('.file-ext')!.textContent).toBe('pdf')
+    const zone = r.container.querySelector('.drop-zone')!
+    fireEvent.dragOver(zone)
+    expect(zone.className).toContain('over')
+    await act(async () => { fireEvent.drop(zone, { dataTransfer: { files: [new File(['x'], 'drop.txt')] } }) })
+    await tick()
+    expect(called('POST /api/projects/p1/files')).toHaveLength(3)
+    expect(zone.className).not.toContain('over')
+    // rename in a dialog; copy its link; delete after asking
+    routes['PUT /api/projects/p1/files/f1'] = { ok: true }
+    rowMenu(2)
+    fireEvent.click(screen.getByText('rename'))
+    fireEvent.change(screen.getByLabelText('File name'), { target: { value: ' final.png ' } })
+    await act(async () => { fireEvent.click(screen.getByText('save')) })
+    expect(called('PUT /api/projects/p1/files/f1')[0].body).toEqual({ name: 'final.png' })
+    screen.getByText('final.png')
+    routes['PUT /api/projects/p1/files/f1'] = new Fail(400, 'name: 1 to 200 characters')
+    rowMenu(2)
+    fireEvent.click(screen.getByText('rename'))
+    await act(async () => { fireEvent.click(screen.getByText('save')) })
+    screen.getByText('name: 1 to 200 characters')
+    fireEvent.click(screen.getByText('cancel'))
+    rowMenu(2)
+    fireEvent.click(screen.getByText('copy link'))
+    await tick()
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('http://sd/files/p1/a/shot.png')
+    fireEvent.click(screen.getByText('delete')) // a copy keeps the menu open
+    await confirmDelete('delete file')
+    expect(called('DELETE /api/projects/p1/files/f1')).toHaveLength(1)
+    expect(screen.queryByText('final.png')).toBeNull()
+  })
+
+  it('files tab: empty text, #files opens it', async () => {
+    location.hash = '#files'
+    routes['GET /api/projects/p1?q='] = data()
+    await mount(<ProjectPage id="p1" />)
+    screen.getByText(/no files yet/)
+    location.hash = ''
   })
 
   it('#brainstorms opens that tab; empty and all-archived texts', async () => {
@@ -587,6 +680,47 @@ describe('ProjectSettings', () => {
     screen.getByText('no labels yet')
   })
 
+  it('icon: upload, from the website (needs one), remove; errors shown', async () => {
+    routes['GET /api/projects/p1'] = { project: { ...project, website: '' }, tasks: [] }
+    routes['POST /api/projects/p1/icon'] = (body: unknown) => (body instanceof FormData ? { icon: '/files/p1/a/icon.png' } : new Fail(502, 'No icon found on the website'))
+    const r = await mount(<ProjectSettings id="p1" />)
+    expect(r.container.querySelector('.icon-row .project-icon.blank')!.textContent).toBe('A')
+    expect(screen.getByText('from website').closest('button')!.disabled).toBe(true)
+    await act(async () => { fireEvent.change(screen.getByLabelText('Upload an icon'), { target: { files: [new File(['x'], 'i.png', { type: 'image/png' })] } }) })
+    await tick()
+    expect(r.container.querySelector('.icon-row img')!.getAttribute('src')).toBe('/files/p1/a/icon.png')
+    fireEvent.change(screen.getByLabelText('website'), { target: { value: 'site.dev' } })
+    expect(screen.getByText('from website').closest('button')!.disabled).toBe(true) // until the website is saved
+    await tick(700)
+    await act(async () => { fireEvent.click(screen.getByText('from website')) })
+    await tick()
+    expect(called('POST /api/projects/p1/icon').at(-1)!.body).toEqual({ from: 'website' })
+    screen.getByText('No icon found on the website')
+    routes['DELETE /api/projects/p1/icon'] = { ok: true }
+    await act(async () => { fireEvent.click(screen.getByText('remove')) })
+    await tick()
+    expect(r.container.querySelector('.icon-row img')).toBeNull()
+    expect(screen.queryByText('No icon found on the website')).toBeNull()
+  })
+
+  it('public page: on shows its link, off stops it', async () => {
+    routes['GET /api/projects/p1'] = { project, tasks: [] }
+    routes['PUT /api/projects/p1'] = (b: { public?: boolean }) => ({ ok: true, share_id: b.public ? 'pub1' : null })
+    await mount(<ProjectSettings id="p1" />)
+    const box = screen.getByLabelText('public page') as HTMLInputElement
+    expect(box.checked).toBe(false)
+    await act(async () => { fireEvent.click(box) })
+    screen.getByText('http://sd/pub/pub1')
+    expect(screen.getByText('open ↗').getAttribute('href')).toBe('http://sd/pub/pub1')
+    await act(async () => { fireEvent.click(box) })
+    expect(calls.filter((c) => c.key === 'PUT /api/projects/p1').map((c) => c.body)).toEqual([{ public: true }, { public: false }])
+    expect(screen.queryByText('http://sd/pub/pub1')).toBeNull()
+    routes['PUT /api/projects/p1'] = new Fail(500, 'Internal error')
+    await act(async () => { fireEvent.click(box) })
+    screen.getByText('Internal error')
+    expect(box.checked).toBe(false)
+  })
+
   it('deletes the project', async () => {
     routes['GET /api/projects/p1'] = { project, tasks: [] }
     await mount(<ProjectSettings id="p1" />)
@@ -598,6 +732,31 @@ describe('ProjectSettings', () => {
     await confirmDelete('delete project')
     expect(called('DELETE /api/projects/p1')).toHaveLength(1)
     expect(loc.href).toBe('/')
+  })
+})
+
+describe('PublicProject', () => {
+  it('the project’s notes and brainstorms, each to its share page; 404 when off', async () => {
+    routes['GET /api/pub/s1'] = { project: { title: 'Open', description: 'about it' },
+      notes: [{ id: 'ns', title: 'Runbook', updated_at: when }], brainstorms: [{ id: 'bs', title: '', status: 'done', updated_at: when }] }
+    const r = render(<MeContext.Provider value={null}><PublicProject id="s1" /></MeContext.Provider>)
+    screen.getByText('Loading…')
+    await tick()
+    screen.getByText('Open', { selector: 'h1' })
+    screen.getByText('about it')
+    expect(screen.getByText('Runbook').closest('a')!.getAttribute('href')).toBe('/s/ns')
+    expect(screen.getByText('Untitled brainstorm').closest('a')!.getAttribute('href')).toBe('/s/bs')
+    screen.getByText('done', { selector: '.status' })
+    r.unmount()
+    routes['GET /api/pub/s2'] = { project: { title: '', description: '' }, notes: [], brainstorms: [] }
+    const empty = await mount(<PublicProject id="s2" />, null)
+    screen.getByText('Untitled project', { selector: 'h1' })
+    screen.getByText('no notes')
+    screen.getByText('no brainstorms')
+    empty.unmount()
+    routes['GET /api/pub/gone'] = new Fail(404, 'Not found')
+    await mount(<PublicProject id="gone" />, null)
+    screen.getByText(/no such page/)
   })
 })
 
@@ -848,7 +1007,7 @@ describe('ProfilePage', () => {
     const theme = screen.getByLabelText('theme') as HTMLSelectElement
     expect([...theme.options].map((o) => o.textContent)).toEqual(['system', 'light', 'dark', 'one dark', 'dracula', 'tokyo night', 'nord',
       'gruvbox dark', 'catppuccin mocha', 'monokai', 'solarized light', 'github light', 'catppuccin latte', 'rose pine dawn', 'one light',
-      'synthwave 84', 'sakura', 'matrix', 'blueprint', 'newsprint', 'aurora', 'risograph', 'deep sea', 'amber crt', 'dune'])
+      'synthwave 84', 'sakura', 'matrix', 'blueprint', 'newsprint', 'aurora', 'risograph', 'deep sea', 'amber crt', 'dune', 'cyberpunk', 'notebook'])
     fireEvent.change(theme, { target: { value: 'catppuccin-latte' } })
     expect(document.documentElement.dataset).toMatchObject({ theme: 'light', palette: 'catppuccin-latte' })
     expect(localStorage.getItem('specdrop:theme')).toBe('catppuccin-latte')

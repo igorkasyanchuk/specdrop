@@ -1,6 +1,6 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
-import { api } from './api.ts'
+import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from 'react'
+import { api, duration } from './api.ts'
 import { Logo, Modal, Popover, chime, fullName, getQuick, getQuickFill, notify, tabTitle } from './ui.tsx'
 
 export type Me = { id: string; email: string; first_name?: string; last_name?: string; admin: number } | null
@@ -116,7 +116,12 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
   )
 }
 
-type Active = { id: string; title: string; waiting?: number; progress?: number | null }
+// project, started (the live run), activity (its last item or PATCH), last (the agent's latest log, write-up or question) and
+// question (the one it waits on): for the pill's hover card
+type Active = {
+  id: string; title: string; waiting?: number; progress?: number | null
+  project?: string; started?: string | null; activity?: string | null; last?: string | null; question?: string | null
+}
 // every task an agent is working on (for the quick access bar). A chime and a desktop notification when one starts asking you
 // something; when one leaves the list done or failed, a card in the corner (`finished`, until dismissed or the next page),
 // a desktop notification, and the tab title shows it: `(2) specdrop` while two agents ask, `✓` / `✗` for a finish until
@@ -168,23 +173,51 @@ function useActive(on: boolean, page: string) {
   return { tasks, finished, dismiss: (id: string) => setFinished((f) => f.filter((x) => x.id !== id)) }
 }
 
-// center of the header: one click to any task an agent is working on (profile → quick access bar)
+const pctOf = (t: Active) => (typeof t.progress === 'number' ? t.progress : null)
+// center of the header: one click to any task an agent is working on (profile → quick access bar); hover or focus shows its card
 function QuickAccess({ tasks }: { tasks: Active[] }) {
+  const [card, setCard] = useState<{ id: string; left: number; top: number } | null>(null)
+  // fixed, under the pill: the bar scrolls sideways and would clip it
+  const show = (id: string) => (e: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    setCard({ id, left: Math.max(8, Math.min(r.left, innerWidth - 328)), top: r.bottom + 6 })
+  }
+  const hide = () => setCard(null)
+  const shown = card && tasks.find((t) => t.id === card.id)
   return (
     <div className="quick" aria-label="In-progress tasks">
       {tasks.length ? tasks.map((t) => {
-        // the agent's estimate fills the pill from the left (profile: off leaves it in the tooltip only)
-        const pct = typeof t.progress === 'number' ? t.progress : null
+        // the agent's estimate fills the pill from the left (profile: off leaves it in the label and the card only)
+        const pct = pctOf(t)
         const fill = pct != null && getQuickFill()
         return (
           <a key={t.id} href={`/t/${t.id}`} className={[t.waiting && 'waiting', fill && 'pct'].filter(Boolean).join(' ') || undefined} aria-current={location.pathname === `/t/${t.id}` ? 'page' : undefined}
-            style={fill ? { '--pct': `${pct}%` } as CSSProperties : undefined}
-            title={`${t.title || 'Untitled task'}${pct == null ? '' : ` · ${pct}% done`}${t.waiting ? ' — the agent asks you something' : ''}`}>
+            style={fill ? { '--pct': `${pct}%` } as CSSProperties : undefined} onMouseEnter={show(t.id)} onMouseLeave={hide} onFocus={show(t.id)} onBlur={hide}
+            aria-describedby={shown?.id === t.id ? 'quick-card' : undefined}
+            aria-label={`${t.title || 'Untitled task'}${pct == null ? '' : ` · ${pct}% done`}${t.waiting ? ' — the agent asks you something' : ''}`}>
             <span className={`status status-${t.waiting ? 'waiting' : 'in_progress'}`} aria-hidden /><span>{t.title || 'Untitled task'}</span>
             {!!t.waiting && <span className="quick-ask">asks you</span>}
           </a>
         )
       }) : <span className="muted">nothing in progress</span>}
+      {shown && <QuickCard t={shown} style={{ left: card.left, top: card.top }} />}
+    </div>
+  )
+}
+
+// a pill's details: project, how long the agent has run and last reported, its progress and latest word (or its question)
+function QuickCard({ t, style }: { t: Active; style: CSSProperties }) {
+  const pct = pctOf(t)
+  const ago = (iso: string) => duration(Math.max(0, Date.now() - Date.parse(iso)))
+  const said = t.waiting && t.question ? t.question : t.last
+  return (
+    <div id="quick-card" className="quick-card" role="tooltip" style={style}>
+      <b>{t.title || 'Untitled task'}</b>
+      {t.project != null && <span className="muted">{t.project || 'Untitled project'}</span>}
+      <span className={`status status-${t.waiting ? 'waiting' : 'in_progress'}`}>{t.waiting ? 'asks you something' : 'in progress'}</span>
+      {t.started && <span className="muted">running {ago(t.started)} · last update {ago(t.activity || t.started)} ago</span>}
+      {pct != null && <span className="progress"><span className="progress-bar"><span style={{ width: `${pct}%` }} /></span>{pct}%</span>}
+      {said && <p className="quick-last"><span className="eyebrow">{t.waiting && t.question ? 'agent asks' : 'latest'}</span>{said}</p>}
     </div>
   )
 }

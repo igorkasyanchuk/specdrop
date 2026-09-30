@@ -1,5 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import dns from 'node:dns'
 import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
+import net from 'node:net'
 import path from 'node:path'
 import { Hono } from 'hono'
 import type { Context, Next } from 'hono'
@@ -70,18 +74,22 @@ const mimeOf = (f: File) => {
   return VIDEO_EXT[f.name.split('.').pop()!.toLowerCase()] ?? f.type
 }
 
-async function saveFile(taskId: string, file: File) {
+// dirId: a task's id, or a project's (its icon and files tab); MAX_TASK caps each dir
+function store(dirId: string, name: string, data: Buffer) {
+  const dir = path.join(UPLOADS, dirId)
+  if (dirSize(dir) + data.length > MAX_TASK) throw new HttpError(413, `Storage quota exceeded (${MAX_TASK / MB}MB per task or project)`)
+  const id = randomUUID()
+  const safe = (name || 'file').replace(/[^\w.-]+/g, '_').slice(-100).replace(/^\.+/, '_')
+  fs.mkdirSync(path.join(dir, id), { recursive: true })
+  fs.writeFileSync(path.join(dir, id, safe), data)
+  return `/files/${dirId}/${id}/${safe}`
+}
+async function saveFile(dirId: string, file: File) {
   const mime = mimeOf(file)
   // ponytail: the type is the caller's word, so a non-video named .mp4 gets the video limit; MAX_TASK still caps the task
   const max = mime.startsWith('video/') ? MAX_VIDEO : MAX_FILE
   if (file.size > max) throw new HttpError(413, `File larger than ${max / MB}MB`)
-  const dir = path.join(UPLOADS, taskId)
-  if (dirSize(dir) + file.size > MAX_TASK) throw new HttpError(413, 'Task storage quota exceeded')
-  const id = randomUUID()
-  const name = (file.name || 'file').replace(/[^\w.-]+/g, '_').slice(-100).replace(/^\.+/, '_')
-  fs.mkdirSync(path.join(dir, id), { recursive: true })
-  fs.writeFileSync(path.join(dir, id, name), Buffer.from(await file.arrayBuffer()))
-  return { url: `/files/${taskId}/${id}/${name}`, name: file.name || name, size: file.size, mime }
+  return { url: store(dirId, file.name, Buffer.from(await file.arrayBuffer())), name: file.name || 'file', size: file.size, mime }
 }
 // an upload whose row was then refused (item or block cap)
 const dropFile = (url: string) => fs.rmSync(path.dirname(path.join(UPLOADS, url.slice('/files/'.length))), { recursive: true, force: true })
@@ -164,7 +172,7 @@ app.onError((err, c) => {
 // No CORP: HTML output runs in a sandboxed iframe with an opaque origin and must still load /files images.
 app.use('*', secureHeaders({ xFrameOptions: 'DENY', crossOriginResourcePolicy: false }))
 // Multipart uploads to the file routes may carry a file; every other API body is small JSON.
-const UPLOAD_ROUTE = /^\/api\/tasks\/[^/]+\/(files|attachments|runs\/[^/]+\/items)$/
+const UPLOAD_ROUTE = /^\/api\/(tasks\/[^/]+\/(files|attachments|runs\/[^/]+\/items)|projects\/[^/]+\/(files|icon))$/
 const tooLarge = (c: Context) => c.json({ error: 'Request body too large' }, 413)
 const fileBody = bodyLimit({ maxSize: Math.max(MAX_FILE, MAX_VIDEO) + 64 * 1024, onError: tooLarge })
 const jsonBody = bodyLimit({ maxSize: MAX_BODY, onError: tooLarge })
@@ -290,7 +298,7 @@ function owned<T extends { user_id: string | null }>(c: Context, table: 'project
 // ponytail: sizes are computed per call (SQL sums + a walk of the uploads dir); store them if this gets slow
 app.get('/api/users', auth, adminOnly, (c) => {
   const sizes = uploadSizes(), files: Record<string, number> = {}
-  for (const t of db.prepare('select id, user_id from tasks').all() as { id: string; user_id: string }[]) files[t.user_id] = (files[t.user_id] ?? 0) + (sizes[t.id] ?? 0)
+  for (const t of db.prepare('select id, user_id from tasks union all select id, user_id from projects').all() as { id: string; user_id: string }[]) files[t.user_id] = (files[t.user_id] ?? 0) + (sizes[t.id] ?? 0)
   return c.json((db.prepare(`
   select u.id, u.email, u.first_name, u.last_name, u.admin, u.created_at,
     (select count(*) from projects p where p.user_id = u.id) as projects,
@@ -366,14 +374,17 @@ app.patch('/api/users/:id', auth, async (c) => {
 app.delete('/api/users/:id', auth, adminOnly, (c) => {
   const id = c.req.param('id')!
   if (id === me(c).id) return c.json({ error: 'Can’t delete yourself' }, 400)
-  removeUploads((db.prepare('select id from tasks where user_id = ?').all(id) as { id: string }[]).map((t) => t.id))
+  removeUploads((db.prepare('select id from tasks where user_id = ? union all select id from projects where user_id = ?').all(id, id) as { id: string }[]).map((t) => t.id))
   db.prepare('delete from users where id = ?').run(id)
   return c.json({ ok: true })
 })
 
 // ---------- projects ----------
+// in_progress: tasks and brainstorms an agent is on; waiting: those of them whose agent asks you something
 app.get('/api/projects', agentAuth, (c) => c.json(db.prepare(`
-  select p.id, p.title, p.description, p.archived, p.updated_at, count(case when t.status != 'archived' and t.brainstorm = 0 then 1 end) as tasks
+  select p.id, p.title, p.description, p.archived, p.icon, p.updated_at, count(case when t.status != 'archived' and t.brainstorm = 0 then 1 end) as tasks,
+    count(case when t.status = 'in_progress' then 1 end) as in_progress,
+    count(case when t.status = 'in_progress' and exists(select 1 from runs r where r.task_id = t.id and r.status = 'waiting') then 1 end) as waiting
   from projects p left join tasks t on t.project_id = p.id
   where p.user_id = ? group by p.id order by p.updated_at desc`).all(me(c).id)))
 
@@ -436,7 +447,8 @@ app.get('/api/projects/:id', auth, (c) => {
   const labels = db.prepare(`select l.id, l.name, count(tl.task_id) as tasks from labels l left join task_labels tl on tl.label_id = l.id
     where l.project_id = ? group by l.id order by l.name`).all(p.id)
   const notes = db.prepare(`select id, title, created_at, updated_at from tasks where note_project_id = ? and title like ? order by updated_at desc`).all(p.id, q)
-  return c.json({ project: p, tasks, labels, notes })
+  const files = db.prepare(`select id, name, url, size, mime, created_at, updated_at from project_files where project_id = ? and name like ? order by created_at desc, rowid desc`).all(p.id, q)
+  return c.json({ project: p, tasks, labels, notes, files })
 })
 
 // a label comes off every task that has it; the tasks stay
@@ -452,18 +464,21 @@ const LINKS = ['website', 'github', 'link'] as const
 const AUTO_ARCHIVE_DAYS = [0, 1, 2, 3, 5, 7, 10, 14, 30]
 app.put('/api/projects/:id', auth, async (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  const body = await json<{ title?: string; description?: string; archived?: boolean; agent_context?: string; auto_archive?: unknown } & Partial<Record<(typeof LINKS)[number], unknown>>>(c)
+  const body = await json<{ title?: string; description?: string; archived?: boolean; agent_context?: string; auto_archive?: unknown; public?: unknown } & Partial<Record<(typeof LINKS)[number], unknown>>>(c)
   const { title, description, archived, agent_context, auto_archive } = body
   const links = LINKS.map((k) => (body[k] == null ? null : String(body[k]).trim()))
   if (links.some((l) => l && (l.length > 500 || !/^https?:\/\/\S+$/i.test(l)))) return c.json({ error: 'Links must be http(s) URLs' }, 400)
   if (auto_archive != null && !AUTO_ARCHIVE_DAYS.includes(auto_archive as number)) return c.json({ error: `auto_archive: one of ${AUTO_ARCHIVE_DAYS.join(', ')} days` }, 400)
+  if (body.public != null && typeof body.public !== 'boolean') return c.json({ error: 'public must be true or false' }, 400)
+  // public: the project's page of notes and brainstorms; off and on again makes a new link (the old one stops working)
+  if (body.public != null) db.prepare(`update projects set share_id = ${body.public ? 'coalesce(share_id, lower(hex(randomblob(16))))' : 'null'} where id = ?`).run(p.id)
   db.prepare(`update projects set title = coalesce(?, title), description = coalesce(?, description), archived = coalesce(?, archived),
     agent_context = coalesce(?, agent_context), website = coalesce(?, website), github = coalesce(?, github), link = coalesce(?, link),
     auto_archive = coalesce(?, auto_archive), updated_at = ? where id = ?`).run(title ?? null, description ?? null,
     archived == null ? null : Number(archived === true), agent_context == null ? null : String(agent_context), ...links,
     (auto_archive as number) ?? null, now(), p.id)
   if (auto_archive) autoArchive()
-  return c.json({ ok: true })
+  return c.json({ ok: true, ...(body.public != null && db.prepare('select share_id from projects where id = ?').get(p.id)) })
 })
 
 // Project dashboard: done this week, run times, failure share, and the same per agent/model the runs reported.
@@ -492,9 +507,172 @@ app.post('/api/projects/:id/archive-done', auth, async (c) => {
 
 app.delete('/api/projects/:id', auth, (c) => {
   const p = owned<any>(c, 'projects', c.req.param('id')!)
-  removeUploads((db.prepare('select id from tasks where project_id = ? or note_project_id = ?').all(p.id, p.id) as { id: string }[]).map((t) => t.id))
+  removeUploads([p.id, ...(db.prepare('select id from tasks where project_id = ? or note_project_id = ?').all(p.id, p.id) as { id: string }[]).map((t) => t.id)])
   db.prepare('delete from projects where id = ?').run(p.id)
   return c.json({ ok: true })
+})
+
+// ---------- a project's icon and files tab: uploads in DATA_DIR/uploads/<project id>/, capped like a task's ----------
+const ICON_EXT: Record<string, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg',
+  'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico',
+}
+const MAX_ICON = 512 * 1024
+
+// The server fetches the website's icon for its owner, so only public addresses: each connection's address is checked
+// (lookup), after DNS answered, so a name can't resolve to a public address for a check and a private one for the connect.
+const PRIVATE = new net.BlockList()
+for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(a, n, 'ipv4')
+// IPv4-mapped IPv6 (::ffff:10.0.0.1) is checked against the IPv4 ranges by BlockList itself
+for (const [a, n] of [['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) PRIVATE.addSubnet(a, n, 'ipv6')
+const isPrivate = (ip: string) => PRIVATE.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4')
+const PRIVATE_ERROR = 'That website is on a private or local address'
+const publicLookup = ((host: string, opts: dns.LookupOptions, cb: (...a: unknown[]) => void) => dns.lookup(host, opts, (err, addr, family) => {
+  const all = Array.isArray(addr) ? addr : [{ address: addr, family }]
+  if (!err && all.some((a) => isPrivate(a.address))) return cb(new HttpError(400, PRIVATE_ERROR))
+  cb(err, addr, family)
+})) as unknown as net.LookupFunction
+// GET a public http(s) URL, following up to 3 redirects; max: bytes, more fails the request (cut: keeps the first max bytes
+// instead, enough for a page's <head>). 10 s in all (a slow drip too)
+function fetchPublic(url: string, max: number, cut = false, hops = 3): Promise<{ type: string; body: Buffer; url: URL }> {
+  return new Promise((resolve, reject) => {
+    const u = URL.parse(url)
+    if (!u || !/^https?:$/.test(u.protocol)) return reject(new HttpError(400, 'Not an http(s) URL'))
+    const ip = u.hostname.replace(/^\[|\]$/g, '')
+    if (net.isIP(ip) && isPrivate(ip)) return reject(new HttpError(400, PRIVATE_ERROR))
+    // the first error wins: a destroy for size or time also aborts the response, which reports that as its own error
+    let failed: HttpError | undefined
+    const fail = (e: Error & { code?: string }) => {
+      failed ??= e instanceof HttpError ? e : new HttpError(502, `Couldn’t load ${u.host}: ${e.code ?? e.message}`)
+      reject(failed)
+    }
+    const stop = (e: HttpError) => { fail(e); req.destroy() }
+    const req = (u.protocol === 'https:' ? https : http).get(u, { lookup: publicLookup, headers: { 'user-agent': 'specdrop (project icon)', accept: '*/*' } }, (res) => {
+      const code = res.statusCode ?? 0
+      res.on('error', fail)
+      // parsed, not constructed: a throw in this callback would escape the promise and take the process down
+      const next = code >= 300 && code < 400 && res.headers.location ? URL.parse(res.headers.location, u) : null
+      if (next && hops) {
+        res.resume()
+        clearTimeout(deadline)
+        return fetchPublic(next.href, max, cut, hops - 1).then(resolve, reject)
+      }
+      if (code !== 200) { res.resume(); return stop(new HttpError(502, `${u.host} answered ${code}`)) }
+      const chunks: Buffer[] = []
+      let n = 0
+      const done = () => {
+        clearTimeout(deadline)
+        resolve({ type: String(res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase(), body: Buffer.concat(chunks).subarray(0, max), url: u })
+      }
+      res.on('data', (b: Buffer) => {
+        n += b.length
+        chunks.push(b)
+        if (n > max) { if (cut) { done(); req.destroy() } else stop(new HttpError(413, 'The icon is too large')) }
+      })
+      res.on('end', done)
+    })
+    const deadline = setTimeout(() => stop(new HttpError(504, `${u.host} took too long`)), 10_000)
+    req.on('error', fail)
+    req.on('close', () => clearTimeout(deadline))
+  })
+}
+// a page's <link rel="icon"> (also "shortcut icon", apple-touch-icon; not Safari's one-color mask-icon), as an absolute http(s) URL
+export function iconHref(html: string, base: URL) {
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    const rel = tag.match(/\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
+    const href = tag.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
+    const h = href && (href[1] ?? href[2] ?? href[3]).trim().replaceAll('&amp;', '&')
+    const u = h && /(^|\s)(icon|apple-touch-icon)(\s|$)/i.test((rel?.[1] ?? rel?.[2] ?? rel?.[3] ?? '')) ? URL.parse(h, base) : null
+    if (u && /^https?:$/.test(u.protocol)) return u.href
+  }
+  return null
+}
+// ponytail: the first icon the page lists, whatever its size; /favicon.ico when it lists none or doesn't load
+async function websiteIcon(site: string) {
+  let href = new URL('/favicon.ico', site).href
+  const page = await fetchPublic(site, MB, true).catch((e) => { if (e.message === PRIVATE_ERROR) throw e })
+  if (page?.type.includes('html')) href = iconHref(page.body.toString('utf8'), page.url) ?? href
+  const icon = await fetchPublic(href, MAX_ICON).catch((e: HttpError) => { throw e.status === 400 ? e : new HttpError(502, `No icon found on the website (${e.message})`) })
+  const ext = ICON_EXT[icon.type] ?? (/\.ico$/i.test(icon.url.pathname) && icon.body.length ? 'ico' : undefined)
+  if (!ext || !icon.body.length) throw new HttpError(502, 'No icon found on the website')
+  return { ext, body: icon.body }
+}
+
+// multipart {file}: an image you upload; JSON {from: 'website'}: the one the project's website shows (its favicon)
+app.post('/api/projects/:id/icon', auth, async (c) => {
+  const p = owned<{ id: string; user_id: string; website: string }>(c, 'projects', c.req.param('id')!)
+  let icon: { ext: string; body: Buffer }
+  if ((c.req.header('content-type') ?? '').startsWith('multipart/')) {
+    const { file } = await c.req.parseBody()
+    if (!(file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
+    const ext = ICON_EXT[mimeOf(file)]
+    if (!ext) return c.json({ error: 'The icon must be a PNG, JPEG, GIF, WebP, AVIF, SVG or ICO image' }, 400)
+    if (file.size > MAX_ICON) return c.json({ error: `The icon must be under ${MAX_ICON / 1024}KB` }, 413)
+    icon = { ext, body: Buffer.from(await file.arrayBuffer()) }
+  } else {
+    const { from } = await json<{ from?: unknown }>(c)
+    if (from !== 'website') return c.json({ error: 'from: "website", or upload a file' }, 400)
+    if (!p.website) return c.json({ error: 'Add the project’s website first' }, 400)
+    icon = await websiteIcon(p.website)
+  }
+  // read after the awaits: a request that finished meanwhile set the icon this one replaces (sync from here on)
+  const { icon: old } = db.prepare('select icon from projects where id = ?').get(p.id) as { icon: string }
+  const url = store(p.id, `icon.${icon.ext}`, icon.body)
+  db.prepare('update projects set icon = ? where id = ?').run(url, p.id)
+  if (old) dropFile(old)
+  return c.json({ icon: url })
+})
+app.delete('/api/projects/:id/icon', auth, (c) => {
+  const p = owned<{ id: string; user_id: string; icon: string }>(c, 'projects', c.req.param('id')!)
+  db.prepare(`update projects set icon = '' where id = ?`).run(p.id)
+  if (p.icon) dropFile(p.icon)
+  return c.json({ ok: true })
+})
+
+// the project's files tab: upload, rename, delete (the list comes with GET /api/projects/:id)
+const projectFile = (c: Context) => {
+  const p = owned<{ id: string; user_id: string }>(c, 'projects', c.req.param('id')!)
+  const f = db.prepare('select * from project_files where id = ? and project_id = ?').get(c.req.param('fileId')!, p.id) as { id: string; url: string } | undefined
+  if (!f) throw new HttpError(404, 'File not found')
+  return f
+}
+app.post('/api/projects/:id/files', auth, async (c) => {
+  const p = owned<{ id: string; user_id: string }>(c, 'projects', c.req.param('id')!)
+  const { file } = await c.req.parseBody()
+  if (!(file instanceof File)) return c.json({ error: 'Missing "file" field' }, 400)
+  const f = await saveFile(p.id, file)
+  const row = { id: randomUUID(), name: f.name.slice(0, 200), url: f.url, size: f.size, mime: f.mime, created_at: now(), updated_at: now() }
+  db.prepare('insert into project_files (id, project_id, name, url, size, mime, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(row.id, p.id, row.name, row.url, row.size, row.mime, row.created_at, row.updated_at)
+  return c.json(row)
+})
+// name: what it is listed and downloaded as; the stored file keeps its URL
+app.put('/api/projects/:id/files/:fileId', auth, async (c) => {
+  const f = projectFile(c)
+  const { name } = await json<{ name?: unknown }>(c)
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 200) return c.json({ error: 'name: 1 to 200 characters' }, 400)
+  db.prepare('update project_files set name = ?, updated_at = ? where id = ?').run(name.trim(), now(), f.id)
+  return c.json({ ok: true, name: name.trim() })
+})
+app.delete('/api/projects/:id/files/:fileId', auth, (c) => {
+  const f = projectFile(c)
+  db.prepare('delete from project_files where id = ?').run(f.id)
+  dropFile(f.url)
+  return c.json({ ok: true })
+})
+
+// A project's public page (/pub/:sid): its notes and brainstorms, read-only, each through its own share link. None until
+// the owner turns it on in settings. No ids that write, no project id: share ids and titles only.
+app.get('/api/pub/:sid', (c) => {
+  const p = db.prepare('select id, title, description from projects where share_id = ?').get(c.req.param('sid')!) as { id: string; title: string; description: string } | undefined
+  if (!p) throw new HttpError(404, 'Not found')
+  return c.json({
+    project: { title: p.title, description: p.description },
+    notes: db.prepare(`select share_id as id, title, updated_at from tasks where note_project_id = ? and share_id is not null order by updated_at desc`).all(p.id),
+    brainstorms: db.prepare(`select share_id as id, title, status, updated_at from tasks where project_id = ? and brainstorm = 1 and status != 'archived'
+      order by created_at desc, rowid desc`).all(p.id),
+  })
 })
 
 // New task row; the count check sits inside the insert so parallel posts can't pass the cap.
@@ -555,8 +733,9 @@ for (const [route, note] of [['templates', 0], ['notes', 1]] as const) {
     const id = randomUUID()
     const body = await c.req.json<{ title?: unknown; project?: unknown }>().catch(() => null)
     const project = note && body?.project != null ? owned<{ id: string; user_id: string }>(c, 'projects', String(body.project)).id : null
-    db.prepare('insert into tasks (id, user_id, title, template, note, note_project_id, created_at, updated_at) values (?, ?, ?, 1, ?, ?, ?, ?)')
-      .run(id, me(c).id, typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '', note, project, now(), now())
+    // a note has a read-only share link, like a task (a template has none)
+    db.prepare('insert into tasks (id, user_id, title, template, note, note_project_id, share_id, created_at, updated_at) values (?, ?, ?, 1, ?, ?, ?, ?, ?)')
+      .run(id, me(c).id, typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '', note, project, note ? randomUUID().replaceAll('-', '') : null, now(), now())
     return c.json({ id })
   })
 }
@@ -590,21 +769,32 @@ app.get('/api/search', auth, (c) => {
 // agent's latest estimate in a live run (log lines starting "40% · …"), null without one, 5 less for each comment of
 // yours since (more work for the agent), never below 0.
 // Tasks whose runs all went stale drop out (the task page offers to mark them failed).
+// For the pill's hover card: its project, the live run's start and last activity, the agent's latest word (log, write-up or
+// question) and the question it waits on, clipped.
 const PERCENT = /^\s*(\d{1,3})\s*%/
-app.get('/api/active', auth, (c) => c.json((db.prepare(`select t.id, t.title,
+const clipped = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 240) : null)
+app.get('/api/active', auth, (c) => c.json((db.prepare(`select t.id, t.title, p.title as project,
     exists(select 1 from runs r where r.task_id = t.id and r.status = 'waiting') as waiting,
+    (select json_array(r.created_at, r.last_activity_at) from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting')
+      order by r.created_at desc limit 1) as run,
+    (select json_extract(i.data, '$.text') from items i join runs r on r.id = i.run_id
+      where r.task_id = t.id and i.kind in ('log', 'markdown', 'question') order by i.id desc limit 1) as last,
+    (select json_extract(i.data, '$.text') from items i join runs r on r.id = i.run_id
+      where r.task_id = t.id and r.status = 'waiting' and i.kind = 'question' and json_extract(i.data, '$.answer') is null order by i.id desc limit 1) as question,
     (select json_group_array(json_array(text, comments)) from (select json_extract(i.data, '$.text') as text,
         (select count(*) from items c where c.run_id = i.run_id and c.kind = 'comment' and c.id > i.id) as comments
       from items i join runs r on r.id = i.run_id
       where r.task_id = t.id and r.status in ('in_progress', 'waiting') and i.kind = 'log' and ltrim(json_extract(i.data, '$.text')) glob '[0-9]*%*'
       order by i.id desc limit 5)) as logs
-  from tasks t
+  from tasks t join projects p on p.id = t.project_id
   where t.user_id = ? and t.template = 0 and t.status = 'in_progress' and (
     not exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting'))
     or exists(select 1 from runs r where r.task_id = t.id and r.status in ('in_progress', 'waiting') and not ${STALE_SQL}))
-  order by t.updated_at desc limit 20`).all(me(c).id, staleCutoff()) as { logs: string }[]).map(({ logs, ...t }) => {
+  order by t.updated_at desc limit 20`).all(me(c).id, staleCutoff()) as { logs: string; run: string | null; last: unknown; question: unknown }[]).map(({ logs, run, last, question, ...t }) => {
     const log = (JSON.parse(logs) as [unknown, number][]).map(([l, comments]) => ({ m: String(l).match(PERCENT), comments })).find((l) => l.m)
-    return { ...t, progress: log ? Math.max(0, Math.min(100, Number(log.m![1])) - 5 * log.comments) : null }
+    const [started, activity] = run ? JSON.parse(run) as [string, string | null] : [null, null]
+    return { ...t, progress: log ? Math.max(0, Math.min(100, Number(log.m![1])) - 5 * log.comments) : null,
+      started, activity: activity ?? started, last: clipped(last), question: clipped(question) }
   })))
 
 // ---------- task edits (owner) ----------
@@ -685,11 +875,12 @@ const childTasks = (id: string) =>
 // order, wrapping around; this task counts for its place whatever its status, except done or archived: those get none.
 // all (?nav=all, a profile setting): the owner's other projects too (not archived ones), in the projects page's order;
 // a neighbour from another project carries that project's title
-function neighbours(id: string, projectId: string, status: string, user: string, all: boolean) {
+// byName (?sort=name): the projects page sorted by name
+function neighbours(id: string, projectId: string, status: string, user: string, all: boolean, byName = false) {
   if (['done', 'archived'].includes(status)) return null
   const ts = (db.prepare(`select t.id, t.title, p.id as pid, p.title as project from tasks t join projects p on p.id = t.project_id
     where ${all ? '(p.id = $project or p.user_id = $user and p.archived = 0)' : 'p.id = $project'} and (t.status in ('draft', 'in_progress') or t.id = $id)
-    order by ${all ? 'p.updated_at desc, p.rowid desc, ' : ''}t.created_at desc, t.rowid desc`)
+    order by ${all ? byName ? `trim(p.title) = '', p.title collate nocase, p.rowid, ` : 'p.updated_at desc, p.rowid desc, ' : ''}t.created_at desc, t.rowid desc`)
     .all(all ? { project: projectId, user, id } : { project: projectId, id }) as { id: string; title: string; pid: string; project: string }[])
     .map(({ pid, project, ...t }) => (pid === projectId ? t : { ...t, project }))
   const i = ts.findIndex((t) => t.id === id), n = ts.length
@@ -705,7 +896,7 @@ app.get('/api/tasks/:id', async (c) => {
   // other tasks' ids are write keys: the created tasks and the neighbours go to the owner only
   const { user_id, project_id, parent_id, note_project_id, ...pub } = t
   return c.json({ task: pub, runs: getRuns(t.id), owner, project, children: owner ? childTasks(t.id) : [],
-    nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status, t.user_id!, c.req.query('nav') === 'all') : null,
+    nav: owner && t.project_id ? neighbours(t.id, t.project_id, t.status, t.user_id!, c.req.query('nav') === 'all', c.req.query('sort') === 'name') : null,
     // labels are the owner's way to sort their tasks: not for the task link or a share
     labels: owner && t.project_id ? taskLabels(t.id) : [], project_labels: owner && t.project_id ? projectLabels(t.project_id) : [] })
 })
@@ -714,8 +905,10 @@ app.get('/api/tasks/:id', async (c) => {
 // (file URLs keep working), @mentions become plain text, and mentioned ids plus any task link in the output are blanked.
 // ponytail: literal string replacement, so an id percent-encoded or split up inside HTML output slips through;
 // and a share link can't be revoked (add a reset that writes a new share_id if links leak)
+// tasks, brainstorms and notes have one; templates don't
+const SHAREABLE = '(template = 0 or note = 1)'
 const shareTaskId = (sid: string) =>
-  (db.prepare('select id from tasks where share_id = ? and template = 0').get(sid) as { id: string } | undefined)?.id
+  (db.prepare(`select id from tasks where share_id = ? and ${SHAREABLE}`).get(sid) as { id: string } | undefined)?.id
 const TASK_LINK = /(\/t\/|\/api\/tasks\/|\/files\/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 // @mentions → plain `@title` text; the mentioned ids go into `mentioned`
 const unmention = <T>(x: T, mentioned: string[] = []): T => JSON.parse(JSON.stringify(x), (_, v) => {
@@ -731,7 +924,7 @@ app.get('/api/share/:sid', (c) => {
   const id = shareTaskId(c.req.param('sid')!)
   const t = id && getTask(id)
   if (!t) throw new HttpError(404, 'Task not found')
-  const { user_id, project_id, share_id, parent_id, ...pub } = t
+  const { user_id, project_id, share_id, parent_id, note_project_id, ...pub } = t
   // what each run cost and which agent/model ran it is the owner's business
   const runs = getRuns(t.id).map(({ agent, model, tokens, cost, input_tokens, output_tokens, ...r }) => r)
   // mentions sit in the spec and in the owner's mind map notes; other item data is the agent's, shown as it is
@@ -1172,12 +1365,13 @@ app.all('/assets/*', (c) => { c.header('cache-control', 'no-store'); return c.te
 // SPA shell for every page; unknown pages and missing tasks keep a real 404 status (the app renders the 404 view)
 app.get('*', (c) => {
   const p = c.req.path
-  const m = p.match(/^\/(t|s|templates|notes|p)\/([\w-]+)$/) ?? p.match(/^\/(p)\/([\w-]+)\/settings$/)
+  const m = p.match(/^\/(t|s|templates|notes|p|pub)\/([\w-]+)$/) ?? p.match(/^\/(p)\/([\w-]+)\/settings$/)
   // a share page carries its link preview; '' is no such share
   const meta = m?.[1] === 's' ? shareMeta(m[2]) : ''
   const exists = (kind: string, id: string) => {
     if (kind === 'p') return !!db.prepare('select 1 from projects where id = ?').get(id)
     if (kind === 's') return !!meta
+    if (kind === 'pub') return !!db.prepare('select 1 from projects where share_id = ?').get(id)
     const t = getTask(id)
     return !!t && t.template === Number(kind !== 't') && t.note === Number(kind === 'notes')
   }
@@ -1193,14 +1387,14 @@ app.get('*', (c) => {
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 // '' when sid is no task's share link. ponytail: only the spec's mentions are blanked, not those in mind map notes (/api/share does both)
 function shareMeta(sid: string) {
-  const t = db.prepare('select id, title, status, input from tasks where share_id = ? and template = 0').get(sid) as
-    { id: string; title: string; status: string; input: string } | undefined
+  const t = db.prepare(`select id, title, status, note, input from tasks where share_id = ? and ${SHAREABLE}`).get(sid) as
+    { id: string; title: string; status: string; note: number; input: string } | undefined
   if (!t) return ''
   const run = db.prepare('select summary from runs where task_id = ? order by created_at desc limit 1').get(t.id) as { summary: string } | undefined
   const mentioned: string[] = []
   try { unmention(JSON.parse(t.input), mentioned) } catch {}
   const scrub = (s: string) => esc(scrubIds(s, t.id, sid, mentioned).slice(0, 300))
-  const about = [t.status.replace('_', ' '), run?.summary].filter(Boolean).join(' · ')
-  return `<meta property="og:title" content="${scrub(t.title || 'Untitled task')}" />\n  <meta property="og:description" content="${scrub(about)}" />\n  ` +
+  const about = t.note ? 'note' : [t.status.replace('_', ' '), run?.summary].filter(Boolean).join(' · ')
+  return `<meta property="og:title" content="${scrub(t.title || `Untitled ${t.note ? 'note' : 'task'}`)}" />\n  <meta property="og:description" content="${scrub(about)}" />\n  ` +
     '<meta property="og:site_name" content="specdrop" />\n'
 }

@@ -175,20 +175,20 @@ describe('Shell', () => {
     expect(screen.getByText('Deploy').closest('a')!.getAttribute('aria-current')).toBe('page')
     const asks = screen.getByText('Untitled task').closest('a')!
     expect(asks.className).toBe('waiting') // the agent asks something
-    expect(asks.title).toMatch(/asks you something/)
+    expect(asks.getAttribute('aria-label')).toMatch(/asks you something/)
     expect(asks.querySelector('.status-waiting')).not.toBeNull()
     expect(asks.textContent).toContain('asks you') // not by color alone
     expect(bar.querySelectorAll('a')).toHaveLength(2)
-    // the agent's estimate fills the pill (the number only in the tooltip); none without one
+    // the agent's estimate fills the pill (the number only in its label and card); none without one
     let deploy = screen.getByText('Deploy').closest('a')!
-    expect([deploy.style.getPropertyValue('--pct'), deploy.className, deploy.textContent, deploy.title]).toEqual(['40%', 'pct', 'Deploy', 'Deploy · 40% done'])
+    expect([deploy.style.getPropertyValue('--pct'), deploy.className, deploy.textContent, deploy.getAttribute('aria-label')]).toEqual(['40%', 'pct', 'Deploy', 'Deploy · 40% done'])
     expect(asks.getAttribute('style')).toBeNull()
     unmount()
-    localStorage.setItem('specdrop:quick-fill', 'off') // profile: no fill, the tooltip keeps it
+    localStorage.setItem('specdrop:quick-fill', 'off') // profile: no fill, the label keeps it
     const again = shell()
     await act(async () => {})
     deploy = screen.getByText('Deploy').closest('a')!
-    expect([deploy.getAttribute('style'), deploy.className, deploy.title]).toEqual([null, '', 'Deploy · 40% done'])
+    expect([deploy.getAttribute('style'), deploy.className, deploy.getAttribute('aria-label')]).toEqual([null, '', 'Deploy · 40% done'])
     again.unmount()
     localStorage.setItem('specdrop:quick', 'off')
     shell()
@@ -196,6 +196,37 @@ describe('Shell', () => {
     expect(screen.queryByLabelText('In-progress tasks')).toBeNull()
     loc.pathname = '/'
     localStorage.clear()
+  })
+
+  it('quick access bar: hovering or focusing a pill shows its card, leaving hides it', async () => {
+    const started = new Date(Date.now() - 125e3).toISOString(), activity = new Date(Date.now() - 30e3).toISOString()
+    fetch.mockImplementation(async (url: string) => res(url === '/api/active' ? [
+      { id: 'a1', title: 'Deploy', project: 'Alpha', progress: 40, started, activity, last: '40% · tests pass', question: null },
+      { id: 'a2', title: '', project: '', waiting: 1, progress: null, started, activity: null, last: 'Which DB?', question: 'Which DB?' },
+      { id: 'a3', title: 'Bare' },
+    ] : {}))
+    shell()
+    await act(async () => {})
+    const pill = screen.getByText('Deploy').closest('a')!
+    fireEvent.mouseEnter(pill)
+    const card = screen.getByRole('tooltip')
+    expect(pill.getAttribute('aria-describedby')).toBe('quick-card')
+    expect(card.textContent).toContain('Alpha')
+    expect(card.textContent).toContain('in progress')
+    expect(card.textContent).toMatch(/running 2m \d+s · last update \d+s ago/)
+    expect(card.textContent).toContain('40%')
+    expect(card.querySelector('.quick-last')!.textContent).toBe('latest40% · tests pass')
+    fireEvent.mouseLeave(pill)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    const asks = screen.getByText('Untitled task').closest('a')!
+    fireEvent.focus(asks)
+    const card2 = screen.getByRole('tooltip')
+    expect(card2.textContent).toContain('Untitled project')
+    expect(card2.textContent).toContain('asks you something')
+    expect(card2.querySelector('.quick-last')!.textContent).toBe('agent asksWhich DB?')
+    fireEvent.blur(asks)
+    fireEvent.mouseEnter(screen.getByText('Bare').closest('a')!)
+    expect(screen.getByRole('tooltip').textContent).toBe('Barein progress') // nothing more known
   })
 
   it('chimes when a task starts asking, not for ones already waiting on load; muted in the profile', async () => {

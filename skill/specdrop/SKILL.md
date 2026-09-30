@@ -255,7 +255,7 @@ SPECDROP_TOKEN=${SPECDROP_TOKEN:-$(sed -nE "s/^(export +)?SPECDROP_TOKEN=[\"']?(
 # the project to add to when the user names none (copied from the project's settings page), same lookup
 SPECDROP_DEFAULT_PROJECT_UUID=${SPECDROP_DEFAULT_PROJECT_UUID:-$(sed -nE "s/^(export +)?SPECDROP_DEFAULT_PROJECT_UUID=[\"']?([^\"' #]+).*/\2/p" .env 2>/dev/null | tr -d '\r' | tail -1)}
 curl -s $H/api/projects -H "authorization: Bearer $SPECDROP_TOKEN"
-# → [{"id","title","description","archived","tasks","updated_at"}], last updated first
+# → [{"id","title","description","archived","icon","tasks","in_progress","waiting","updated_at"}], last updated first
 ```
 
 - No token, or `401`: tell the user to make one on `$H` (account menu → **profile & settings** → agent tokens, one per computer, or `$H/profile`) and put the

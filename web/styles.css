@@ -232,6 +232,34 @@
   background: radial-gradient(ellipse 80% 40% at 50% -10%, rgba(249, 115, 22, 0.26), transparent 70%) fixed,
     repeating-radial-gradient(ellipse 140% 60% at 50% 125%, transparent 0 22px, rgba(138, 101, 70, 0.07) 22px 23px) fixed, var(--paper);
 }
+/* creative: a neon night city, hazard yellow on black glass, cyan and hot pink signs; headlines glitch, primary buttons cut a corner */
+:root[data-palette='cyberpunk'] {
+  --paper: #0a0a12; --surface: #13131f; --ink: #eef3ff; --muted: #c3c9e0; --soft: #7c83a6;
+  --accent: #fcee0a; --on-accent: #0a0a12; --link: #00f0ff; --ok: #05ffa1; --bad: #ff2a6d; --warn: #ff9e00;
+  --line: rgba(0, 240, 255, 0.18); --grid: rgba(0, 240, 255, 0.06);
+  --node-fill: #13131f; --node-stroke: #3d4468; --edge: #7c83a6; --accent-fill: #2f2c07;
+}
+:root[data-palette='cyberpunk'] body {
+  background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 44px 44px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 44px 44px,
+    radial-gradient(ellipse 90% 45% at 50% 110%, rgba(255, 42, 109, 0.22), transparent 70%) fixed,
+    radial-gradient(ellipse 60% 30% at 90% -5%, rgba(0, 240, 255, 0.14), transparent 70%) fixed, var(--paper);
+}
+:root[data-palette='cyberpunk'] :is(h1, .title-input, .logo) { text-shadow: -2px 0 rgba(255, 42, 109, 0.7), 2px 0 rgba(0, 240, 255, 0.6); }
+:root[data-palette='cyberpunk'] .logo .cursor { box-shadow: 0 0 10px var(--accent); }
+:root[data-palette='cyberpunk'] :is(button.primary, a.btn.primary) { clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%); }
+/* creative: a school notebook, blue-ruled paper with a red margin, ink-blue text and handwritten headlines */
+:root[data-palette='notebook'] {
+  --paper: #fdfcf6; --surface: #f3f1e6; --ink: #1c2a5c; --muted: #34427a; --soft: #7a82a6;
+  --accent: #d6336c; --on-accent: #fff; --link: #1864ab; --ok: #2b8a3e; --bad: #c92a2a;
+  --line: rgba(28, 42, 92, 0.16); --grid: rgba(24, 100, 171, 0.2);
+  --node-fill: #f3f1e6; --node-stroke: #8f98c0; --edge: #34427a; --accent-fill: #fcdde8;
+}
+:root[data-palette='notebook'] body {
+  background: linear-gradient(90deg, transparent 52px, rgba(214, 51, 108, 0.45) 52px 53px, transparent 53px) fixed,
+    repeating-linear-gradient(transparent 0 27px, var(--grid) 27px 28px) 0 12px, var(--paper);
+}
+@media (max-width: 1100px) { :root[data-palette='notebook'] body { background: repeating-linear-gradient(transparent 0 27px, var(--grid) 27px 28px) 0 12px, var(--paper); } }
+:root[data-palette='notebook'] :is(h1, .title-input) { font-family: 'Marker Felt', 'Bradley Hand', 'Segoe Print', 'Comic Sans MS', cursive; font-weight: 600; letter-spacing: 0; }
 
 *, *::before, *::after { box-sizing: border-box; }
 body {
@@ -1149,3 +1177,29 @@ dialog.side-panel::backdrop { background: rgba(0, 0, 0, 0.35); }
 .node-branches { margin: 0; padding-left: 18px; }
 .shortcuts { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 12px 0; font-size: 0.875rem; }
 .shortcuts dt, .shortcuts dd { margin: 0; }
+
+/* projects page: icon (or a monogram), agents at work, sort */
+.project-icon { flex: none; width: 22px; height: 22px; border-radius: 5px; object-fit: contain; }
+.project-icon.blank { display: inline-grid; place-items: center; font: 600 0.6875rem var(--mono); color: var(--soft); background: var(--surface); border: 1px solid var(--line); }
+.project-icon.big { width: 34px; height: 34px; border-radius: 7px; font-size: 0.9375rem; }
+/* most favicons are drawn for light tab strips: dark themes put them on a light tile */
+:root[data-theme='dark'] img.project-icon { padding: 2px; background: #f4f2ec; }
+.running { display: inline-flex; gap: 10px; }
+.running .status { font-size: 0.6875rem; }
+.list-tools > select { height: 39px; margin-bottom: 4px; }
+/* a project's files tab */
+.file-thumb { flex: none; width: 34px; height: 34px; border-radius: 4px; object-fit: cover; background: var(--surface); border: 1px solid var(--line); }
+.file-ext { flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 4px; font: 600 0.5625rem var(--mono); text-transform: uppercase; color: var(--soft); background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
+.drop-zone { outline: 2px dashed transparent; outline-offset: 6px; border-radius: 6px; transition: outline-color 0.12s; }
+.drop-zone.over { outline-color: var(--accent); }
+.icon-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* quick access bar: a pill's hover card */
+.quick-card {
+  position: fixed; z-index: 30; width: 320px; max-width: calc(100vw - 16px); display: flex; flex-direction: column; gap: 6px; padding: 12px 14px;
+  font: 0.75rem/1.5 var(--mono); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28); pointer-events: none;
+}
+.quick-card b { font: 600 0.8125rem/1.4 var(--sans); }
+.quick-card .quick-last { margin: 2px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); color: var(--muted); white-space: pre-line;
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.quick-card .quick-last .eyebrow { display: block; }

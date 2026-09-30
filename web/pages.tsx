@@ -1,11 +1,12 @@
 import { Fragment, useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { DATE_FORMATS, api, createTask, duplicateTask, duration, fmtDate, getDateFormat, installCommand, setDateFormat, taskLink } from './api.ts'
+import { DATE_FORMATS, api, createTask, duplicateTask, duration, fmtDate, getDateFormat, installCommand, setDateFormat, taskLink, uploadTo } from './api.ts'
 import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import {
-  ConfirmDialog, CopyButton, ErrorPage, Logo, PasswordDialog, PasswordForm, Popover, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
-  TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getMaximize, getNavAll, getNotify, getQuick, getQuickFill, getSound, getTheme, getWidth, getFontSize, notifyWorks, setDebug, setMaximize, setNavAll, setNotify, setQuick, setQuickFill, setSound, setTheme,
+  ConfirmDialog, CopyButton, ErrorPage, Logo, Modal, PasswordDialog, PasswordForm, Popover, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
+  TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getMaximize, getNavAll, getNotify, getQuick, getQuickFill, getSortByName, getSound, getTheme, getWidth, getFontSize, notifyWorks,
+  setDebug, setMaximize, setNavAll, setNotify, setQuick, setQuickFill, setSortByName, setSound, setTheme,
   setWidth, setFontSize, useAutosave, useTitle,
 } from './ui.tsx'
 import type { FontSize, Theme, Width } from './ui.tsx'
@@ -15,6 +16,10 @@ type Row = {
   // project page: the last run and the spec's checklist ([checked, all])
   summary?: string | null; cost?: number | null; run_at?: string | null; finished_at?: string | null; checks?: [number, number] | null
   labels?: string[]
+  // projects page: its icon, and how many of its tasks an agent is on (waiting: asking you)
+  icon?: string; in_progress?: number; waiting?: number
+  // a project's files tab
+  url?: string; size?: number; mime?: string
 }
 
 // Debounced list loader with `q` search; `undefined` while loading, `null` when missing/forbidden.
@@ -36,21 +41,24 @@ function Search({ q, setQ, noun }: { q: string; setQ: (q: string) => void; noun:
   )
 }
 
-function Rows({ rows, noun, href, sub, meta, actions }: {
-  rows: Row[]; noun: string; href: (r: Row) => string; sub?: (r: Row) => ReactNode; meta?: (r: Row) => ReactNode; actions: (r: Row) => ReactNode
+// lead: before the title (an icon); when: the updated date; download: the link saves a file under this name
+function Rows({ rows, noun, href, lead, sub, meta, actions, when = true, download }: {
+  rows: Row[]; noun: string; href: (r: Row) => string; lead?: (r: Row) => ReactNode; sub?: (r: Row) => ReactNode; meta?: (r: Row) => ReactNode
+  actions?: (r: Row) => ReactNode; when?: boolean; download?: (r: Row) => string
 }) {
   return (
     <ul className="task-list">
       {rows.map((r) => (
         <li key={r.id}>
-          <a href={href(r)} className="task-title">
+          {lead?.(r)}
+          <a href={href(r)} className="task-title" download={download?.(r)}>
             <span className="name">{r.title || <span className="muted">Untitled {noun}</span>}</span>
             {r.description && <span className="row-sub">{r.description}</span>}
             {sub?.(r)}
           </a>
           {meta?.(r)}
-          <span className="mono muted when">{fmtDate(r.updated_at)}</span>
-          <span className="actions">{actions(r)}</span>
+          {when && <span className="mono muted when">{fmtDate(r.updated_at)}</span>}
+          {actions && <span className="actions">{actions(r)}</span>}
         </li>
       ))}
     </ul>
@@ -72,10 +80,20 @@ const archive = (id: string, archived: boolean) => api(`/api/projects/${id}`, { 
 const PROJECT_ARCHIVE = 'It moves to projects → archived. Its tasks, runs and files are kept and task links keep working.'
 
 // ---------- / : projects, /archived : archived projects ----------
+// the project's icon, else the first letter of its name
+function ProjectIcon({ p, big }: { p: { title: string; icon?: string }; big?: boolean }) {
+  const cls = `project-icon${big ? ' big' : ''}`
+  return p.icon ? <img className={cls} src={p.icon} alt="" /> : <span className={`${cls} blank`} aria-hidden>{(p.title.trim()[0] ?? '·').toUpperCase()}</span>
+}
+// untitled ones last
+const byTitle = (a: Row, b: Row) => Number(!a.title.trim()) - Number(!b.title.trim()) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
+
 export function Projects({ archived = false }: { archived?: boolean }) {
   const [q, setQ] = useState('')
   const [rows, setRows] = useList<Row[]>(() => '/api/projects', '')
-  const shown = rows?.filter((r) => !!r.archived === archived && `${r.title} ${r.description}`.toLowerCase().includes(q.toLowerCase()))
+  const [byName, setByName] = useState(getSortByName)
+  const filtered = rows?.filter((r) => !!r.archived === archived && `${r.title} ${r.description}`.toLowerCase().includes(q.toLowerCase()))
+  const shown = byName ? filtered && [...filtered].sort(byTitle) : filtered
   const archivedCount = rows?.filter((r) => r.archived).length
   const create = async () => {
     const { id } = await api<{ id: string }>('/api/projects', { method: 'POST', body: {} })
@@ -93,12 +111,25 @@ export function Projects({ archived = false }: { archived?: boolean }) {
         </>}
       </header>
       {archived && <p className="hint">Archived projects keep all their tasks, runs and files; task links keep working.</p>}
-      <Search q={q} setQ={setQ} noun="projects" />
+      <div className="list-tools">
+        <Search q={q} setQ={setQ} noun="projects" />
+        <select aria-label="Sort projects" title="Sort projects (remembered in this browser)" value={byName ? 'name' : 'recent'}
+          onChange={(e) => { const name = e.target.value === 'name'; setSortByName(name); setByName(name) }}>
+          <option value="recent">recently updated</option>
+          <option value="name">name A→Z</option>
+        </select>
+      </div>
       {rows === undefined ? <p className="muted">Loading…</p> : rows === null ? <p className="error">couldn’t load projects — reload to retry.</p> : !shown?.length ? (
         <p className="empty">{q ? 'nothing matches.' : archived ? 'no archived projects.' : 'no projects yet — a project groups the tasks of one app, repo or client.'}</p>
       ) : (
-        <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`}
-          meta={(r) => <span className="mono muted count">{r.tasks} task{r.tasks === 1 ? '' : 's'}</span>}
+        <Rows rows={shown} noun="project" href={(r) => `/p/${r.id}`} when={false} lead={(r) => <ProjectIcon p={r} />}
+          meta={(r) => <>
+            {!!r.in_progress && <span className="running" title="Tasks and brainstorms an agent is working on">
+              <span className="status status-in_progress">{r.in_progress} in progress</span>
+              {!!r.waiting && <span className="status status-waiting">{r.waiting} ask{r.waiting === 1 ? 's' : ''} you</span>}
+            </span>}
+            <span className="mono muted count">{r.tasks} task{r.tasks === 1 ? '' : 's'}</span>
+          </>}
           actions={(r) => (
             <Popover label="⋯" title={`Actions: ${r.title || 'Untitled project'}`}>
               <a href={`/p/${r.id}/settings`}>settings</a>
@@ -134,11 +165,16 @@ function InstallSkill() {
 
 // ---------- /p/:id : project ----------
 type ProjectData = {
-  project: { id: string; title: string; description: string; archived: number; agent_context: string; website?: string; github?: string; link?: string; auto_archive?: number }
+  project: {
+    id: string; title: string; description: string; archived: number; agent_context: string; website?: string; github?: string; link?: string; auto_archive?: number
+    icon?: string; share_id?: string | null
+  }
   tasks: Row[]
   labels: Label[]
   notes?: Row[]
+  files?: FileRow[]
 }
+type FileRow = { id: string; name: string; url: string; size: number; mime: string; created_at: string; updated_at: string }
 type Label = { id: number; name: string; tasks: number }
 // the project's links, labelled by what they point at: the host, or owner/repo for GitHub
 // [field, settings label, button label, placeholder]
@@ -181,8 +217,8 @@ function RunLine({ r }: { r: Row }) {
 }
 
 // status and label filters behind the funnel next to search, remembered per project; "all" leaves archived ones out, which
-// have an entry of their own. Tabs: tasks | brainstorms | notes (#brainstorms, #notes: back and a breadcrumb land on them)
-const VIEWS = ['tasks', 'brainstorms', 'notes'] as const
+// have an entry of their own. Tabs: tasks | brainstorms | notes | files (#brainstorms, #notes, #files: back and a breadcrumb land on them)
+const VIEWS = ['tasks', 'brainstorms', 'notes', 'files'] as const
 type View = (typeof VIEWS)[number]
 const FILTER = (id: string) => `specdrop:filter:${id}`
 const LABEL = (id: string) => `specdrop:label:${id}`
@@ -202,8 +238,8 @@ export function ProjectPage({ id }: { id: string }) {
   const pickLabel = (l: string) => { setLabelPick(l); remember(LABEL(id), l) }
   const [newTask, setNewTask] = useState(false)
   const [view, setView] = useState(() => VIEWS.find((v) => location.hash === `#${v}`) ?? 'tasks')
-  const ideas = view === 'brainstorms', notes = view === 'notes'
-  const noun = ideas ? 'brainstorm' : notes ? 'note' : 'task'
+  const ideas = view === 'brainstorms', notes = view === 'notes', files = view === 'files'
+  const noun = ideas ? 'brainstorm' : notes ? 'note' : files ? 'file' : 'task'
   const [data, setData] = useList<ProjectData>((q) => `/api/projects/${id}?q=${encodeURIComponent(q)}`, q)
   const [askDelete, dialog] = useConfirmRow('delete', noun, 'Its blocks, runs and uploaded files are removed for good. The shared link stops working.',
     async (r) => { await api(`/api/tasks/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== r.id) }) })
@@ -231,6 +267,25 @@ export function ProjectPage({ id }: { id: string }) {
     api<{ id: string }>('/api/notes', { method: 'POST', body: { project: id } }).then((r) => { location.href = `/notes/${r.id}` }, () => setBusy(false))
   }
   const tab = (v: View) => { setView(v); history.replaceState(null, '', v === 'tasks' ? location.pathname : `#${v}`) }
+  // files tab: upload (button, or drop onto the list), rename, delete
+  const picker = useRef<HTMLInputElement>(null)
+  const [uploadError, setUploadError] = useState('')
+  const [over, setOver] = useState(false)
+  const [renaming, setRenaming] = useState<Row | null>(null)
+  const upload = async (list: FileList | null) => {
+    if (!list?.length || busy) return
+    setBusy(true)
+    setUploadError('')
+    for (const f of [...list]) {
+      try {
+        const row = await uploadTo<FileRow>(`/api/projects/${id}/files`, f)
+        setData((d) => d && { ...d, files: [row, ...(d.files ?? [])] })
+      } catch (e) { setUploadError(`${f.name}: ${(e as Error).message}`) }
+    }
+    setBusy(false)
+  }
+  const [askDeleteFile, fileDialog] = useConfirmRow('delete', 'file', 'It is removed for good; links to it stop working.',
+    async (r) => { await api(`/api/projects/${id}/files/${r.id}`, { method: 'DELETE' }); setData((d) => d && { ...d, files: d.files?.filter((x) => x.id !== r.id) }) })
 
   if (data === null) return <ErrorPage code={404} detail="no such project" />
   if (!data) return <Shell><p className="muted">Loading…</p></Shell>
@@ -245,28 +300,35 @@ export function ProjectPage({ id }: { id: string }) {
   const countLabel = (l: string) => mine.filter(shows(filter)).filter(tagged(l)).length
   const tasks = mine.filter(shows(filter)).filter(tagged(label))
   const filtered = filter !== 'all' || !!label
-  const live = (v: View) => (v === 'notes' ? data.notes?.length ?? 0 : data.tasks.filter((t) => !!t.brainstorm === (v === 'brainstorms') && t.status !== 'archived').length)
+  const live = (v: View) => (v === 'notes' ? data.notes?.length ?? 0 : v === 'files' ? data.files?.length ?? 0
+    : data.tasks.filter((t) => !!t.brainstorm === (v === 'brainstorms') && t.status !== 'archived').length)
   // every done one, whatever the label filter: the server archives them all
   const done = mine.filter(shows('done')).length
 
   return (
-    <Shell crumbs={[{ label: project.title || 'Untitled project' }]} keys={{ n: () => (notes ? !busy && newNote() : ideas ? !busy && brainstorm() : setNewTask(true)) }}>
+    <Shell crumbs={[{ label: project.title || 'Untitled project' }]}
+      keys={{ n: () => (files ? !busy && picker.current?.click() : notes ? !busy && newNote() : ideas ? !busy && brainstorm() : setNewTask(true)) }}>
       {!!project.archived && <p className="eyebrow template-tag">archived project · unarchive it in settings or on the archived page</p>}
       <header className="task-head">
+        {project.icon && <ProjectIcon p={project} big />}
         <h1>{project.title || <span className="muted">Untitled project</span>}</h1>
-        {notes ? <button className="primary" disabled={busy} onClick={newNote}>+ new note</button>
+        {files ? <>
+          <button className="primary" disabled={busy} onClick={() => picker.current?.click()}>{busy ? 'uploading…' : '+ upload files'}</button>
+          <input ref={picker} type="file" multiple hidden aria-label="Upload files" onChange={(e) => { void upload(e.target.files); e.target.value = '' }} />
+        </> : notes ? <button className="primary" disabled={busy} onClick={newNote}>+ new note</button>
           : ideas ? <button className="primary" disabled={busy} onClick={brainstorm}>+ new brainstorm</button>
           : <button className="primary" onClick={() => setNewTask(true)}>+ new task</button>}
         <Popover label="⋯" title="Project actions">
           <a href={`/p/${id}/settings`}>settings</a>
+          {project.share_id && <a href={`/pub/${project.share_id}`} target="_blank" rel="noopener noreferrer" title="Its notes and brainstorms, read-only, for anyone with the link">public page ↗</a>}
           {/* the server archives every done one; while a search narrows the list its count would be short */}
-          {!q && !notes && done > 0 && <button onClick={() => setArchivingDone(true)} title={`Archive every done ${noun} in this project`}>archive done {noun}s ({done})</button>}
+          {!q && !notes && !files && done > 0 && <button onClick={() => setArchivingDone(true)} title={`Archive every done ${noun} in this project`}>archive done {noun}s ({done})</button>}
         </Popover>
       </header>
       {project.description && <p className="description">{project.description}</p>}
       <ProjectLinks project={project} />
       <ProjectStatsView id={id} />
-      <div className="tabs" role="tablist" aria-label="Tasks, brainstorms or notes">
+      <div className="tabs" role="tablist" aria-label="Tasks, brainstorms, notes or files">
         {VIEWS.map((v) => (
           <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => tab(v)}>
             {v} <span className="muted">{live(v)}</span>
@@ -275,7 +337,7 @@ export function ProjectPage({ id }: { id: string }) {
       </div>
       <div className="list-tools">
         <Search q={q} setQ={setQ} noun={`${noun}s`} />
-        {!notes && !!mine.length && <Popover className={`filter${filtered ? ' active' : ''}`} title={`Filter by status: ${filter.replace('_', ' ')}${label ? `, label: ${label}` : ''}`}
+        {!notes && !files && !!mine.length && <Popover className={`filter${filtered ? ' active' : ''}`} title={`Filter by status: ${filter.replace('_', ' ')}${label ? `, label: ${label}` : ''}`}
           label={<><FilterIcon />{[filter !== 'all' && filter.replace('_', ' '), label && `#${label}`].filter(Boolean).join(' ')}</>}>
           <p className="menu-head">status</p>
           {CHIPS.filter((f) => f === 'all' || f === filter || count(f)).map((f) => (
@@ -294,7 +356,25 @@ export function ProjectPage({ id }: { id: string }) {
           </>}
         </Popover>}
       </div>
-      {notes ? !data.notes?.length ? <p className="empty">{q ? 'nothing matches.' : 'no notes yet — links, commands and decisions for this project. Only you see them; agents never do.'}</p> : (
+      {files ? (
+        <div className={`drop-zone${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
+          onDrop={(e) => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files) }}>
+          {uploadError && <p className="error">{uploadError}</p>}
+          {!data.files?.length ? <p className="empty">{q ? 'nothing matches.' : 'no files yet — drop files here or hit “upload files”: designs, docs, exports for this project. Anyone with a file’s link can open it; agents don’t see the list.'}</p> : (
+            <Rows rows={data.files.map((f) => ({ ...f, title: f.name, updated_at: f.created_at }))} noun="file" href={(r) => r.url!} download={(r) => r.title}
+              lead={(r) => (r.mime?.startsWith('image/') ? <img className="file-thumb" src={r.url} alt="" loading="lazy" />
+                : <span className="file-ext" aria-hidden>{r.title.includes('.') ? r.title.split('.').pop()!.slice(0, 4) : 'file'}</span>)}
+              sub={(r) => <span className="row-sub">{bytes(r.size ?? 0)}{r.mime && ` · ${r.mime}`}</span>}
+              actions={(r) => (
+                <Popover label="⋯" title={`Actions: ${r.title}`}>
+                  <CopyButton label="copy link" text={`${location.origin}${r.url}`} title="Anyone with this link can open the file" />
+                  <button onClick={() => setRenaming(r)}>rename</button>
+                  <button data-key="d" onClick={() => askDeleteFile(r)}>delete</button>
+                </Popover>
+              )} />
+          )}
+        </div>
+      ) : notes ? !data.notes?.length ? <p className="empty">{q ? 'nothing matches.' : 'no notes yet — links, commands and decisions for this project. Only you see them, unless you share one; agents never do.'}</p> : (
         <Rows rows={data.notes} noun="note" href={(r) => `/notes/${r.id}`} actions={(r) => <button onClick={() => askDeleteNote(r)}>delete</button>} />
       ) : !tasks.length ? <p className="empty">{q || (mine.length && filtered) ? 'nothing matches.' : count('archived') ? `every ${noun} here is archived.` : ideas
         ? 'no brainstorms yet — start one to explore an idea with your agent (options, mockups, mind maps), then turn what you like into tasks.'
@@ -302,8 +382,8 @@ export function ProjectPage({ id }: { id: string }) {
         <Rows rows={tasks} noun={noun} href={(r) => `/t/${r.id}`} meta={(r) => <Status value={r.status!} />}
           sub={(r) => <>{!!r.labels?.length && <span className="row-labels">{r.labels.map((l) => <span key={l} className="label">{l}</span>)}</span>}<RunLine r={r} /></>}
           actions={(r) => <>
-            <CopyButton label="copy link" text={taskLink(r.id)} />
             <Popover label="⋯" title={`Actions: ${r.title || `Untitled ${noun}`}`}>
+              <CopyButton label="copy link" text={taskLink(r.id)} title="The task link for your agent: it reads the spec and posts output" />
               <button disabled={busy} onClick={() => duplicate(r)} title="A new draft with this spec and its files, without the runs">duplicate</button>
               {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
               <button onClick={() => (r.status === 'archived' ? setStatus(r, 'draft') : askArchive(r))}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
@@ -313,12 +393,41 @@ export function ProjectPage({ id }: { id: string }) {
       )}
       {dialog}
       {noteDialog}
+      {fileDialog}
       {archiveDialog}
+      {renaming && <RenameDialog name={renaming.title} onClose={() => setRenaming(null)} onSave={async (name) => {
+        await api(`/api/projects/${id}/files/${renaming.id}`, { method: 'PUT', body: { name } })
+        setData((d) => d && { ...d, files: d.files?.map((f) => (f.id === renaming.id ? { ...f, name } : f)) })
+      }} />}
       {archivingDone && <ConfirmDialog plain title={`archive ${done} done ${noun}${done === 1 ? '' : 's'}?`} action="archive"
         body="They leave the list (the “archived” status filter shows them) and their specs lock. Runs, files and links are kept."
         onConfirm={archiveDone} onClose={() => setArchivingDone(false)} />}
       {newTask && <NewTaskDialog projectId={id} onClose={() => setNewTask(false)} />}
     </Shell>
+  )
+}
+
+function RenameDialog({ name, onSave, onClose }: { name: string; onSave: (name: string) => Promise<void>; onClose: () => void }) {
+  const [value, setValue] = useState(name)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    try { await onSave(value.trim()); onClose() } catch (err) { setError((err as Error).message); setBusy(false) }
+  }
+  return (
+    <Modal label="Rename file" onClose={onClose}>
+      <form onSubmit={save}>
+        <p className="confirm-title plain">rename file</p>
+        <input className="field" autoFocus aria-label="File name" maxLength={200} value={value} onChange={(e) => setValue(e.target.value)} />
+        {error && <p className="error">{error}</p>}
+        <div className="confirm-actions">
+          <button type="button" onClick={onClose}>cancel</button>
+          <button className="primary" disabled={busy || !value.trim()}>{busy ? 'saving…' : 'save'}</button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -369,6 +478,7 @@ export function ProjectSettings({ id }: { id: string }) {
   const [deleting, setDeleting] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [error, setError] = useState<{ status?: number; message: string } | null>(null)
+  const [pubError, setPubError] = useState('')
   useEffect(() => { api<ProjectData>(`/api/projects/${id}`).then((d) => { setProject(d.project); setLabels(d.labels ?? []) }).catch(setError) }, [id])
 
   if (error) return <ErrorPage code={error.status === 404 ? 404 : 500} detail={error.status === 404 ? 'no such project' : error.message} />
@@ -376,6 +486,7 @@ export function ProjectSettings({ id }: { id: string }) {
   const edit = (patch: Partial<ProjectData['project']>) => { setProject({ ...project, ...patch }); save(patch) }
   const title = project.title || 'Untitled project'
   const toggleArchived = async () => { await archive(id, !project.archived); setProject({ ...project, archived: project.archived ? 0 : 1 }) }
+  const pubLink = project.share_id ? `${location.origin}/pub/${project.share_id}` : ''
 
   return (
     <Shell crumbs={[{ label: title, href: `/p/${id}` }, { label: 'settings' }]} actions={<SaveState state={state} />}>
@@ -404,6 +515,18 @@ export function ProjectSettings({ id }: { id: string }) {
         </select>
         <p className="hint">A done task or brainstorm moves to archived once it has been done this long. Nothing is deleted; the archived filter still shows it.</p>
       </form>
+      <ProjectIconSettings project={project} saving={state === 'saving'} onChange={(icon) => setProject((p) => p && { ...p, icon })} />
+      <p className="eyebrow section-label">public page</p>
+      <p className="hint">A read-only page for anyone with its link: this project’s name, description, notes and brainstorms (spec and output). Tasks stay private.
+        Turning it off stops the link; turning it on again makes a new one. Each note also has its own share link (its ⋯ menu).</p>
+      <label className="check"><input type="checkbox" checked={!!project.share_id} onChange={(e) =>
+        api<{ share_id: string | null }>(`/api/projects/${id}`, { method: 'PUT', body: { public: e.target.checked } })
+          .then((r) => { setProject((p) => p && { ...p, share_id: r.share_id }); setPubError('') }, (err) => setPubError((err as Error).message))} /> public page</label>
+      {pubError && <p className="error">{pubError}</p>}
+      {pubLink && <>
+        <pre>{pubLink}</pre>
+        <div className="row-actions"><CopyButton label="copy link" text={pubLink} /><a className="btn" href={pubLink} target="_blank" rel="noopener noreferrer">open ↗</a></div>
+      </>}
       <p className="eyebrow section-label">default project for agents</p>
       <p className="hint">Put this line in a repo’s gitignored <code>.env</code> (or export it), next to your agent token: “add a specdrop task: …” then lands here without the agent asking which project.</p>
       <pre>SPECDROP_DEFAULT_PROJECT_UUID={id}</pre>
@@ -440,6 +563,32 @@ export function ProjectSettings({ id }: { id: string }) {
   )
 }
 
+// project settings → icon: upload one, or take the one the project's website shows (the server fetches it)
+// saving: an edit (the website maybe) is still on its way to the server, which fetches the website it has
+function ProjectIconSettings({ project, saving, onChange }: { project: ProjectData['project']; saving: boolean; onChange: (icon: string) => void }) {
+  const picker = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const run = (p: Promise<{ icon?: string }>) => {
+    setBusy(true)
+    p.then((r) => { onChange(r.icon ?? ''); setError('') }, (e) => setError((e as Error).message)).finally(() => setBusy(false))
+  }
+  return <>
+    <p className="eyebrow section-label">icon</p>
+    <p className="hint">Shown next to the project on the projects page. Upload an image (PNG, SVG, ICO…, up to 512KB) or take the icon its website shows.</p>
+    <div className="icon-row">
+      <ProjectIcon p={project} big />
+      <button disabled={busy} onClick={() => picker.current?.click()}>upload…</button>
+      <input ref={picker} type="file" accept="image/*,.ico" hidden aria-label="Upload an icon"
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) run(uploadTo(`/api/projects/${project.id}/icon`, f)) }} />
+      <button disabled={busy || saving || !project.website} title={project.website ? `Fetch the icon ${linkLabel('website', project.website)} shows` : 'Add the website above first'}
+        onClick={() => run(api(`/api/projects/${project.id}/icon`, { method: 'POST', body: { from: 'website' } }))}>{busy ? 'working…' : 'from website'}</button>
+      {project.icon && <button disabled={busy} onClick={() => run(api(`/api/projects/${project.id}/icon`, { method: 'DELETE' }).then(() => ({})))}>remove</button>}
+    </div>
+    {error && <p className="error">{error}</p>}
+  </>
+}
+
 // + new task: blank or from one of your templates (snippets are for /snippet, not whole tasks)
 function NewTaskDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -466,6 +615,28 @@ function NewTaskDialog({ projectId, onClose }: { projectId: string; onClose: () 
       </div>
       </div>
     </dialog>
+  )
+}
+
+// ---------- /pub/:id : a project's public page, its notes and brainstorms read-only (each opens its own share page) ----------
+type PublicData = { project: { title: string; description: string }; notes: Row[]; brainstorms: Row[] }
+export function PublicProject({ id }: { id: string }) {
+  const [data, setData] = useState<PublicData | null | undefined>(undefined)
+  useEffect(() => { api<PublicData>(`/api/pub/${id}`).then(setData, () => setData(null)) }, [id])
+  if (data === null) return <ErrorPage code={404} detail="no such page" />
+  if (!data) return <Shell><p className="muted">Loading…</p></Shell>
+  const title = data.project.title || 'Untitled project'
+  return (
+    <Shell crumbs={[{ label: title }]}>
+      <p className="eyebrow template-tag">public page · read-only</p>
+      <header className="task-head"><h1>{title}</h1></header>
+      {data.project.description && <p className="description">{data.project.description}</p>}
+      <p className="eyebrow section-label">notes</p>
+      {data.notes.length ? <Rows rows={data.notes} noun="note" href={(r) => `/s/${r.id}`} /> : <p className="empty">no notes</p>}
+      <p className="eyebrow section-label">brainstorms</p>
+      {data.brainstorms.length ? <Rows rows={data.brainstorms} noun="brainstorm" href={(r) => `/s/${r.id}`} meta={(r) => <Status value={r.status!} />} />
+        : <p className="empty">no brainstorms</p>}
+    </Shell>
   )
 }
 
@@ -512,7 +683,11 @@ export function Docs() {
           <b>archive done</b> in a project's <b>⋯</b> menu archives every done task at once, and <b>auto-archive</b> in its settings does it by itself after 1 to 30 days;
           an archived project moves to <b>projects → archived</b>. The funnel next to a project's search filters its list by status and label
           (add labels on a task page: a new name makes a new label; delete them in project settings). Nothing is deleted and links keep working. Deleting a task removes its files for good.</li>
-        <li><b>notes</b> (account menu → <b>notes</b>): pages for yourself in the same editor, for links, commands and code snippets you want to find again; <kbd>⌘K</kbd> searches them. A project's <b>notes</b> tab holds notes for that project. Only you see them: no share link, no agent.</li>
+        <li><b>notes</b> (account menu → <b>notes</b>): pages for yourself in the same editor, for links, commands and code snippets you want to find again; <kbd>⌘K</kbd> searches them. A project's <b>notes</b> tab holds notes for that project. Only you see them, unless you <b>copy share link</b> in a note's <b>⋯</b> menu (read-only); agents never do.</li>
+        <li><b>files</b>: a project's <b>files</b> tab keeps designs, docs and exports for it: upload (or drop them on the list), rename, download, copy a link, delete.</li>
+        <li><b>public page</b>: turn it on in project settings for a read-only page with the project's notes and brainstorms at its own link (tasks stay private); off stops the link.
+          The projects page shows each project's <b>icon</b> (upload one in its settings, or take its website's), how many tasks agents are on, and sorts by last update or name.
+          Hover a task in the header bar for its card: project, run time, progress and the agent's latest line.</li>
         <li><b>duplicate</b> a task (the <b>⋯</b> menu on its page or its row) for a new draft with the same spec and files, without the runs. <b>download .md</b> in the task's <b>⋯</b> menu saves the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
       <p className="hint"><b>copy share link</b> in a task's <b>⋯</b> menu copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
@@ -665,7 +840,7 @@ export function Templates({ notes = false }: { notes?: boolean }) {
         <h1>{route}</h1>
         <button className="primary" onClick={create}>+ new {noun}</button>
       </header>
-      <p className="hint">{notes ? 'Links, commands, code snippets: notes for yourself. Only you see them; agents never do.' : 'Start a task from a template with + new task in any project.'}</p>
+      <p className="hint">{notes ? 'Links, commands, code snippets: notes for yourself. Only you see them, unless you share one (copy share link in its ⋯ menu); agents never do.' : 'Start a task from a template with + new task in any project.'}</p>
       <Search q={q} setQ={setQ} noun={route} />
       {rows === undefined ? <p className="muted">Loading…</p> : !rows?.length ? (
         <p className="empty">{q ? 'nothing matches.' : notes ? 'no notes yet — keep links, commands and snippets you want to find again.'

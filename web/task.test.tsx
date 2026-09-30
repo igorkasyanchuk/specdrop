@@ -388,8 +388,21 @@ describe('TaskPage viewer and template', () => {
     expect(snippet.checked).toBe(true)
   })
 
-  it('note: a template page without the template switches', async () => {
-    payload = { ...payload, task: { ...task, title: '', note: 1 }, project: null }
+  it('a note’s share page: read-only, no status, output or columns', async () => {
+    url = '/api/share/ns'
+    payload = { task: { ...task, id: 'ns', title: 'Runbook', note: 1, template: 1, share_id: undefined }, runs: [], owner: false, project: null }
+    const r = render(<TaskPage id="ns" share />)
+    await tick()
+    screen.getByText('Runbook', { selector: 'h1' })
+    expect(screen.getByTestId('editor').dataset.editable).toBe('false')
+    expect(screen.queryByText('output')).toBeNull()
+    expect(r.container.querySelector('.status')).toBeNull()
+    expect(screen.queryByLabelText('columns')).toBeNull()
+    expect(r.container.querySelector('.crumbs li')).toBeNull()
+  })
+
+  it('note: a template page without the template switches, with a share link', async () => {
+    payload = { ...payload, task: { ...task, title: '', note: 1, share_id: 'ns1' }, project: null }
     await open(true)
     expect(screen.getByText('notes').getAttribute('href')).toBe('/notes')
     screen.getByText('Untitled note', { selector: '.crumb' })
@@ -400,6 +413,8 @@ describe('TaskPage viewer and template', () => {
     more()
     expect(screen.queryByLabelText(/creates tasks/)).toBeNull()
     screen.getByText('download .md')
+    await act(async () => { fireEvent.click(screen.getByText('copy share link')) })
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringMatching(/\/s\/ns1$/))
   })
 })
 
