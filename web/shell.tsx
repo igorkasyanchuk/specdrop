@@ -87,11 +87,12 @@ export function Shell({ crumbs = [], title, actions, keys, children }: { crumbs?
   )
 }
 
-// ⌘⇧D, also while typing: the dictate button that is listening, else the one in the focused form (a reply), else the page's first
+// ⌘⇧D, also while typing: the dictate button that is listening, else the one in the focused form (a reply), else the page's first.
+// An open dialog covers the page: only its own button (a comment's), none behind it
 function dictate() {
-  if (document.querySelector('dialog[open]')) return false
+  const scope = document.querySelector('dialog[open]') ?? document.body
   const q = (el?: Element | null) => el?.querySelector<HTMLButtonElement>('button[aria-keyshortcuts]') // a disabled one (asking for the mic) takes the key and does nothing
-  const b = document.querySelector<HTMLButtonElement>('button[aria-keyshortcuts][aria-pressed="true"]') ?? q(document.activeElement?.closest('form')) ?? q(document.body)
+  const b = scope.querySelector<HTMLButtonElement>('button[aria-keyshortcuts][aria-pressed="true"]') ?? q(document.activeElement?.closest('form')) ?? q(scope)
   b?.click()
   return !!b
 }

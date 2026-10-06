@@ -373,6 +373,7 @@ function RunView({ run, taskId, shareId, owner, rework = false, newest = false, 
 }) {
   const [busy, setBusy] = useState(false)
   const [commenting, setCommenting] = useState(false)
+  const draft = useRef('') // Esc or cancel closes the dialog, not the comment: it's there when it opens again
   const live = LIVE.includes(run.status)
   const running = owner && live
   const fail = () => {
@@ -395,7 +396,7 @@ function RunView({ run, taskId, shareId, owner, rework = false, newest = false, 
         <Status value={run.stale ? 'stale' : run.status} />
         {live && <RunClock run={run} />}
         {run.stale && owner && <button disabled={busy} onClick={fail} title="No output from the agent for a while: it probably stopped">mark failed</button>}
-        {running && !commenting && <button onClick={() => setCommenting(true)} title="Add something while the agent works: it gets it with its next update">add comment</button>}
+        {running && <button onClick={() => setCommenting(true)} title="Add something while the agent works: it gets it with its next update">add comment</button>}
         <span className="grow" />
         {live && <Progress run={run} />}
         <span className="mono muted">{fmtDate(run.created_at)}{run.finished_at && ` → ${fmtDate(run.finished_at)}`}</span>
@@ -421,11 +422,14 @@ function RunView({ run, taskId, shareId, owner, rework = false, newest = false, 
           ))
           return g[0].kind === 'image' ? <div key={g[0].id} className="out-grid">{items}</div> : items
         })}
-        {/* stays if the run ends while typing: the server's 409 says so instead of dropping the text */}
-        {owner && commenting && <Reply url={`/api/tasks/${taskId}/runs/${run.id}/comments`} label="Your comment" action="send"
-          placeholder="add to the spec, change course… the agent gets it with its next update" onCancel={() => setCommenting(false)}
-          onDone={() => { setCommenting(false); onChange() }} />}
       </div>
+      {/* stays if the run ends while typing: the server's 409 says so instead of dropping the text */}
+      {owner && commenting && <Modal className="confirm comment-dialog" label="Comment to the agent" onClose={() => setCommenting(false)}>
+        <p className="confirm-title plain">comment to the agent</p>
+        <Reply url={`/api/tasks/${taskId}/runs/${run.id}/comments`} label="Your comment" action="send" draft={draft}
+          placeholder="add to the spec, change course… the agent gets it with its next update" onCancel={() => setCommenting(false)}
+          onDone={() => { draft.current = ''; setCommenting(false); onChange() }} />
+      </Modal>}
     </article>
   )
 }
@@ -573,10 +577,11 @@ function Question({ item: { data }, url, owner, onChange }: { item: Item; url: s
 }
 
 // the owner writes to a running agent: a question's answer (or one of its options), or a comment
-function Reply({ url, label, action, placeholder, options = [], onDone, onCancel }: {
-  url: string; label: string; action: string; placeholder: string; options?: string[]; onDone: () => void; onCancel?: () => void
+function Reply({ url, label, action, placeholder, options = [], onDone, onCancel, draft }: {
+  url: string; label: string; action: string; placeholder: string; options?: string[]; onDone: () => void; onCancel?: () => void; draft?: { current: string }
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(draft?.current ?? '')
+  useEffect(() => { if (draft) draft.current = text }, [draft, text])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const voice = useVoice((words) => setText((t) => (t && !/\s$/.test(t) ? `${t} ` : t) + words))

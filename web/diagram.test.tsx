@@ -158,7 +158,8 @@ function setup(value: Diagram = sample) {
   const r = render(<DiagramEditor value={value} onSave={onSave} onCancel={onCancel} />)
   const node = (id: string) => r.container.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!
   const edge = (id: string) => r.container.querySelector<HTMLElement>(`.react-flow__edge[data-id="${id}"]`)!
-  const select = (id: string) => fireEvent.keyDown(node(id), { key: 'Enter' })
+  // a key that stays down (no keyup) would keep React Flow's Meta / Shift from counting as multi-select
+  const select = (id: string) => { fireEvent.keyDown(node(id), { key: 'Enter' }); fireEvent.keyUp(node(id), { key: 'Enter' }) }
   const saved = async () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
     return onSave.mock.calls.at(-1)!
@@ -423,7 +424,7 @@ describe('wireframes', () => {
   test('the catalog: grouped components, searchable; click adds one, a drop adds it where it lands; frames go behind', async () => {
     const { container, ids, saved } = setup(W([]))
     const catalog = screen.getByRole('complementary', { name: 'Components' })
-    expect([...catalog.querySelectorAll('.eyebrow')].map((e) => e.textContent)).toEqual(['frames', 'navigation', 'inputs', 'content', 'feedback', 'desktop', 'mobile', 'notes'])
+    expect([...catalog.querySelectorAll('.eyebrow')].map((e) => e.textContent)).toEqual(['frames', 'navigation', 'inputs', 'content', 'feedback', 'desktop', 'mobile', 'system', 'notes'])
     expect(screen.queryByRole('button', { name: '+ button' })).toBeNull() // no toolbar buttons: the catalog has them
     expect(catalog.querySelector('.wire-thumb .sd-button')).not.toBeNull() // a live preview
     fireEvent.change(screen.getByLabelText('Find a component'), { target: { value: 'drop' } })
@@ -461,10 +462,40 @@ describe('wireframes', () => {
     expect(node('l').querySelector('textarea')!.getAttribute('placeholder')).toBe('Items, one per line: * the selected one')
   })
 
-  test('82 components, each drawn in the catalog without a crash', () => {
-    expect(Object.keys(WIRES)).toHaveLength(82)
+  test('102 components, each drawn in the catalog without a crash', () => {
+    expect(Object.keys(WIRES)).toHaveLength(102)
     const { container } = render(<DiagramView value={W(Object.keys(WIRES).map((k, i) => ({ id: k, shape: k, label: `L${i}`, sub: 'a\n*b\n-\n|\nc | d' })))} />)
-    expect(container.querySelectorAll('.sd-node.wire')).toHaveLength(82)
+    expect(container.querySelectorAll('.sd-node.wire')).toHaveLength(102)
+  })
+
+  test('UX and system components draw from their text: suggestions, swatches, slides, time played, an API method', () => {
+    const { container } = render(<DiagramView value={W([
+      at('co', 'combobox', 'City', 'Lon\n*London\nLeeds'), at('nu', 'numberfield', 'Guests', '2'), at('ti', 'timepicker', 'At', '9:30'),
+      at('cp', 'colorpicker', '', 'red\n*blue\nurl(x)'), at('ca', 'carousel', '2 / 4'), at('av', 'avatars', '+3', 'Ann Lee\nBo Chen'),
+      at('au', 'audio', 'Ep', '1:00 / 4:00'), at('ri', 'ring', '72%'), at('cm', 'coachmark', 'Tip', 'Drag it\n1/3\n[Skip]\n[Next]'),
+      at('db', 'db', 'users', 'email\nname'), at('api', 'api', 'post /api/signup', '201'), at('ap', 'api', 'webhook'),
+      at('ev', 'event', 'user.signed_up'), at('ac', 'actor', 'Customer'),
+    ])} />)
+    const q = (sel: string) => container.querySelector<HTMLElement>(sel)!
+    const all = (sel: string) => [...container.querySelectorAll<HTMLElement>(sel)]
+    expect(q('.sd-combobox .w-field').textContent).toBe('Lon')
+    expect(all('.sd-combobox .w-item').map((e) => [e.textContent, e.classList.contains('on')])).toEqual([['London', true], ['Leeds', false]])
+    expect(q('.sd-numberfield .w-field').textContent).toBe('−2+')
+    expect(q('.sd-timepicker .w-ico')).not.toBeNull()
+    expect(all('.sd-colorpicker .w-swatch').map((e) => [e.style.background, e.classList.contains('on')]))
+      .toEqual([['rgb(229, 72, 77)', false], ['rgb(0, 144, 255)', true], ['var(--surface)', false]]) // only palette names
+    expect(all('.sd-carousel .w-dots-row i').map((e) => e.className)).toEqual(['', 'on', '', ''])
+    expect(all('.sd-avatars .w-face').map((e) => e.textContent)).toEqual(['AL', 'BC', '+3'])
+    expect(q('.sd-audio .w-track i').style.width).toBe('25%')
+    expect(q('.sd-ring .w-ring').style.background).toContain('72%')
+    expect(all('.sd-coachmark .w-btn').map((e) => [e.textContent, e.className])).toEqual([['Skip', 'w-btn'], ['Next', 'w-btn on']])
+    expect(q('.sd-coachmark .w-small').textContent).toBe('1/3')
+    expect(q('.sd-db .sd-outline')).not.toBeNull() // a cylinder
+    expect(all('.sd-db .w-small').map((e) => e.textContent)).toEqual(['email', 'name'])
+    expect(q('.sd-api .w-method').textContent).toBe('POST')
+    expect(all('.sd-api .w-method')).toHaveLength(1) // no method: just the label
+    expect(q('.sd-event .w-ico')).not.toBeNull()
+    expect(q('.sd-actor svg')).not.toBeNull()
   })
 
   test('the new components draw from their text too', () => {
@@ -549,6 +580,48 @@ test('dragging a node snaps it to the others and shows guides until it is droppe
   const [d] = await saved()
   expect(d.nodes[1].y).toBe(100)
   expect(d.nodes[1].x).not.toBe(300) // it did move
+})
+
+test('⌘C / ⌘V copy the selection and the arrows inside it; ⌘X cuts, and pastes it back in place', async () => {
+  const { node, ids, select, saved } = setup({ kind: 'flowchart', edges: [{ from: 'a', to: 'b', label: 'go' }, { from: 'b', to: 'c' }], nodes: [
+    { id: 'a', shape: 'process', label: 'A', x: 0, y: 0, w: 100, h: 40 }, { id: 'b', shape: 'process', label: 'B', x: 200, y: 0, w: 100, h: 40, fill: 'blue' },
+    { id: 'c', shape: 'process', label: 'C', x: 400, y: 0, w: 100, h: 40 },
+  ] })
+  const key = (k: string, target: Element = document.body) => act(() => { fireEvent.keyDown(target, { key: k, metaKey: true }); fireEvent.keyUp(target, { key: k }) })
+  await key('v') // nothing copied yet
+  expect(ids()).toHaveLength(3)
+  select('a')
+  act(() => { fireEvent.keyDown(document.body, { key: 'Meta' }) })
+  select('b')
+  act(() => { fireEvent.keyUp(document.body, { key: 'Meta' }) })
+  await key('c')
+  await key('v')
+  await key('v')
+  let [d] = await saved()
+  expect(d.nodes.slice(3).map((n) => [n.label, n.x, n.y, n.w, n.fill])).toEqual([['A', 24, 24, 100, undefined], ['B', 224, 24, 100, 'blue'], ['A', 48, 48, 100, undefined], ['B', 248, 48, 100, 'blue']])
+  expect(new Set(d.nodes.map((n) => n.id)).size).toBe(7)
+  const [a1, b1] = d.nodes.slice(3).map((n) => n.id)
+  expect(d.edges.slice(2)[0]).toMatchObject({ from: a1, to: b1, label: 'go' }) // b -> c is not inside the selection
+  expect(d.edges).toHaveLength(4)
+  select('c')
+  await key('x')
+  expect(ids()).not.toContain('c')
+  await key('v')
+  ;[d] = await saved()
+  expect(d.nodes.at(-1)).toMatchObject({ label: 'C', x: 400, y: 0 })
+  // typing in a node's text: the field's own copy and paste
+  fireEvent.doubleClick(node('a').querySelector('.sd-node')!)
+  await key('v', screen.getByDisplayValue('A'))
+  expect(ids()).toHaveLength(7)
+})
+
+test('a selected node resizes from its edges and corners, beside its body so a clipping shape can\'t hide them', () => {
+  const { node, select } = setup({ kind: 'wireframe', edges: [], nodes: [{ id: 't', shape: 'table', label: '', sub: 'a | b', x: 0, y: 0, w: 200, h: 80 }] })
+  expect(node('t').querySelector('.react-flow__resize-control')).toBeNull()
+  select('t')
+  expect(node('t').querySelectorAll(':scope > .react-flow__resize-control.handle')).toHaveLength(4)
+  expect(node('t').querySelectorAll(':scope > .react-flow__resize-control.line')).toHaveLength(4)
+  expect(node('t').querySelector('.sd-node .react-flow__resize-control, .sd-node .react-flow__handle')).toBeNull()
 })
 
 describe('snap', () => {

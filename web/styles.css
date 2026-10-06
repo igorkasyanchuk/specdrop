@@ -656,7 +656,7 @@ a.btn.primary:hover { background: var(--ink); border-color: var(--ink); color: v
 .question p { margin: 0; display: flex; flex-direction: column; gap: 2px; white-space: pre-wrap; }
 .question.comment { border-left-color: var(--accent); }
 .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.run-body > .reply { padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 4px; }
+dialog.confirm.comment-dialog { width: min(560px, calc(100vw - 32px)); }
 .reply textarea { width: 100%; font: 0.875rem/1.5 var(--sans); resize: vertical; }
 .reply .dictate-btn::first-letter { color: var(--bad); }
 .reply .dictating { border-color: var(--bad); color: var(--bad); }
@@ -768,9 +768,17 @@ html:has(dialog.sd-modal[open]) { overflow: hidden; }
 .react-flow__node:hover .react-flow__handle, .react-flow__handle.connectingfrom, .react-flow__handle.connectingto { opacity: 1; }
 .sd-modal .react-flow__handle { width: 10px; height: 10px; cursor: pointer; }
 .sd-modal .react-flow__handle:hover { background: var(--accent); }
-.sd-modal:not(.exporting) .react-flow__node.selected .sd-node { outline: 1px dashed var(--accent); outline-offset: 4px; }
-.react-flow__resize-control.handle { width: 7px; height: 7px; background: var(--accent); border: none; border-radius: 1px; }
+.sd-modal:not(.exporting) .react-flow__node.selected .sd-node { outline: 1px dashed var(--accent); outline-offset: 0; }
+/* easy to grab: a selected node's whole edge resizes (a 10px strip, mostly outside it, so small nodes still move and
+   frames' edges aren't under what sits on them), its corners take a bigger square */
+.react-flow__resize-control.handle { width: 11px; height: 11px; background: var(--accent); border: 2px solid var(--paper); border-radius: 2px; z-index: 1; }
 .react-flow__resize-control.line { border-color: transparent; }
+.react-flow__resize-control.line:is(.left, .right) { width: 10px; }
+.react-flow__resize-control.line:is(.top, .bottom) { height: 10px; }
+.react-flow__resize-control.line.left { transform: translate(-80%, 0); }
+.react-flow__resize-control.line.right { transform: translate(-20%, 0); }
+.react-flow__resize-control.line.top { transform: translate(0, -80%); }
+.react-flow__resize-control.line.bottom { transform: translate(0, -20%); }
 
 .sd-node {
   width: 100%; height: 100%; position: relative;
@@ -1064,8 +1072,67 @@ html:has(dialog.sd-modal[open]) { overflow: hidden; }
 .sd-keyboard i { flex: 0 1 22px; display: flex; align-items: center; justify-content: center; font: normal 9px var(--mono); border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
 .sd-keyboard .w-space { flex: 1 1 auto; }
 .sd-keyboard .w-ret { flex: 0 0 64px; }
+/* 10 more: inputs, content, feedback */
+.wire:is(.sd-combobox, .sd-numberfield, .sd-timepicker, .sd-colorpicker) { gap: 4px; }
+.sd-combobox .w-field { flex: none; height: 30px; color: var(--ink); }
+.sd-combobox .w-drop { flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--node-stroke); border-radius: 4px; background: var(--paper); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12); }
+.sd-combobox .w-item { padding: 4px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-combobox .w-item.on { background: var(--accent-fill); color: var(--accent); }
+.sd-numberfield .w-field { padding: 0; color: var(--ink); justify-content: space-between; }
+.sd-numberfield .w-field b { width: 28px; align-self: stretch; display: flex; align-items: center; justify-content: center; background: var(--surface); font-weight: 400; }
+.sd-colorpicker .w-swatches { display: flex; flex-wrap: wrap; gap: 8px; padding: 3px; }
+.sd-colorpicker .w-swatch { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); }
+.sd-colorpicker .w-swatch.on { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); }
+.wire.sd-carousel { flex-direction: row; align-items: center; justify-content: space-between; padding: 0 8px; border: 1px solid var(--node-stroke); border-radius: 6px; overflow: hidden; }
+.sd-carousel .w-arrow { position: relative; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--paper); border: 1px solid var(--node-stroke); font-size: 14px; }
+.sd-carousel .w-dots-row { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 5px; }
+.sd-carousel .w-dots-row i { width: 6px; height: 6px; border-radius: 50%; background: var(--node-stroke); }
+.sd-carousel .w-dots-row i.on { background: var(--accent); }
+.wire.sd-avatars { flex-direction: row; align-items: center; }
+.sd-avatars .w-face { border: 2px solid var(--paper); box-shadow: 0 0 0 1px var(--node-stroke); }
+.sd-avatars .w-face + .w-face { margin-left: -6px; }
+.sd-avatars .w-more { background: var(--ink); color: var(--paper); }
+.wire.sd-map { align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--node-stroke); border-radius: 6px; overflow: hidden;
+  background: linear-gradient(30deg, transparent 47%, var(--line) 47% 53%, transparent 53%) 0 0 / 120px 90px,
+    linear-gradient(-60deg, transparent 47%, var(--line) 47% 53%, transparent 53%) 0 0 / 90px 120px, color-mix(in srgb, var(--ok) 8%, var(--paper)); }
+.sd-map .w-ico { color: var(--accent); }
+.sd-map .w-cap { padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); font-size: 10px; }
+.wire.sd-audio { flex-direction: row; align-items: center; gap: 10px; padding: 0 14px 0 8px; border: 1px solid var(--node-stroke); border-radius: 999px; background: var(--surface); }
+.sd-audio .w-play { position: relative; width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--accent); }
+.sd-audio .w-play::after { content: ''; position: absolute; left: 11px; top: 9px; border: 6px solid transparent; border-left: 10px solid var(--paper); border-right: none; }
+.wire .w-sys { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.sd-audio .w-track { height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.sd-audio .w-track i { display: block; height: 100%; background: var(--accent); }
+.wire.sd-ring { align-items: center; justify-content: center; container-type: size; }
+.sd-ring .w-ring { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); display: flex; align-items: center; justify-content: center; border-radius: 50%; }
+.sd-ring .w-ring b { width: calc(100% - 14px); height: calc(100% - 14px); display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--paper); font-size: 12px; }
+.wire.sd-coachmark { padding: 10px 12px; gap: 6px; border-radius: 8px; background: var(--ink); color: var(--paper); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2); }
+.wire.sd-coachmark::before { content: ''; position: absolute; left: 22px; top: -6px; border: 6px solid transparent; border-top: none; border-bottom-color: var(--ink); }
+.sd-coachmark .w-head { justify-content: space-between; font-weight: 600; }
+.sd-coachmark .w-text { flex: 1; padding: 0; color: inherit; opacity: 0.8; }
+.sd-coachmark .w-foot { align-items: center; }
+.sd-coachmark .w-small { color: inherit; opacity: 0.6; }
+.sd-coachmark .w-btn { background: none; color: inherit; border-color: transparent; }
+.sd-coachmark .w-btn.on { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+/* system (what sits behind the screen): drawn in the link color, so it reads as not-UI */
+.wire:is(.sd-api, .sd-server, .sd-job, .sd-thirdparty, .sd-bucket, .sd-mail, .sd-event, .sd-rule) {
+  flex-direction: row; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--link); border-radius: 6px; background: color-mix(in srgb, var(--link) 9%, var(--paper));
+}
+.wire:is(.sd-server, .sd-job, .sd-thirdparty, .sd-bucket, .sd-mail, .sd-event) .w-ico { color: var(--link); }
+.wire.sd-thirdparty { border-style: dashed; }
+.wire.sd-event { border-radius: 999px; }
+.wire.sd-rule { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--paper)); }
+.sd-rule .w-ico { color: var(--warn); }
+.wire.sd-api { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
+.sd-api .w-row { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.sd-api .w-method { padding: 0 5px; border-radius: 3px; background: var(--link); color: var(--paper); font-size: 9px; }
+.wire.sd-db { align-items: center; justify-content: center; padding: 16px 8px 6px; overflow: hidden; }
+.wire.sd-db:not(.accent) { --node-fill: color-mix(in srgb, var(--link) 9%, var(--paper)); --node-stroke: var(--link); }
+.wire.sd-actor { align-items: center; gap: 4px; }
+.sd-actor .w-actor { flex: 1; min-height: 0; width: 100%; }
+.wire:is(.sd-api, .sd-server, .sd-job, .sd-thirdparty, .sd-bucket, .sd-mail, .sd-event, .sd-rule, .sd-db, .sd-actor).accent { --link: var(--accent); --warn: var(--accent); }
 /* fill (web/diagram.tsx FILLS): a node's own background; outlined shapes paint it through --node-fill */
-.sd-node.filled:not(.sd-decision, .sd-io, .sd-database) { background: var(--node-fill); }
+.sd-node.filled:not(.sd-decision, .sd-io, .sd-database, .sd-db) { background: var(--node-fill); }
 /* snap guides while dragging a node */
 .sd-guides { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 1000; }
 .sd-guides line { stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }

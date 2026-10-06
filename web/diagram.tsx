@@ -58,6 +58,12 @@ export const WIRES: Record<string, Wire> = {
   buttongroup: { title: 'Button group', group: 'Inputs', size: [240, 32], label: '', sub: 'Day\n*Week\nMonth', hint: 'Caption (optional)',
     lines: 'Buttons, one per line: * the pressed one' },
   upload: { title: 'File upload', group: 'Inputs', size: [280, 110], label: 'Drop files here or browse', hint: 'Text' },
+  combobox: { title: 'Autocomplete', group: 'Inputs', size: [240, 150], label: 'City', sub: 'Lon\n*London\nLondonderry\nLong Beach', hint: 'Field label',
+    lines: 'What is typed, then the suggestions, one per line: * the highlighted one' },
+  numberfield: { title: 'Number stepper', group: 'Inputs', size: [160, 58], label: 'Guests', sub: '2', hint: 'Field label', lines: 'Value' },
+  timepicker: { title: 'Time picker', group: 'Inputs', size: [160, 58], label: 'Start time', sub: '09:30', hint: 'Field label', lines: 'Time' },
+  colorpicker: { title: 'Color picker', group: 'Inputs', size: [220, 48], label: 'Color', sub: 'red\n*orange\nyellow\ngreen\nblue\npurple\ngray', hint: 'Caption (optional)',
+    lines: 'Colors, one per line (red orange yellow green blue purple gray): * the picked one' },
   heading: { title: 'Heading', group: 'Content', size: [320, 40], label: 'Page title', hint: 'Heading' },
   text: { title: 'Paragraph', group: 'Content', size: [320, 64], label: 'A sentence or two that explain this part of the page.', hint: 'Text (empty: placeholder lines)' },
   image: { title: 'Image', group: 'Content', size: [240, 150], label: '', hint: 'Caption (optional)' },
@@ -87,6 +93,10 @@ export const WIRES: Record<string, Wire> = {
   linechart: { title: 'Line chart', group: 'Content', size: [280, 160], label: 'Signups', sub: '3 5 4 8 7 9', hint: 'Title', lines: 'Values, split by spaces' },
   piechart: { title: 'Pie chart', group: 'Content', size: [180, 160], label: 'Traffic', sub: '50 30 20', hint: 'Title', lines: 'Slices, split by spaces' },
   divider: { title: 'Divider', group: 'Content', size: [240, 16], label: '', hint: 'Text in the middle (optional)' },
+  carousel: { title: 'Image carousel', group: 'Content', size: [300, 180], label: '2 / 5', hint: 'Slide shown / slides, e.g. 2 / 5' },
+  avatars: { title: 'Avatar group', group: 'Content', size: [150, 36], label: '+3', sub: 'Ann Lee\nBo Chen\nCara Diaz', hint: 'More, e.g. +3 (optional)', lines: 'Names, one per line' },
+  map: { title: 'Map', group: 'Content', size: [280, 180], label: '221B Baker St', hint: 'Place (optional)' },
+  audio: { title: 'Audio player', group: 'Content', size: [300, 48], label: 'Episode 12', sub: '1:24 / 3:05', hint: 'Title', lines: 'Time played / length' },
   alert: { title: 'Alert', group: 'Feedback', size: [360, 44], label: 'Saved. Your changes are live.', hint: 'Message (Accent: warning)' },
   badge: { title: 'Badge', group: 'Feedback', size: [72, 24], label: 'New', hint: 'Text' },
   progressbar: { title: 'Progress bar', group: 'Feedback', size: [240, 22], label: '60%', hint: 'Percent, e.g. 60%' },
@@ -98,6 +108,9 @@ export const WIRES: Record<string, Wire> = {
   skeleton: { title: 'Loading skeleton', group: 'Feedback', size: [280, 64], label: '', hint: 'Note (not drawn)' },
   emptystate: { title: 'Empty state', group: 'Feedback', size: [300, 180], label: 'No tasks yet', sub: 'Create the first one to get started.\n[New task]', hint: 'Title',
     lines: 'Text, then [Button]' },
+  ring: { title: 'Progress ring', group: 'Feedback', size: [80, 80], label: '72%', hint: 'Percent, e.g. 72%' },
+  coachmark: { title: 'Onboarding tip', group: 'Feedback', size: [240, 124], label: 'New: wireframes', sub: 'Drag components from the left to build a screen.\n1/3\n[Skip]\n[Next]',
+    hint: 'Title', lines: 'Text, the step (1/3), then [Buttons]: the last is primary' },
   menubar: { title: 'Menu bar', group: 'Desktop', size: [560, 26], label: 'My app', sub: 'File\nEdit\n*View\nHelp', hint: 'App name', lines: 'Menus, one per line: * the open one' },
   menu: { title: 'Menu / context menu', group: 'Desktop', size: [200, 136], label: '', sub: 'Cut | ⌘X\nCopy | ⌘C\n*Paste | ⌘V\n-\nDelete', hint: 'Title (optional)',
     lines: 'Items, one per line: name | shortcut, - a separator, * the hovered one' },
@@ -121,6 +134,20 @@ export const WIRES: Record<string, Wire> = {
     lines: 'Title, then text' },
   otp: { title: 'Code input', group: 'Mobile', size: [240, 44], label: '42', hint: 'Digits typed so far (6 boxes)' },
   keyboard: { title: 'Mobile keyboard', group: 'Mobile', size: [260, 120], label: 'return', hint: 'Return key, e.g. Go' },
+  // system: what sits behind the screen (where a form's data goes, who uses it); an arrow from a form to a db: it is stored there
+  db: { title: 'Database', group: 'System', size: [120, 100], label: 'users', sub: 'email\nname\npassword_hash', hint: 'Table / collection', lines: 'Fields stored, one per line' },
+  api: { title: 'API endpoint', group: 'System', size: [220, 48], label: 'POST /api/signup', sub: '201 → user id', hint: 'Method and path',
+    lines: 'Notes, one per line: body, response, errors' },
+  actor: { title: 'Actor / user', group: 'System', size: [70, 96], label: 'Customer', hint: 'Role' },
+  server: { title: 'Backend service', group: 'System', size: [190, 52], label: 'Auth service', sub: 'issues the session', hint: 'Name', lines: 'What it does, one per line' },
+  job: { title: 'Background job', group: 'System', size: [200, 52], label: 'Send welcome email', sub: 'queue: mailers', hint: 'Name',
+    lines: 'Notes, one per line: queue, schedule, retries' },
+  thirdparty: { title: 'Third-party service', group: 'System', size: [170, 52], label: 'Stripe', sub: 'card payments', hint: 'Name', lines: 'What it does, one per line' },
+  bucket: { title: 'File storage', group: 'System', size: [180, 52], label: 'File storage', sub: 'uploads/avatars/', hint: 'Name', lines: 'Notes, one per line: path, limits' },
+  mail: { title: 'Email sent', group: 'System', size: [190, 52], label: 'Welcome email', sub: 'to: the new user', hint: 'Subject / name', lines: 'Notes, one per line: to, when' },
+  event: { title: 'Event / webhook', group: 'System', size: [170, 36], label: 'user.signed_up', hint: 'Event name', lines: 'Payload or listeners, one per line' },
+  rule: { title: 'Rule / validation', group: 'System', size: [220, 52], label: 'Email must be unique', sub: 'else: “already taken”', hint: 'Rule',
+    lines: 'Details, one per line' },
   callout: { title: 'Callout', group: 'Notes', size: [28, 28], label: '1', hint: 'Number' },
 }
 // the catalog's groups in order; note is the flowchart's sticky note
@@ -163,10 +190,11 @@ const LINES: Record<string, string> = { entity: 'Fields, one per line', screen: 
 const NO_TEXT = ['initial', 'final']
 
 // Shapes CSS borders can't draw: stretched SVG outline behind the content.
+const CYLINDER = <path d="M1,10 A49,9 0 0 0 99,10 A49,9 0 0 0 1,10 V90 A49,9 0 0 0 99,90 V10" />
 const OUTLINE: Record<string, React.ReactNode> = {
   decision: <polygon points="50,1 99,50 50,99 1,50" />,
   io: <polygon points="12,1 99,1 88,99 1,99" />,
-  database: <path d="M1,10 A49,9 0 0 0 99,10 A49,9 0 0 0 1,10 V90 A49,9 0 0 0 99,90 V10" />,
+  database: CYLINDER, db: CYLINDER,
 }
 
 type NData = { shape: string; label: string; sub?: string; tag?: string; accent?: boolean; fill?: string; editing?: boolean }
@@ -196,14 +224,14 @@ function ShapeNode({ id, data, selected }: NodeProps<FNode>) {
   const look = Object.hasOwn(SIZE, s) ? s : 'process'
   const wire = Object.hasOwn(WIRES, look)
   const fill = fillStyle(data.fill)
-  return (
+  // the resizer and the dots sit beside the node, not in it: shapes that clip their content (tables, screens) would clip them too
+  return (<>
     <div className={`sd-node sd-${look}${wire ? ' wire' : ''}${data.accent ? ' accent' : ''}${fill ? ' filled' : ''}`} style={fill} onDoubleClick={(e) => {
       if (readOnly || NO_TEXT.includes(s)) return
       if (CONTAINERS.includes(s) && !(e.target as Element).closest('.sd-label')) return // canvas adds a node inside
       e.stopPropagation()
       setEditing(true)
     }}>
-      {!readOnly && <NodeResizer isVisible={selected} minWidth={16} minHeight={16} />}
       {OUTLINE[look] && <svg className="sd-outline" viewBox="0 0 100 100" preserveAspectRatio="none">{OUTLINE[look]}</svg>}
       {editing ? <EditForm id={id} data={data} done={stopEditing} next={spawn ? () => spawn(id) : undefined} />
         : wire ? <WireArt data={data} /> : <>
@@ -211,12 +239,13 @@ function ShapeNode({ id, data, selected }: NodeProps<FNode>) {
           {data.label && <div className="sd-label">{data.label}</div>}
           {data.sub && <div className="sd-sub">{data.sub}</div>}
         </>}
-      {(['t', 'r', 'b', 'l'] as const).map((p) => (
-        <Handle key={p} id={p} type="source" position={{ t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }[p]}
-          onClick={spawn && !CONTAINERS.includes(s) ? () => spawn(id, p) : undefined} />
-      ))}
     </div>
-  )
+    {!readOnly && <NodeResizer isVisible={selected} minWidth={16} minHeight={16} />}
+    {(['t', 'r', 'b', 'l'] as const).map((p) => (
+      <Handle key={p} id={p} type="source" position={{ t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }[p]}
+        onClick={spawn && !CONTAINERS.includes(s) ? () => spawn(id, p) : undefined} />
+    ))}
+  </>)
 }
 
 function EditForm({ id, data, done, next }: { id: string; data: NData; done: () => void; next?: () => void }) {
@@ -259,8 +288,20 @@ const Icon = ({ d, w = 12 }: { d: string; w?: number }) => (
   <svg className="w-ico" width={w} height={w} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden><path d={d} /></svg>
 )
 const CHEVRON = 'M3 4.5l3 3 3-3', LENS = 'M5 1.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7M7.6 7.6L10.5 10.5', CROSS = 'M3 3l6 6M9 3l-6 6', TICK = 'M2.5 6.5l2.5 2.5 4.5-5.5'
+const CLOCK = 'M6 1.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9M6 3.5V6l1.8 1.2'
 const FIELD_ICON: Record<string, string> = {
-  select: CHEVRON, date: 'M2 3h8v7.5H2zM2 5.5h8M4 1.5v2M8 1.5v2', password: 'M1 6s2-3.5 5-3.5S11 6 11 6s-2 3.5-5 3.5S1 6 1 6zM6 4.8a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4',
+  select: CHEVRON, timepicker: CLOCK, date: 'M2 3h8v7.5H2zM2 5.5h8M4 1.5v2M8 1.5v2', password: 'M1 6s2-3.5 5-3.5S11 6 11 6s-2 3.5-5 3.5S1 6 1 6zM6 4.8a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4',
+}
+const SYS_ICON: Record<string, string> = {
+  server: 'M2 2h8v3.5H2zM2 6.5h8V10H2zM3.8 3.75h.01M3.8 8.25h.01', job: CLOCK,
+  thirdparty: 'M3.5 9.5h5.3a2 2 0 0 0 .4-4A3 3 0 0 0 3.5 4.7a2.4 2.4 0 0 0 0 4.8z', bucket: 'M1.5 4l1.5-2.5h6L10.5 4v6.5h-9zM1.5 4h9M5 6.5h2',
+  mail: 'M1.5 2.5h9v7h-9zM1.5 3l4.5 3.5L10.5 3', event: 'M7 1L2.5 7h3.5L5 11l4.5-6H6z',
+  rule: 'M6 1l4 1.5v3.5c0 2.5-1.8 4.3-4 5c-2.2-.7-4-2.5-4-5V2.5zM4 6l1.5 1.5L8.2 4.8',
+}
+// m:ss / m:ss → how far along, in %
+const played = (s?: string) => {
+  const [at, of] = (s ?? '').split('/').map((p) => p.trim().split(':').reduce((a, b) => a * 60 + (parseFloat(b) || 0), 0))
+  return of ? Math.min(100, Math.max(0, (at / of) * 100)) : 0
 }
 const Cross = () => (
   <svg className="w-cross" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
@@ -312,7 +353,7 @@ function WireArt({ data: { shape, label, sub, accent } }: { data: NData }) {
         <span key={i} className={on(it.on, `w-step${i < at ? ' done' : ''}`)}><b>{i < at ? '✓' : i + 1}</b>{it.text}</span>))}</>
     }
     case 'button': case 'badge': case 'callout': case 'heading': case 'link': case 'iconbutton': case 'fab': return <span className="w-cap">{label}</span>
-    case 'input': case 'textarea': case 'select': case 'date': case 'password': return <>
+    case 'input': case 'textarea': case 'select': case 'date': case 'password': case 'timepicker': return <>
       {label && <span className="w-small">{label}</span>}
       <div className="w-field"><span>{sub}</span>{Object.hasOwn(FIELD_ICON, shape) && <Icon d={FIELD_ICON[shape]} />}</div></>
     case 'checkbox': return <><Check on={!!accent} /><span>{label}</span></>
@@ -331,6 +372,15 @@ function WireArt({ data: { shape, label, sub, accent } }: { data: NData }) {
     }
     case 'chips': return <>{label && <span className="w-small">{label}</span>}{items.map((it, i) => <span key={i} className={on(it.on, 'w-chip')}>{it.text}<Icon d={CROSS} w={8} /></span>)}</>
     case 'buttongroup': return <>{label && <span className="w-small">{label}</span>}<span className="w-segs">{items.map((it, i) => <span key={i} className={on(it.on, 'w-seg')}>{it.text}</span>)}</span></>
+    case 'combobox': {
+      const [typed, ...opts] = items
+      return <>{label && <span className="w-small">{label}</span>}
+        <div className="w-field"><span>{typed?.text}</span><Icon d={CHEVRON} /></div>
+        <div className="w-drop">{opts.map((it, i) => <div key={i} className={on(it.on, 'w-item')}>{it.text}</div>)}</div></>
+    }
+    case 'numberfield': return <>{label && <span className="w-small">{label}</span>}<div className="w-field"><b>−</b><span>{sub}</span><b>+</b></div></>
+    case 'colorpicker': return <>{label && <span className="w-small">{label}</span>}<span className="w-swatches">{items.map((it, i) => (
+      <i key={i} className={on(it.on, 'w-swatch')} title={it.text} style={{ background: Object.hasOwn(FILLS, it.text) ? FILLS[it.text] : 'var(--surface)' }} />))}</span></>
     case 'upload': return <><Icon d="M6 9V2.5M3.5 5L6 2.5L8.5 5M2 10.5h8" w={20} /><span className="w-cap">{label}</span></>
     case 'text': return label ? <span className="w-text">{label}</span> : <span className="w-bars"><i /><i /><i /></span>
     case 'avatar': return <><span className="w-face">{initials(label)}</span><span>{label}</span></>
@@ -383,6 +433,36 @@ function WireArt({ data: { shape, label, sub, accent } }: { data: NData }) {
       {(label || shape === 'console') && <div className="w-bar">{shape === 'console' && <span className="w-dots" />}<span className="w-small">{label}</span></div>}
       <pre>{sub}</pre></>
     case 'divider': return label ? <span className="w-small">{label}</span> : null
+    case 'carousel': {
+      const [at, of] = label.split('/').map((n) => parseInt(n))
+      const n = Math.min(12, Math.max(1, of || 1))
+      return <><Cross /><span className="w-arrow">‹</span><span className="w-arrow">›</span>
+        <span className="w-dots-row">{Array.from({ length: n }, (_, i) => <i key={i} className={i + 1 === Math.min(n, Math.max(1, at || 1)) ? 'on' : ''} />)}</span></>
+    }
+    case 'avatars': return <>{texts.map((t, i) => <span key={i} className="w-face">{initials(t)}</span>)}{label && <span className="w-face w-more">{label}</span>}</>
+    case 'map': return <><Icon d="M6 11s3.5-3.6 3.5-6.5a3.5 3.5 0 0 0-7 0C2.5 7.4 6 11 6 11zM6 3.3a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4" w={28} />
+      {label && <span className="w-cap">{label}</span>}</>
+    case 'audio': return <><span className="w-play" /><span className="w-sys"><span className="w-cap">{label}</span>
+      <span className="w-track"><i style={{ width: `${played(sub)}%` }} /></span></span><span className="w-small">{sub}</span></>
+    case 'ring': return <span className="w-ring" style={{ background: `conic-gradient(var(--accent) ${pct(label)}%, var(--surface) 0)` }}><b>{label}</b></span>
+    case 'coachmark': {
+      const step = texts.find((t) => /^\d+\s*\/\s*\d+$/.test(t))
+      return <><div className="w-head">{label}<Icon d={CROSS} /></div>
+        {texts.filter((t) => t !== step && !isBtn(t)).map((t, i) => <div key={i} className="w-text">{t}</div>)}
+        <div className="w-foot">{step && <span className="w-small w-grow">{step}</span>}<Btns texts={texts} primary={texts.filter(isBtn).length - 1} /></div></>
+    }
+    case 'db': return <><b className="w-cap">{label}</b>{texts.map((t, i) => <span key={i} className="w-small">{t}</span>)}</>
+    case 'actor': return <>
+      <svg className="w-actor" viewBox="0 0 24 40" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+        <circle cx="12" cy="6" r="5" /><path d="M12 11v15M3 17h18M12 26l-8 12M12 26l8 12" /></svg>
+      <span className="w-cap">{label}</span></>
+    case 'api': {
+      const m = /^(GET|POST|PUT|PATCH|DELETE)\s+(.*)$/i.exec(label)
+      return <><span className="w-row">{m && <b className="w-method">{m[1].toUpperCase()}</b>}<span className="w-cap">{m ? m[2] : label}</span></span>
+        {texts.map((t, i) => <span key={i} className="w-small">{t}</span>)}</>
+    }
+    case 'server': case 'job': case 'thirdparty': case 'bucket': case 'mail': case 'event': case 'rule': return <><Icon d={SYS_ICON[shape]} w={18} />
+      <span className="w-sys"><b className="w-cap">{label}</b>{texts.map((t, i) => <span key={i} className="w-small">{t}</span>)}</span></>
     case 'alert': return <><Icon d="M6 1.5v6M6 10v.5" /><span>{label}</span></>
     case 'progressbar': return <><span className="w-track"><i style={{ width: `${pct(label)}%` }} /></span><span className="w-small">{label}</span></>
     case 'tooltip': return <span className="w-tip">{label}</span>
@@ -584,6 +664,10 @@ function fromFlow(kind: string, nodes: FNode[], edges: FEdge[]): Diagram {
 }
 
 const dims = (n: FNode) => ({ w: n.width ?? n.measured?.width ?? 0, h: n.height ?? n.measured?.height ?? 0 })
+
+// ⌘C / ⌘X: the selected nodes and the arrows between them, kept for ⌘V in this diagram or another one on the page.
+// ponytail: in memory, not the system clipboard, so it doesn't reach other tabs
+let clipboard: { nodes: FNode[]; edges: FEdge[]; pasted: number } | null = null
 const mid = (n: FNode) => ({ x: n.position.x + dims(n).w / 2, y: n.position.y + dims(n).h / 2 })
 
 // Move nodes so connected handles share an axis and smoothstep arrows draw as one straight segment.
@@ -743,11 +827,30 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' || (e.target as Element).closest('input, textarea')) return
-      const sel = rf.getNodes().filter((n) => n.selected)
-      if (sel.length !== 1) return
-      e.preventDefault()
-      spawn(sel[0].id)
+      if ((e.target as HTMLElement).isContentEditable || (e.target as Element).closest('input, textarea')) return
+      const sel = (rf.getNodes() as FNode[]).filter((n) => n.selected)
+      const key = e.metaKey || e.ctrlKey ? e.key.toLowerCase() : ''
+      if ((key === 'c' || key === 'x') && sel.length) {
+        e.preventDefault()
+        const ids = new Set(sel.map((n) => n.id))
+        // a cut pastes back where it was first
+        clipboard = { nodes: sel, edges: (rf.getEdges() as FEdge[]).filter((x) => ids.has(x.source) && ids.has(x.target)), pasted: key === 'x' ? -1 : 0 }
+        if (key === 'x') rf.deleteElements({ nodes: sel })
+      } else if (key === 'v' && clipboard) {
+        e.preventDefault()
+        const c = clipboard, d = 24 * ++c.pasted
+        const ids = new Map(c.nodes.map((n) => [n.id, crypto.randomUUID().slice(0, 8)]))
+        rf.setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), ...c.nodes.map((n): FNode => ({
+          id: ids.get(n.id)!, type: 'shape', position: { x: n.position.x + d, y: n.position.y + d }, width: dims(n).w, height: dims(n).h,
+          zIndex: n.zIndex, data: { ...n.data, editing: undefined }, selected: true,
+        }))])
+        rf.setEdges((es) => [...es.map((x) => ({ ...x, selected: false })), ...c.edges.map((x) => ({
+          ...x, id: `e-${crypto.randomUUID().slice(0, 8)}`, source: ids.get(x.source)!, target: ids.get(x.target)!, selected: true,
+        }))])
+      } else if (e.key === 'Tab' && sel.length === 1) {
+        e.preventDefault()
+        spawn(sel[0].id)
+      }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -785,9 +888,9 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
             aria-label={f ? `Fill ${f}` : 'No fill'} onClick={() => fill(f)} />)}
         </span>
         {catalog
-          ? <span className="hint">drag components from the left · dbl-click to edit its text (<b>*</b> marks the current item) · <b>Accent</b>: primary, checked, on · <b>Front</b> / <b>Back</b>: layers · drag a dot: arrow · <kbd>Del</kbd> delete</span>
+          ? <span className="hint">drag components from the left · dbl-click to edit its text (<b>*</b> marks the current item) · <b>Accent</b>: primary, checked, on · <b>Front</b> / <b>Back</b>: layers · drag a dot: arrow · drag an edge or corner: resize · <kbd>⌘C</kbd> / <kbd>⌘V</kbd> copy, paste · <kbd>Del</kbd> delete</span>
           : <span className="hint">
-            dbl-click canvas <b>+{KINDS[kind].def}</b> · <kbd>Tab</kbd> / click dot: add connected · dbl-click edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>Del</kbd> delete
+            dbl-click canvas <b>+{KINDS[kind].def}</b> · <kbd>Tab</kbd> / click dot: add connected · dbl-click edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>⌘C</kbd> / <kbd>⌘V</kbd> copy, paste · <kbd>Del</kbd> delete
           </span>}
         <span className="grow" />
         <button onClick={onCancel}>Cancel</button>

@@ -306,6 +306,9 @@ Edges:
     current step), `[Text]` is a button, `|` splits cells (`table` rows, the first one the header) or `name | value`
     (`properties`, `settings`, `menu` shortcuts), `-` in a `menu` is a separator, leading spaces in a `tree` are its levels.
   - `highlighted` on a component: a primary button, a checked checkbox, a switch that is on, a warning alert, a highlighted pricing plan or banner.
+  - The system components (`db`, `api`, `actor`, `server`, `job`, `thirdparty`, `bucket`, `mail`, `event`, `rule`) are not UI:
+    they say what sits behind the screen. An arrow from a form to a `db` means the form is stored there (its lines: the fields),
+    to an `api` the endpoint it calls, to a `job` / `mail` / `event` what happens after; an `actor` is who uses the screen, a `rule` a check to enforce.
   - Build what it shows with the project's real components and styles, not a copy of the wireframe look; ask (3b) when the
     wireframe and the text disagree.
 
@@ -352,14 +355,18 @@ Edges:
     frames `window` (label: the address), `appwindow` (desktop app, label: its title), `mobile`, `tablet`, `dialog`, `card`, `panel`, `drawer`, `box`;
     navigation `navbar`, `sidebar`, `tabs`, `breadcrumbs` (label `Home / Docs`), `pagination` (label `‹ 1 *2 3 ›`), `footer`, `stepper` (sub: steps, `*` the current one), `link`;
     inputs `button`, `iconbutton` (label: a glyph like `☰`), `input`, `password`, `date`, `textarea`, `select`, `checkbox`, `checklist`, `radio`, `toggle`, `search`,
-    `calendar` (label: the month, sub: picked days `3 17`), `slider` (sub `40%`), `rating` (label: stars out of 5), `chips`, `buttongroup`, `upload`;
+    `calendar` (label: the month, sub: picked days `3 17`), `slider` (sub `40%`), `rating` (label: stars out of 5), `chips`, `buttongroup`, `upload`,
+    `combobox` (sub: what is typed, then suggestions, `*` the highlighted one), `numberfield` (sub: the value), `timepicker` (sub `09:30`), `colorpicker` (sub: `red` `orange` `yellow` `green` `blue` `purple` `gray`, one per line, `*` the picked one);
     content `heading`, `text`, `image`, `avatar`, `list`, `table`, `chart` (sub: bar heights `4 7 5`), `linechart` (sub: values), `piechart` (sub: slices), `video`,
     `hero` (sub: text lines then `[Buttons]`), `stat` (sub: value, then a change like `+8%`), `accordion` (`*` the open section), `pricing` (sub: price, features, `[Button]`),
-    `product` (sub: price, `[Button]`), `post` (label: the author), `chat` (sub: messages, `*` yours), `timeline`, `kanban` (label: the column, sub: cards), `codeblock`, `divider`;
-    feedback `alert`, `badge`, `progressbar` (label `60%`), `tooltip`, `toast` (sub: its action), `banner` (sub: buttons), `spinner`, `skeleton`, `emptystate` (sub: text, `[Button]`);
+    `product` (sub: price, `[Button]`), `post` (label: the author), `chat` (sub: messages, `*` yours), `timeline`, `kanban` (label: the column, sub: cards), `codeblock`, `divider`,
+    `carousel` (label `2 / 5`: the slide shown of how many), `avatars` (sub: names, label: more like `+3`), `map` (label: the place), `audio` (sub `1:24 / 3:05`);
+    feedback `alert`, `badge`, `progressbar` (label `60%`), `tooltip`, `toast` (sub: its action), `banner` (sub: buttons), `spinner`, `skeleton`, `emptystate` (sub: text, `[Button]`), `ring` (label `72%`), `coachmark` (an onboarding tip; sub: text, the step `1/3`, `[Buttons]`);
     desktop `menubar`, `menu` (sub `Copy | ⌘C`, `-` a separator), `toolstrip` (sub: buttons, `|` a separator), `tree` (two spaces per level), `properties` (sub `Width | 120`), `statusbar`, `console`;
     mobile `appbar` (sub: actions on the right), `tabbar`, `bottomsheet`, `actionsheet` (sub: options, `*` destructive, the last one Cancel), `fab`, `settings` (sub `Wi-Fi | Home`, `on`/`off` draws a switch),
-    `notification` (label: the app, sub: title then text), `otp` (label: digits typed), `keyboard`; notes `callout` (label: a number), `note`.
+    `notification` (label: the app, sub: title then text), `otp` (label: digits typed), `keyboard`;
+    system (what sits behind the screen; connect it with arrows) `db` (label: the table, sub: its fields), `api` (label `POST /api/signup`), `actor`, `server`, `job`, `thirdparty`, `bucket` (file storage), `mail` (an email sent), `event` (label `user.signed_up`), `rule` (a validation or permission);
+    notes `callout` (label: a number), `note`.
     `label` is the component's own text (caption, field label, title); `sub` holds its lines, one per line (links, list items, tabs, options; table rows with `|` between cells, the first row the header), a leading `*` marks the current / picked one and `[Text]` is a button; `accent` makes a button primary, a checkbox checked, a toggle on. Frames sit behind what you place on them.
 - Node fields: `label`, optional `sub` (second line, monospace), `tag` (small chip, e.g. `DB`), `accent` (highlight — use on 1–2 nodes max),
   `fill` (background: `red`, `orange`, `yellow`, `green`, `blue`, `purple` or `gray`), `x`, `y`, `w`, `h`, `z` (layer: higher is on top; frames default to -1, the rest to 0).

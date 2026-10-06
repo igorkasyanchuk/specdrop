@@ -80,6 +80,24 @@ describe('InputEditor', () => {
     expect(doc()[0].props).toMatchObject({ png: '', data: JSON.stringify({ w: 1200, h: 700, shapes: [] }) })
   })
 
+  test('Delete removes a sketch or diagram block after asking; cancel keeps it', async () => {
+    const { block, doc } = await setup()
+    const del = (id: string) => [...block(id).querySelectorAll('button')].find((b) => b.textContent === 'Delete')!
+    await click(del('s'))
+    screen.getByText('Delete this sketch?')
+    await click(button('cancel'))
+    expect(block('s')).toBeTruthy()
+    await click(del('s'))
+    await click(button('delete'))
+    expect(doc().map((b) => b.id)).not.toContain('s')
+    await click(del('d'))
+    screen.getByText('Delete this diagram?')
+    screen.getByText('It goes from the spec, with everything drawn on it.')
+    await click(button('delete'))
+    expect(doc().map((b) => b.type)).not.toContain('sketch')
+    expect(doc().filter((b) => b.type === 'diagram')).toHaveLength(1)
+  })
+
   const typeChar = async (container: Element, ch: string) => {
     const view = (container.querySelector('.ProseMirror') as any).editor.view
     await act(async () => {

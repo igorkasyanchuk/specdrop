@@ -658,8 +658,9 @@ export function Docs() {
           <b>● dictate</b> types what you say at the cursor (<b>⚙</b> picks the microphone and language).{' '}
           <kbd>/snippet</kbd> inserts blocks you reuse: tick <b>snippet</b> on a template, then pick one or several.{' '}
           <kbd>/wireframe</kbd> mocks up a screen: drag components (headers, fields, lists, tables, menus, mobile bars…) from the catalog and write their text;
-          a dragged one snaps into line with the others, <b>Front</b> / <b>Back</b> stack them and the color dots fill them;
-          a sketch's <b>Photo</b> button puts a screenshot or photo under it to draw over.</li>
+          a dragged one snaps into line with the others, <b>Front</b> / <b>Back</b> stack them, the color dots fill them, <kbd>⌘C</kbd> / <kbd>⌘V</kbd> copy them,
+          and the <b>system</b> group (database, API, actor, job…) shows where a form's data goes;
+          a sketch or diagram's <b>Delete</b> takes it out of the spec, and a sketch's <b>Photo</b> button puts a screenshot or photo under it to draw over.</li>
         <li><b>copy prompt for ai</b> (shown while the task is a draft) and paste it into your agent. It reads the spec from the link and posts
           logs, results, links, files and screenshots into <b>output</b>; the page updates by itself.</li>
         <li><b>answer questions</b>: an agent that needs a decision posts a question and waits. The task glows blue in the header bar,

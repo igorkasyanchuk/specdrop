@@ -753,24 +753,29 @@ describe('runs: stale, metrics, questions, run again', () => {
     screen.getByText('use tabs')
     screen.getByText('comment · the agent has it')
     screen.getByText('comment · the agent gets it with its next update')
+    // in a dialog: the button stays at the top of a long run
     fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
-    expect(screen.queryByRole('button', { name: 'add comment' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Comment to the agent' }).contains(screen.getByLabelText('Your comment'))).toBe(true)
+    // cancel (or Esc) closes it, but what was typed is back when it opens again
+    fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'half a tho' } })
     fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Comment to the agent' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
     expect(document.activeElement).toBe(screen.getByLabelText('Your comment'))
+    expect(screen.getByLabelText('Your comment')).toHaveProperty('value', 'half a tho')
     fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'dark mode too' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'send' })) })
     expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/comments', { text: 'dark mode too' }])
     expect(screen.queryByLabelText('Your comment')).toBeNull()
-    // ⌘↵ (or Ctrl+Enter) sends too; a plain Enter is a new line
     fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
+    expect(screen.getByLabelText('Your comment')).toHaveProperty('value', '') // sent: no draft left
+    // ⌘↵ (or Ctrl+Enter) sends too; a plain Enter is a new line
     fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'and ⌘↵' } })
     fireEvent.keyDown(screen.getByLabelText('Your comment'), { key: 'Enter' })
     expect(writes().at(-1)![1]).toEqual({ text: 'dark mode too' })
     await act(async () => { fireEvent.keyDown(screen.getByLabelText('Your comment'), { key: 'Enter', metaKey: true }) })
     expect(writes().at(-1)).toEqual(['/api/tasks/t1/runs/run0001/comments', { text: 'and ⌘↵' }])
-    expect(screen.queryByLabelText('Your comment')).toBeNull()
-    expect(screen.getByRole('button', { name: 'add comment' })).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: 'Comment to the agent' })).toBeNull()
     // the run ends while typing: the text stays and the server's answer shows
     fireEvent.click(screen.getByRole('button', { name: 'add comment' }))
     fireEvent.change(screen.getByLabelText('Your comment'), { target: { value: 'wait' } })

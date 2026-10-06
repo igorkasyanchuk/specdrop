@@ -10,7 +10,7 @@ import type { Diagram } from './diagram.tsx'
 import { SketchEditor, SketchView, emptySketch } from './sketch.tsx'
 import type { Sketch } from './sketch.tsx'
 import { api, upload } from './api.ts'
-import { LANG, Modal, Popover, SPEECH_ERRORS, useColorScheme } from './ui.tsx'
+import { ConfirmDialog, LANG, Modal, Popover, SPEECH_ERRORS, useColorScheme } from './ui.tsx'
 
 // Blocks just inserted from the slash menu open their editor right away (not on later page loads).
 const openOnMount = new Set<string>()
@@ -28,13 +28,17 @@ function modalBlock<T>(type: 'diagram' | 'sketch', o: {
       render: ({ block, editor }) => {
         const value = (() => { try { return JSON.parse(block.props.data) as T } catch { return o.empty(block.props.kind) } })()
         const [open, setOpen] = useState(() => openOnMount.has(block.id))
+        const [deleting, setDeleting] = useState(false)
         const close = () => { openOnMount.delete(block.id); setOpen(false) }
         const upload = async (f: File) => { const r = await editor.uploadFile!(f); return typeof r === 'string' ? r : r.url }
         return (
           <div className="sd-block" contentEditable={false}>
             <div className="sd-block-head">
               <span className="eyebrow">{o.title(value)}</span>
-              {editor.isEditable && <button onClick={() => setOpen(true)}>Edit</button>}
+              {editor.isEditable && <span className="row-actions">
+                <button onClick={() => setOpen(true)}>Edit</button>
+                <button onClick={() => setDeleting(true)} title={`Delete this ${type}`}>Delete</button>
+              </span>}
             </div>
             {o.isEmpty(value) ? <div className="sd-empty">{editor.isEditable ? 'Empty — click Edit' : 'Empty'}</div> : <o.View value={value} />}
             {open && createPortal(
@@ -45,6 +49,11 @@ function modalBlock<T>(type: 'diagram' | 'sketch', o: {
                 editor.updateBlock(block, { props: { data: JSON.stringify(next), png: url } })
                 close()
               }} />,
+              document.body,
+            )}
+            {deleting && createPortal(
+              <ConfirmDialog title={`Delete this ${type}?`} body={`It goes from the spec${o.isEmpty(value) ? '' : ', with everything drawn on it'}.`} action="delete"
+                onConfirm={() => { editor.removeBlocks([block]) }} onClose={() => setDeleting(false)} />,
               document.body,
             )}
           </div>

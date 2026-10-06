@@ -130,6 +130,20 @@ describe('Shell', () => {
     expect(click).toHaveBeenCalledTimes(3)
   })
 
+  it('⌘⇧D with a dialog open: its own dictate button, never one behind it', async () => {
+    const click = vi.fn()
+    const page = render(<MeContext.Provider value={me}><Shell>
+      <button aria-keyshortcuts="Meta+Shift+D" onClick={() => click('spec')}>spec</button>
+      <dialog open><form><textarea aria-label="comment" /><button type="button" aria-keyshortcuts="Meta+Shift+D" onClick={() => click('comment')}>dictate</button></form></dialog>
+    </Shell></MeContext.Provider>)
+    const d = () => act(async () => { fireEvent.keyDown(document.body, { key: 'D', shiftKey: true, metaKey: true }) })
+    await d()
+    expect(click).toHaveBeenLastCalledWith('comment')
+    page.container.querySelector('dialog form')!.remove() // a dialog without one (a confirm)
+    await d()
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+
   it('j with no list does nothing; logged out, no single keys', async () => {
     const r = shell()
     await act(async () => { fireEvent.keyDown(document.body, { key: 'j' }) })
