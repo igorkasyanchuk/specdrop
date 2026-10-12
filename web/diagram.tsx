@@ -8,6 +8,7 @@ import type { Node, Edge, NodeProps, EdgeProps, Connection, XYPosition, NodeChan
 import '@xyflow/react/dist/style.css'
 import { toPng } from 'html-to-image'
 import type { Diagram, DiagramEdge } from '../server/markdown.ts'
+import { Popover } from './ui.tsx'
 
 export type { Diagram }
 
@@ -887,11 +888,13 @@ function Editor({ value, onSave, onCancel }: EditorProps) {
           {['', ...Object.keys(FILLS)].map((f) => <button key={f} style={f ? { background: FILLS[f] } : undefined} title={f ? `Fill the selected: ${f}` : 'No fill'}
             aria-label={f ? `Fill ${f}` : 'No fill'} onClick={() => fill(f)} />)}
         </span>
-        {catalog
-          ? <span className="hint">drag components from the left · dbl-click to edit its text (<b>*</b> marks the current item) · <b>Accent</b>: primary, checked, on · <b>Front</b> / <b>Back</b>: layers · drag a dot: arrow · drag an edge or corner: resize · <kbd>⌘C</kbd> / <kbd>⌘V</kbd> copy, paste · <kbd>Del</kbd> delete</span>
-          : <span className="hint">
-            dbl-click canvas <b>+{KINDS[kind].def}</b> · <kbd>Tab</kbd> / click dot: add connected · dbl-click edit · drag select · <kbd>Space</kbd>+drag pan · <kbd>⌘C</kbd> / <kbd>⌘V</kbd> copy, paste · <kbd>Del</kbd> delete
-          </span>}
+        <Popover label="?" title="How to edit" className="sd-help">
+          {(catalog
+            ? [<>drag components from the left</>, <>dbl-click to edit its text (<b>*</b> marks the current item)</>, <><b>Accent</b>: primary, checked, on</>,
+              <><b>Front</b> / <b>Back</b>: layers</>, <>drag a dot: arrow</>, <>drag an edge or corner: resize</>]
+            : [<>dbl-click canvas <b>+{KINDS[kind].def}</b></>, <><kbd>Tab</kbd> / click dot: add connected</>, <>dbl-click edit</>, <>drag select</>, <><kbd>Space</kbd>+drag pan</>]
+          ).concat(<><kbd>⌘C</kbd> / <kbd>⌘V</kbd> copy, paste</>, <><kbd>Del</kbd> delete</>).map((t, i) => <span key={i} className="hint">{t}</span>)}
+        </Popover>
         <span className="grow" />
         <button onClick={onCancel}>Cancel</button>
         <button className="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>

@@ -734,6 +734,10 @@ html:has(dialog.sd-modal[open]) { overflow: hidden; }
 .sd-toolbar .eyebrow { margin-right: 8px; color: var(--ink); font-weight: 600; }
 .sd-toolbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
 .sd-toolbar .hint { margin-left: 8px; font-size: 0.6875rem; }
+.sd-help > button { padding: 4px 10px; letter-spacing: 0; color: var(--soft); }
+.sd-help .menu-pop { left: 0; right: auto; min-width: 260px; max-width: calc(100vw - 32px); padding: 10px 12px; gap: 2px; }
+.sd-help .hint { margin-left: 0; }
+@media (max-width: 600px) { .sd-help .menu-pop { position: fixed; top: auto; left: 16px; right: 16px; min-width: 0; max-width: none; } }
 .sd-modal .react-flow { flex: 1; }
 
 /* Sketch */

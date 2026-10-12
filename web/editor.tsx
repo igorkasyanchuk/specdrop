@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { DragEvent, ReactNode } from 'react'
+import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { createReactBlockSpec, createReactInlineContentSpec, useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from '@blocknote/react'
@@ -395,6 +395,32 @@ function Dictate({ editor }: { editor: Editor }) {
   )
 }
 
+// Chrome's own ↑/↓ skips a checklist item (its checkbox isn't editable): next to one, move the caret a line ourselves
+function checklistArrows(editor: Editor, e: KeyboardEvent) {
+  const up = e.key === 'ArrowUp'
+  const view = editor.prosemirrorView
+  // keys from the diagram / sketch editors and dialogs reach here too: React events bubble out of portals
+  if (!up && e.key !== 'ArrowDown' || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.nativeEvent.isComposing
+    || !view.dom.contains(e.target as Node) || document.querySelector('.bn-suggestion-menu, .bn-grid-suggestion-menu')) return
+  const { empty, head } = view.state.selection
+  if (!empty || !view.endOfTextblock(up ? 'up' : 'down')) return
+  // the block above / below, so a diagram or image between two lines is left to the browser; a collapsed toggle's children don't count
+  const blocks = [...view.dom.querySelectorAll<HTMLElement>('.bn-block-content')].filter((b) => b.getClientRects().length)
+  const at = view.domAtPos(head).node
+  // the caret's own line, not a table cell's: a table's rows are left to the browser
+  const here = (at instanceof Element ? at : at.parentElement)?.closest('.bn-inline-content')?.parentElement
+  const next = here?.matches('.bn-block-content') ? blocks[blocks.indexOf(here) + (up ? -1 : 1)] : undefined
+  const to = next?.querySelector<HTMLElement>(':scope > .bn-inline-content')
+  if (!here || !next || !to || ![here, next].some((el) => el.dataset.contentType === 'checkListItem')) return
+  to.scrollIntoView({ block: 'nearest' }) // posAtCoords finds nothing off screen
+  const caret = view.coordsAtPos(head), r = to.getBoundingClientRect()
+  const pos = view.posAtCoords({ left: Math.min(Math.max(caret.left, r.left + 1), r.right - 1), top: up ? r.bottom - 4 : r.top + 4 })
+  if (!pos) return
+  e.preventDefault()
+  const { node, offset } = view.domAtPos(pos.pos)
+  getSelection()?.collapse(node, offset)
+}
+
 type Props = { taskId: string; initial: unknown[]; editable: boolean; onChange: (blocks: unknown[]) => void }
 
 export function InputEditor({ taskId, initial, editable, onChange }: Props) {
@@ -436,7 +462,7 @@ export function InputEditor({ taskId, initial, editable, onChange }: Props) {
     void insertFiles(editor, files, at, e.clientY < (r.top + r.bottom) / 2 ? 'before' : 'after')
   }
   return (
-    <div onDropCapture={onDrop}>
+    <div onDropCapture={onDrop} onKeyDownCapture={(e) => checklistArrows(editor, e)}>
     <BlockNoteView editor={editor} editable={editable} theme={useColorScheme()} slashMenu={false} onChange={changed}>
       <SuggestionMenuController triggerCharacter="/"
         getItems={async (q) => filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...diagramItems(editor),
