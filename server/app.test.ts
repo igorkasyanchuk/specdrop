@@ -431,7 +431,7 @@ test('agents create follow-up tasks in the task’s project', async () => {
   expect(await (await call('GET', `/api/share/${t.share_id}`)).text()).not.toContain(src)
   expect((await j('POST', `/api/tasks/${src}/tasks`, { body: { title: 1 } })).status).toBe(400)
   expect((await j('POST', `/api/tasks/${src}/tasks`, { body: [] })).status).toBe(400)
-  expect(await j('POST', `/api/tasks/${src}/tasks`, { body: { text: 'a\nb\nc\nd\ne\nf' } })).toEqual({ status: 413, body: { error: 'Spec too long (5 blocks max)' } })
+  expect(await j('POST', `/api/tasks/${src}/tasks`, { body: { text: '- a\n  - b\n    - c\n- d\n\ne\n\nf' } })).toEqual({ status: 413, body: { error: 'Spec too long (5 blocks max)' } })
   expect((await j('POST', `/api/tasks/${tplId}/tasks`, { body: {} })).status).toBe(404)
   expect((await j('POST', `/api/tasks/${tplId}/tasks`, { cookie: root, body: {} })).body).toEqual({ error: 'Templates have no project' })
   expect((await j('POST', '/api/tasks/missing/tasks', { body: {} })).status).toBe(404)
@@ -492,7 +492,7 @@ test('agent tokens: several per user, named; list projects and add tasks, nothin
   expect(t).toMatchObject({ project_id: p, user_id: tok.id, title: 'Via token', status: 'draft' })
   expect(JSON.parse(t.input).map((b: any) => b.type)).toEqual(['checkListItem'])
   expect((await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token), body: { text: 1 } })).status).toBe(400)
-  expect((await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token), body: { text: 'a\nb\nc\nd\ne\nf' } })).status).toBe(413)
+  expect((await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token), body: { text: 'a\n\nb\n\nc\n\nd\n\ne\n\nf' } })).status).toBe(413)
   expect((await j('POST', `/api/projects/${p}/tasks`, { ...bearer(token), body: 'null' })).status).toBe(200) // no body: a blank task, as from the web
   // the token opens those two routes only, and only for its own user
   expect((await j('POST', `/api/projects/${project}/tasks`, { ...bearer(token), body: {} })).status).toBe(404)

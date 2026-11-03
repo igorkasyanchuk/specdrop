@@ -12,7 +12,7 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
-import { blocksToMarkdown, markdownToBlocks, normalizeDiagram, normalizeMindmap, taskToMarkdown } from './markdown.ts'
+import { blocksToMarkdown, countBlocks, markdownToBlocks, normalizeDiagram, normalizeMindmap, taskToMarkdown } from './markdown.ts'
 import type { Block, MindNode } from './markdown.ts'
 import {
   DATA_DIR, STALE_SQL, UPLOADS, autoArchive, bootstrap, createProject, createUser, db, getRuns, getTask, hashPassword, now, removeUploads, seal, sessionSecret, staleCutoff, unseal, verifyPassword,
@@ -693,7 +693,7 @@ function agentSpec(title: unknown, text: unknown, lead: Block[] = []) {
   if (title != null && typeof title !== 'string' || text != null && typeof text !== 'string') throw new HttpError(400, 'title and text must be strings')
   // short lines expand ~20x into block JSON: cap blocks, not just the body size
   const blocks = markdownToBlocks(text ?? '')
-  if (blocks.length > MAX_TASK_BLOCKS) throw new HttpError(413, `Spec too long (${MAX_TASK_BLOCKS} blocks max)`)
+  if (countBlocks(blocks) > MAX_TASK_BLOCKS) throw new HttpError(413, `Spec too long (${MAX_TASK_BLOCKS} blocks max)`)
   return { title: (title ?? '').trim().slice(0, 200), input: JSON.stringify([...lead, ...blocks]) }
 }
 

@@ -191,8 +191,24 @@ Use `"status":"failed"` with a summary of what blocked you if you could not comp
 ## Create follow-up tasks
 
 When the user asks you to create a specdrop task (or the work turns up something that deserves its own spec), add it to
-the same project as the task you were given. `text` is Markdown: `#` headings, `- [ ]` checklists, `-` / `1.` lists,
-`>` quotes and fenced code become editor blocks; other lines become paragraphs (no inline formatting or links).
+the same project as the task you were given. `text` is Markdown (CommonMark + GitHub tables, task lists and
+strikethrough), turned into editor blocks:
+
+| Write | Becomes |
+|---|---|
+| `#` / `##` / `###` headings (`####`+ count as `###`) | headings |
+| lines separated by a blank line | paragraphs; lines without a blank line between them join into one (end a line with two spaces or `\` to break it) |
+| `- item`, `1. item`, `- [ ] step` / `- [x] done` | bullet, numbered and checklist items; indent 2+ spaces to nest |
+| `> text` | quote |
+| fenced code (```` ```lang ```` or `~~~`) | code block |
+| `\| a \| b \|` + a `\|---\|---\|` line | table (first row is the header) |
+| `![alt](https://…)` alone on a line | image (http(s) or `/files/…` URLs) |
+| `---` | divider |
+| `**bold**`, `*italic*` / `_italic_`, `~~strike~~`, `` `code` `` | inline styles (nest them: `**see [docs](https://…)**`) |
+| `[text](https://…)`, `<https://…>`, bare `https://…` | links (http(s), `mailto:` or a `/path` on the host; other links keep only their text) |
+
+Write plain Markdown, not HTML (raw tags stay as text) and not JSON-escaped text: build the request body with `jq`
+(below) so newlines, quotes and backticks survive. Escape a literal `*`, `_`, `` ` `` or `|` with `\`.
 
 Lay the spec out in several blocks, organized the way a person would write it, never as one long paragraph: a `##` heading
 per section, one idea per paragraph or list item, one `- [ ]` item per step that can be checked off, commands and snippets
@@ -321,8 +337,8 @@ Edges:
 ] } }
 ```
 
-- A node has a `label`, optional `content` (its notes as Markdown: headings, lists, checklists, quotes, code; no inline
-  formatting or links) and `children`. Up to 500 nodes, 8 levels deep.
+- A node has a `label`, optional `content` (its notes as Markdown, same rules as a task's `text`: headings, lists,
+  checklists, quotes, code, tables, bold/italic/code and links) and `children`. Up to 500 nodes, 8 levels deep.
 - Keep labels short (a few words) and put the detail in `content`: the author picks nodes to turn into tasks, and a node's
   notes and branch go into that task.
 

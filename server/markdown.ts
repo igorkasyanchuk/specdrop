@@ -82,7 +82,7 @@ export type Task = {
 function inline(content: Inline[] | undefined, base: string): string {
   if (!Array.isArray(content)) return ''
   return content.map((c) => {
-    if (c.type === 'link') return `[${inline(c.content, base)}](${c.href})`
+    if (c.type === 'link') return `[${inline(c.content, base)}](${c.href?.startsWith('/') ? base + c.href : c.href})`
     if (c.type === 'mention') {
       const title = `@${String(c.props?.title || 'task').replace(/[\\[\]]/g, '\\$&')}`
       return c.props?.id ? `[${title}](${base}/t/${c.props.id})` : title
@@ -147,12 +147,13 @@ function block(b: Block, depth: number, n: number, base: string): string {
     case 'numberedListItem': out = `${pad}${n}. ${text}`; break
     case 'checkListItem': out = `${pad}- [${p.checked ? 'x' : ' '}] ${text}`; break
     case 'quote': out = `> ${text}`; break
+    case 'divider': out = '---'; break
     case 'codeBlock': out = '```' + (p.language ?? '') + '\n' + text + '\n```'; break
     case 'image': out = `![${p.caption || p.name || 'image'}](${url})`; break
     case 'file': case 'video': case 'audio': out = `Attachment: [${p.name || 'file'}](${url})${p.caption ? ` — ${p.caption}` : ''}`; break
     case 'table': {
       const rows = ((b.content as any)?.rows ?? []).map((r: any) =>
-        '| ' + r.cells.map((c: any) => inline(Array.isArray(c) ? c : c.content, base)).join(' | ') + ' |')
+        '| ' + r.cells.map((c: any) => inline(Array.isArray(c) ? c : c.content, base).replace(/\|/g, '\\|')).join(' | ') + ' |')
       if (rows.length) rows.splice(1, 0, '|' + ' --- |'.repeat(rows[0].split(' | ').length))
       out = rows.join('\n'); break
     }
@@ -195,32 +196,105 @@ export function blocksToMarkdown(blocks: Block[], base = ''): string {
   return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
-// Agent-written Markdown → BlockNote blocks for tasks created over the API: headings, lists, checklists, fenced code,
-// quotes; everything else is a plain paragraph per line.
-// ponytail: line-based, no inline styles, links or nesting; use BlockNote's parser client-side if agents need more
+// Agent Markdown → editor inline content: **bold**, *italic*, ~~strike~~, `code`, [links](https://…), bare and <https://…> URLs, \escapes.
+// Spans are capped at 500 chars so an unclosed marker can't make parsing quadratic.
+// Link targets must be http(s), mailto: or a site path: block JSON reaches the editor, which renders them.
+const INLINE = /\\([\\`*_~[\]()#>!|{}.+-])|`([^`]{1,500})`|!?\[([^\]]{0,500})\]\(\s*<?((?:[^\s()<>]|\([^\s()]*\))+)>?(?:\s+"[^"]*")?\s*\)|\*\*(.{1,500}?)\*\*|__(.{1,500}?)__|~~(.{1,500}?)~~|\*(?!\s)(.{1,500}?)\*|(?<!\w)_(?!\s)(.{1,500}?)_(?!\w)|<(https?:\/\/[^\s>]+)>|(https?:\/\/[^\s<]*[^\s<.,:;!?"')\]*_~])/g
+const safeHref = (u: string) => /^(https?:\/\/|mailto:|\/(?![\/\\]))/i.test(u) ? u : ''
+function inlineMd(s: string, styles: Record<string, true> = {}): Inline[] {
+  const out: Inline[] = []
+  const text = (t: string, st = styles) => {
+    const prev = out[out.length - 1]
+    if (!t) return
+    if (prev?.type === 'text' && JSON.stringify(prev.styles) === JSON.stringify(st)) prev.text += t
+    else out.push({ type: 'text', text: t, styles: { ...st } })
+  }
+  let last = 0
+  for (const m of s.matchAll(INLINE)) {
+    text(s.slice(last, m.index))
+    last = m.index + m[0].length
+    const [, esc, code, label, href, b1, b2, strike, i1, i2, auto = m[11]] = m
+    if (esc) text(esc)
+    else if (code) text(code, { ...styles, code: true })
+    else if (href !== undefined) {
+      const content = inlineMd(label || href, styles).flatMap((c) => c.type === 'link' ? c.content ?? [] : [c])
+      if (safeHref(href)) out.push({ type: 'link', href, content })
+      else for (const c of content) text(c.text!, c.styles as Record<string, true>)
+    } else if (auto) out.push({ type: 'link', href: auto, content: [{ type: 'text', text: auto, styles: { ...styles } }] })
+    else {
+      const style = b1 || b2 ? 'bold' : strike ? 'strike' : 'italic'
+      for (const c of inlineMd(b1 || b2 || strike || i1 || i2, { ...styles, [style]: true })) {
+        if (c.type === 'text') text(c.text!, c.styles as Record<string, true>)
+        else out.push(c)
+      }
+    }
+  }
+  text(s.slice(last))
+  return out
+}
+
+const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim())
+
+// what MAX_TASK_BLOCKS caps: every block, nested ones and table cells included
+export const countBlocks = (bs: Block[]): number => bs.reduce((n, b) =>
+  n + 1 + countBlocks(b.children ?? []) + ((b.content as any)?.rows ?? []).reduce((k: number, r: any) => k + (r.cells?.length ?? 0), 0), 0)
+
+// Agent-written Markdown (CommonMark + GFM tables, task lists and strikethrough) → BlockNote blocks for tasks created over
+// the API: headings, paragraphs (wrapped lines join), lists nested by indent, checklists, quotes, fenced code, tables,
+// images (http(s) or /files/), --- dividers and inline styles/links. Raw HTML stays text.
+// ponytail: line-based, not a full CommonMark parser (no setext headings, reference links or multi-paragraph list items)
 export function markdownToBlocks(md: string): Block[] {
   const blocks: Block[] = []
-  const para = (type: string, text: string, props: Record<string, unknown> = {}) =>
-    blocks.push({ type, props, content: text ? [{ type: 'text', text, styles: {} }] : [], children: [] })
-  const lines = md.replace(/\r/g, '').split('\n')
+  const raw = new Map<Block, string>()
+  let list: { indent: number; b: Block }[] = []
+  let open = null as Block | null // the paragraph, quote or list item that wrapped lines continue
+  // a line ending in two spaces or \ breaks the line; otherwise wrapped lines join with a space
+  const join = (b: Block, t: string, sep = ' ') => { const p = raw.get(b)!; raw.set(b, /( {2,}|\\)$/.test(p) ? p.replace(/( +|\\)$/, '') + '\n' + t : p + (p.endsWith('\n') ? '' : sep) + t) }
+  const add = (type: string, text: string | null, props: Record<string, unknown> = {}, indent = -1) => {
+    const b: Block = { type, props, children: [] }
+    if (text !== null) raw.set(b, text)
+    while (list.length && list[list.length - 1].indent >= indent) list.pop()
+    if (indent >= 0 && list.length) list[list.length - 1].b.children!.push(b)
+    else blocks.push(b)
+    if (indent >= 0) list.push({ indent, b })
+    else list = []
+    open = type === 'paragraph' || type === 'quote' || /ListItem$/.test(type) ? b : null
+    return b
+  }
+  const lines = md.replace(/\r/g, '').replace(/\t/g, '    ').split('\n')
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i]
-    const fence = l.match(/^```\s*([\w+-]*)/)
+    const indent = l.match(/^ */)![0].length
+    const fence = l.match(/^\s*(`{3,}|~{3,})\s*([\w+-]*)\s*$/)
+    let m
     if (fence) {
       const code: string[] = []
-      while (++i < lines.length && !lines[i].startsWith('```')) code.push(lines[i])
-      para('codeBlock', code.join('\n'), { language: fence[1] || 'text' })
-      continue
-    }
-    let m
-    if (!l.trim()) continue
-    else if ((m = l.match(/^(#{1,6})\s+(.*)/))) para('heading', m[2], { level: Math.min(3, m[1].length) })
-    else if ((m = l.match(/^\s*[-*]\s+\[([ xX])\]\s*(.*)/))) para('checkListItem', m[2], { checked: m[1] !== ' ' })
-    else if ((m = l.match(/^\s*[-*]\s+(.*)/))) para('bulletListItem', m[1])
-    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))) para('numberedListItem', m[1])
-    else if ((m = l.match(/^>\s?(.*)/))) para('quote', m[1])
-    else para('paragraph', l)
+      while (++i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i].slice(Math.min(indent, lines[i].match(/^ */)![0].length)))
+      const b = add('codeBlock', null, { language: fence[2] || 'text' })
+      b.content = code.length ? [{ type: 'text', text: code.join('\n'), styles: {} }] : []
+    } else if (!l.trim()) open = null
+    else if (/^ {0,3}([-*_])( *\1){2,} *$/.test(l)) add('divider', null)
+    else if ((m = l.match(/^ {0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/))) add('heading', m[2], { level: Math.min(3, m[1].length) })
+    else if ((m = l.match(/^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\](?:\s+|$)(.*)/))) add('checkListItem', m[2], { checked: m[1] !== ' ' }, indent)
+    else if ((m = l.match(/^\s*[-*+]\s+(.*)/))) add('bulletListItem', m[1], {}, indent)
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))) add('numberedListItem', m[1], {}, indent)
+    else if ((m = l.match(/^ {0,3}>\s?(.*)/))) {
+      if (open?.type === 'quote') join(open, m[1], m[1].trim() ? ' ' : '\n')
+      else add('quote', m[1])
+    } else if ((m = l.match(/^\s*!\[([^\]]*)\]\(\s*<?((?:https?:\/\/|\/files\/)[^\s)>]+)>?\s*\)\s*$/))) add('image', null, { url: m[2], name: m[1], caption: m[1] })
+    else if (l.includes('|') && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1] ?? '') && cells(lines[i + 1]).length === cells(l).length) {
+      const rows = [cells(l)]
+      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) rows.push(cells(lines[i]))
+      i--
+      const width = rows[0].length
+      const b = add('table', null)
+      b.content = { type: 'tableContent', headerRows: 1, rows: rows.map((r) => ({
+        cells: Array.from({ length: width }, (_, k) => ({ type: 'tableCell', content: inlineMd(r[k] ?? '') })),
+      })) } as Block['content']
+    } else if (open) join(open, l.trimStart())
+    else add('paragraph', l.trimStart(), {}, list.length && indent > 0 ? indent : -1)
   }
+  for (const [b, t] of raw) b.content = inlineMd(t.trim())
   return blocks
 }
 
@@ -321,6 +395,7 @@ export function taskToMarkdown(task: Task, runs: Run[], base: string, context = 
       'Opened pull requests: one `link` per PR. Pushed commits: a `link` to each commit (or the compare view when there are many). Nothing opened or pushed: no such link.',
     '', `Asked to create another task (follow-up)? \`curl -s -X POST ${api}/tasks -H 'content-type: application/json' -d '{"title":"...","text":"Markdown spec"}'\` adds a draft to this task's project, linked to this task, and returns \`{"id","url"}\`. ` +
       'Write `text` in blocks, not one long paragraph: `##` sections (Goal, Context, Steps as a `- [ ]` checklist, How to verify), one idea per paragraph or list item. ' +
+      '`text` is Markdown (GitHub flavour: nested lists, tables, fenced code, **bold**, `code`, [links](https://…)); build the JSON with `jq --rawfile` so it stays intact. ' +
       `Attach a screenshot or file to that draft: \`curl -s -X POST ${base}/api/tasks/<new id>/attachments -F file=@shot.png -F caption="..."\` ` +
       '(or JSON `{"url":"https://...","caption":"..."}` to link a file hosted elsewhere).',
     '', 'Default limits (the server may differ): JSON bodies up to 1 MB, files up to 10 MB, videos up to 50 MB; `413` = too large, `409` = task has too many runs or items.',

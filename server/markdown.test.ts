@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import assert from 'node:assert/strict'
-import { blocksToMarkdown, diagramToText, markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
+import { blocksToMarkdown, countBlocks, diagramToText, markdownToBlocks, normalizeDiagram, taskToMarkdown } from './markdown.ts'
 
 const t = (text: string, styles = {}) => ({ type: 'text', text, styles })
 
@@ -162,6 +162,87 @@ test('markdownToBlocks: agent Markdown round-trips through the editor format', (
   expect(markdownToBlocks('#### deep')[0].props).toEqual({ level: 3 })
   expect(markdownToBlocks('```\n```')[0].content).toEqual([])
   expect(markdownToBlocks('')).toEqual([])
+})
+
+test('markdownToBlocks: inline styles, links, nesting, tables, wrapped lines', () => {
+  const md = [
+    '## 7. Hide *tagged* workspaces ##',
+    '- **What the user gets:** tag `private` ones, see [docs](https://x.dev/a_b) or https://github.com/o/r/pull/1.',
+    '  - nested _item_ with ~~old~~ and \\*stars\\*',
+    '    1. deeper',
+    '- [bad](javascript:alert(1)) [rel](/t/abc) <https://a.b> **bold [in](https://l)**',
+    '',
+    'first line',
+    'wrapped  ',
+    'broken',
+    '',
+    '> quote one',
+    '> still one',
+    '',
+    '---',
+    '![shot](https://i.dev/s.png)',
+    '| A | B |',
+    '|:--|--:|',
+    '| **x** | a \\| b |',
+    '| only |',
+    '~~~js',
+    '  x',
+    '~~~',
+    '  indented para',
+  ].join('\n')
+  const b = markdownToBlocks(md)
+  expect(b.map((x) => x.type)).toEqual(['heading', 'bulletListItem', 'bulletListItem', 'paragraph', 'quote', 'divider', 'image', 'table', 'codeBlock', 'paragraph'])
+  expect(b[0].content).toEqual([{ type: 'text', text: '7. Hide ', styles: {} }, { type: 'text', text: 'tagged', styles: { italic: true } }, { type: 'text', text: ' workspaces', styles: {} }])
+  expect(b[1].content).toEqual([
+    { type: 'text', text: 'What the user gets:', styles: { bold: true } },
+    { type: 'text', text: ' tag ', styles: {} },
+    { type: 'text', text: 'private', styles: { code: true } },
+    { type: 'text', text: ' ones, see ', styles: {} },
+    { type: 'link', href: 'https://x.dev/a_b', content: [{ type: 'text', text: 'docs', styles: {} }] },
+    { type: 'text', text: ' or ', styles: {} },
+    { type: 'link', href: 'https://github.com/o/r/pull/1', content: [{ type: 'text', text: 'https://github.com/o/r/pull/1', styles: {} }] },
+    { type: 'text', text: '.', styles: {} },
+  ])
+  const nested = b[1].children![0]
+  expect(nested.content).toEqual([
+    { type: 'text', text: 'nested ', styles: {} }, { type: 'text', text: 'item', styles: { italic: true } },
+    { type: 'text', text: ' with ', styles: {} }, { type: 'text', text: 'old', styles: { strike: true } },
+    { type: 'text', text: ' and *stars*', styles: {} },
+  ])
+  expect(nested.children!.map((x) => x.type)).toEqual(['numberedListItem'])
+  expect(b[2].content).toEqual([
+    { type: 'text', text: 'bad ', styles: {} },
+    { type: 'link', href: '/t/abc', content: [{ type: 'text', text: 'rel', styles: {} }] },
+    { type: 'text', text: ' ', styles: {} },
+    { type: 'link', href: 'https://a.b', content: [{ type: 'text', text: 'https://a.b', styles: {} }] },
+    { type: 'text', text: ' ', styles: {} },
+    { type: 'text', text: 'bold ', styles: { bold: true } },
+    { type: 'link', href: 'https://l', content: [{ type: 'text', text: 'in', styles: { bold: true } }] },
+  ])
+  expect(b[3].content).toEqual([{ type: 'text', text: 'first line wrapped\nbroken', styles: {} }])
+  expect(b[4].content).toEqual([{ type: 'text', text: 'quote one still one', styles: {} }])
+  expect(b[6].props).toEqual({ url: 'https://i.dev/s.png', name: 'shot', caption: 'shot' })
+  const rows = (b[7].content as any).rows
+  expect(rows.length).toBe(3)
+  expect(rows[1].cells[0].content).toEqual([{ type: 'text', text: 'x', styles: { bold: true } }])
+  expect(rows[1].cells[1].content).toEqual([{ type: 'text', text: 'a | b', styles: {} }])
+  expect(rows[2].cells[1]).toEqual({ type: 'tableCell', content: [] })
+  expect(b[8]).toMatchObject({ props: { language: 'js' }, content: [{ text: '  x' }] })
+  expect(markdownToBlocks('![x](javascript:1)')[0].type).toBe('paragraph')
+  expect(markdownToBlocks('[a](/\\evil.x)')[0].content).toEqual([{ type: 'text', text: 'a', styles: {} }])
+  expect(markdownToBlocks('~~~not a fence~~~ x\nnext').map((x) => x.type)).toEqual(['paragraph'])
+  expect(markdownToBlocks('- [x](https://a.com) docs')[0].type).toBe('bulletListItem')
+  expect(markdownToBlocks('Use a | b to pipe\n---').map((x) => x.type)).toEqual(['paragraph', 'divider'])
+  expect(blocksToMarkdown(markdownToBlocks('see [log](/files/a/b.txt)'), 'https://h')).toBe('see [log](https://h/files/a/b.txt)')
+  expect(blocksToMarkdown(markdownToBlocks('| a \\| b | c |\n|-|-|'))).toBe('| a \\| b | c |\n| --- | --- |')
+  expect(countBlocks(markdownToBlocks('- a\n  - b\n\n| x | y |\n|-|-|\n| 1 | 2 |'))).toBe(7)
+  const t0 = Date.now()
+  markdownToBlocks('_a '.repeat(40000) + '[' .repeat(40000))
+  expect(Date.now() - t0).toBeLessThan(1000)
+  const back = blocksToMarkdown(b, 'https://h')
+  expect(back).toContain('- **What the user gets:** tag `private` ones, see [docs](https://x.dev/a_b)')
+  expect(back).toContain('  - nested _item_ with ~~old~~ and *stars*\n    1. deeper')
+  expect(back).toContain('---\n\n![shot](https://i.dev/s.png)\n\n| A | B |\n| --- | --- |\n| **x** | a \\| b |')
 })
 
 test('a sketch over a photo says so', () => {
