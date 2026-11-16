@@ -4,7 +4,7 @@ import { DATE_FORMATS, api, createTask, duplicateTask, duration, fmtDate, getDat
 import type { DateFormat } from './api.ts'
 import { MeContext, Shell } from './shell.tsx'
 import {
-  ConfirmDialog, CopyButton, ErrorPage, Logo, Modal, PasswordDialog, PasswordForm, Popover, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
+  ConfirmDialog, CopyButton, ErrorPage, Logo, Modal, MoveDialog, PasswordDialog, PasswordForm, Popover, ProfileDialog, ProfileForm, STATUSES, SaveState, Status, THEMES,
   TokenPanel, TASK_ARCHIVE, canNotify, chime, fullName, getDebug, getMaximize, getNavAll, getNotify, getQuick, getQuickFill, getSortByName, getSound, getTheme, getWidth, getFontSize, notifyWorks,
   setDebug, setMaximize, setNavAll, setNotify, setQuick, setQuickFill, setSortByName, setSound, setTheme,
   setWidth, setFontSize, useAutosave, useTitle,
@@ -272,6 +272,7 @@ export function ProjectPage({ id }: { id: string }) {
   const [uploadError, setUploadError] = useState('')
   const [over, setOver] = useState(false)
   const [renaming, setRenaming] = useState<Row | null>(null)
+  const [moving, setMoving] = useState<Row | null>(null)
   const upload = async (list: FileList | null) => {
     if (!list?.length || busy) return
     setBusy(true)
@@ -385,6 +386,7 @@ export function ProjectPage({ id }: { id: string }) {
             <Popover label="⋯" title={`Actions: ${r.title || `Untitled ${noun}`}`}>
               <CopyButton label="copy link" text={taskLink(r.id)} title="The task link for your agent: it reads the spec and posts output" />
               <button disabled={busy} onClick={() => duplicate(r)} title="A new draft with this spec and its files, without the runs">duplicate</button>
+              <button onClick={() => setMoving(r)} title="Into another of your projects, with its runs, files and labels">move to…</button>
               {/* ponytail: unarchive goes back to draft; the status before archiving isn't kept */}
               <button onClick={() => (r.status === 'archived' ? setStatus(r, 'draft') : askArchive(r))}>{r.status === 'archived' ? 'unarchive' : 'archive'}</button>
               <button data-key="d" onClick={() => askDelete(r)}>delete</button>
@@ -395,6 +397,8 @@ export function ProjectPage({ id }: { id: string }) {
       {noteDialog}
       {fileDialog}
       {archiveDialog}
+      {moving && <MoveDialog id={moving.id} from={id} onClose={() => setMoving(null)}
+        onMoved={() => setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== moving.id) })} />}
       {renaming && <RenameDialog name={renaming.title} onClose={() => setRenaming(null)} onSave={async (name) => {
         await api(`/api/projects/${id}/files/${renaming.id}`, { method: 'PUT', body: { name } })
         setData((d) => d && { ...d, files: d.files?.map((f) => (f.id === renaming.id ? { ...f, name } : f)) })
@@ -689,7 +693,7 @@ export function Docs() {
         <li><b>public page</b>: turn it on in project settings for a read-only page with the project's notes and brainstorms at its own link (tasks stay private); off stops the link.
           The projects page shows each project's <b>icon</b> (upload one in its settings, or take its website's), how many tasks agents are on, and sorts by last update or name.
           Hover a task in the header bar for its card: project, run time, progress and the agent's latest line.</li>
-        <li><b>duplicate</b> a task (the <b>⋯</b> menu on its page or its row) for a new draft with the same spec and files, without the runs. <b>download .md</b> in the task's <b>⋯</b> menu saves the spec as a Markdown file, for repo docs or other tools.</li>
+        <li><b>duplicate</b> a task (the <b>⋯</b> menu on its page or its row) for a new draft with the same spec and files, without the runs. <b>move to…</b> in the same menu takes it to another of your projects, runs, files and labels included. <b>download .md</b> in the task's <b>⋯</b> menu saves the spec as a Markdown file, for repo docs or other tools.</li>
       </ol>
       <p className="hint"><b>copy share link</b> in a task's <b>⋯</b> menu copies a read-only link (no posting back). Reuse specs with <b>templates</b> (+ new task in a project).{' '}
         <b>columns</b> (the split icon on a task) puts input and output side by side for a task (drag the line between them to resize); your name, password, agent tokens, an OpenRouter API key (stored encrypted, for features to come) and <b>log out everywhere</b>, plus theme, page width (up to full screen), text size, date &amp; time format (EU, US, ISO…), the quick access bar (your in-progress tasks in the header, shaded by the agent’s progress), the chime, desktop notifications, <b>maximize output when a task starts</b>, ← / → across all projects and <b>debug mode</b> (<b>prompt</b> in a task's <b>⋯</b> menu shows exactly what the agent reads) live on <a href="/profile">profile &amp; settings</a> (account menu). <kbd>⌘K</kbd> searches everything (task titles first, then words in specs), lists your last 3 visited tasks first and ends with <b>new note</b> and <b>notes</b>.

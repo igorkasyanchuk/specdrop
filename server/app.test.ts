@@ -1598,3 +1598,35 @@ test('←/→ across projects by name when the projects page sorts by name', asy
   expect(await next('')).toBe(tc)
   expect(await next('&sort=name')).toBe(tb) // Alpha, beta, gamma
 })
+
+test('move: a task goes to another of your projects with its runs and labels (by name); owner only, capped like an insert', async () => {
+  const from = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'from' } })).body.id
+  const to = (await j('POST', '/api/projects', { cookie: kim, body: { title: 'to' } })).body.id
+  const t = (await j('POST', `/api/projects/${from}/tasks`, { cookie: kim, body: { title: 'Mover' } })).body.id
+  await j('PUT', `/api/tasks/${t}`, { cookie: kim, body: { labels: ['Bug'] } })
+  await j('POST', `/api/tasks/${t}/runs`, { body: {} })
+  expect((await j('POST', `/api/tasks/${t}/move`, { cookie: root, body: { project: to } })).status).toBe(404)
+  const rootP = (await j('POST', '/api/projects', { cookie: root, body: {} })).body.id
+  expect((await j('POST', `/api/tasks/${t}/move`, { cookie: kim, body: { project: rootP } })).status).toBe(404)
+  expect((await j('POST', `/api/tasks/${t}/move`, { cookie: kim, body: { project: from } })).status).toBe(400)
+  expect((await j('POST', `/api/tasks/${t}/move`, { cookie: kim, body: { project: to } })).body).toEqual({ ok: true, project: to })
+  const own = (await j('GET', `/api/tasks/${t}`, { cookie: kim })).body
+  expect([own.project.id, own.labels, own.runs.length]).toEqual([to, ['Bug'], 1])
+  expect((await j('GET', `/api/projects/${from}?q=`, { cookie: kim })).body.tasks).toEqual([])
+  const tpl = (await j('POST', '/api/templates', { cookie: kim })).body.id
+  expect((await j('POST', `/api/tasks/${tpl}/move`, { cookie: kim, body: { project: to } })).status).toBe(400)
+  // a full project refuses it, and the task stays where it was, labels too
+  const full = (await j('POST', '/api/projects', { cookie: kim, body: {} })).body.id
+  for (let i = 0; i < 12; i++) await j('POST', `/api/projects/${full}/tasks`, { cookie: kim, body: {} })
+  expect((await j('POST', `/api/tasks/${t}/move`, { cookie: kim, body: { project: full } })).status).toBe(409)
+  expect((await j('GET', `/api/tasks/${t}`, { cookie: kim })).body).toMatchObject({ project: { id: to }, labels: ['Bug'] })
+  // a project out of labels refuses it after the move ran: rolled back, still in `to` with its label
+  const tagged = (await j('POST', '/api/projects', { cookie: kim, body: {} })).body.id
+  for (let i = 0; i < 10; i++) {
+    const x = (await j('POST', `/api/projects/${tagged}/tasks`, { cookie: kim, body: {} })).body.id
+    await j('PUT', `/api/tasks/${x}`, { cookie: kim, body: { labels: Array.from({ length: 20 }, (_, k) => `l${i}-${k}`) } })
+  }
+  expect((await j('POST', `/api/tasks/${t}/move`, { cookie: kim, body: { project: tagged } })).status).toBe(409)
+  expect((await j('GET', `/api/tasks/${t}`, { cookie: kim })).body).toMatchObject({ project: { id: to }, labels: ['Bug'] })
+  expect((await j('GET', `/api/projects/${tagged}?q=`, { cookie: kim })).body.tasks).toHaveLength(10)
+})

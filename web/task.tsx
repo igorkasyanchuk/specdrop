@@ -6,7 +6,7 @@ import { InputEditor } from './editor.tsx'
 import { DiagramView, DiagramViewer } from './diagram.tsx'
 import type { Diagram } from './diagram.tsx'
 import { api, aiPrompt, copy, duplicateTask, duration, fmtDate, fmtTime, shareLink } from './api.ts'
-import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, Popover, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, getMaximize, getNavAll, getSortByName, useAutosave, useLightbox, useVoice } from './ui.tsx'
+import { ConfirmDialog, CopyButton, ErrorBoundary, ErrorPage, Modal, MoveDialog, Popover, STATUSES, SaveState, Status, TASK_ARCHIVE, getDebug, getMaximize, getNavAll, getSortByName, useAutosave, useLightbox, useVoice } from './ui.tsx'
 import { Shell, visitTask } from './shell.tsx'
 import { MindmapItem, Picks } from './mindmap.tsx'
 import type { Pick } from './mindmap.tsx'
@@ -60,7 +60,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
   const [split, setSplit] = useState(() => readSplit(id)) // ≤ 0: input above output
   const [newest, setNewest] = useState(false)
   const [refresh, setRefresh] = useState(0) // bumped after an answer or "mark failed" to reload at once
-  const [confirm, setConfirm] = useState<'archive' | 'rerun' | 'prompt' | 'promote' | null>(null)
+  const [confirm, setConfirm] = useState<'archive' | 'rerun' | 'prompt' | 'promote' | 'move' | null>(null)
   const [copying, setCopying] = useState(false)
   const [picks, setPicks] = useState<Map<string, Pick>>(() => new Map())
   const pickCtx = useMemo(() => ({
@@ -158,6 +158,7 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
           title={unlocked ? 'Lock the spec again' : `The spec is locked while the task is ${task.status.replace('_', ' ')}`}>{unlocked ? 'lock spec' : 'unlock spec'}</button>}
         <a href={`/api/tasks/${id}/md?plain=1`} download={mdFile} title="The spec alone, for repo docs or other tools">download .md</a>
         {owner && !template && <button disabled={copying} onClick={duplicate} title="A new draft with this spec and its files, without the runs">duplicate</button>}
+        {owner && !template && !note && project && <button onClick={() => setConfirm('move')} title="Into another of your projects, with its runs, files and labels">move to…</button>}
         {(!template || note) && task.share_id && <CopyButton label="copy share link" text={shareLink(task.share_id)}
           title={note ? 'A read-only link: people see the note, and can’t change it' : 'A read-only link: people see the spec and output, and can’t post to it'} />}
         {/* an agent reads it when it starts: past the draft, switching it changes nothing */}
@@ -198,6 +199,8 @@ export function TaskPage({ id, template = false, share = false }: { id: string; 
       </header>
       {owner && !template && !share && project && <Labels id={id} value={labels} known={known}
         onChange={(ls) => { setLabels(ls); setKnown((k) => [...new Set([...k, ...ls])].sort((a, b) => a.localeCompare(b))) }} />}
+      {/* crumbs, ← / → and the labels to pick from are the new project's; a reload could drop an edit still saving */}
+      {confirm === 'move' && project && <MoveDialog id={id} from={project.id} onMoved={() => setRefresh((n) => n + 1)} onClose={() => setConfirm(null)} />}
       {confirm === 'archive' && <ConfirmDialog plain title={`archive “${title}”?`} body={TASK_ARCHIVE} action="archive task"
         onConfirm={() => patch({ status: 'archived' }, 0)} onClose={() => setConfirm(null)} />}
       {/* the copy runs inside the confirm click: clipboard writes need one */}

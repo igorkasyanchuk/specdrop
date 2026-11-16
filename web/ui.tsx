@@ -151,6 +151,43 @@ export function ConfirmDialog({ title, body, action, plain, onConfirm, onClose }
   )
 }
 
+// ⋯ → move to…: one of your other projects (archived ones last); the task keeps its runs, files and labels
+export function MoveDialog({ id, from, onMoved, onClose }: { id: string; from: string; onMoved: () => void; onClose: () => void }) {
+  const [projects, setProjects] = useState<{ id: string; title: string; archived: number }[] | null>(null)
+  const [to, setTo] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    api<{ id: string; title: string; archived: number }[]>('/api/projects').then((ps) => {
+      const rest = ps.filter((p) => p.id !== from).sort((a, b) => a.archived - b.archived)
+      setProjects(rest)
+      setTo(rest[0]?.id ?? '')
+    }, (e) => setError((e as Error).message))
+  }, [from])
+  const move = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    try { await api(`/api/tasks/${id}/move`, { method: 'POST', body: { project: to } }); onMoved(); onClose() } catch (err) { setError((err as Error).message); setBusy(false) }
+  }
+  return (
+    <Modal label="Move to project" onClose={() => { if (!busy) onClose() }}>
+      <form onSubmit={move}>
+        <p className="confirm-title plain">move to project</p>
+        {projects && (projects.length
+          ? <select className="field" autoFocus aria-label="Project" value={to} onChange={(e) => setTo(e.target.value)}>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.title || 'Untitled project'}{p.archived ? ' (archived)' : ''}</option>)}
+            </select>
+          : <p className="confirm-body">no other projects yet.</p>)}
+        {error && <p className="error">{error}</p>}
+        <div className="confirm-actions">
+          <button type="button" onClick={onClose}>cancel</button>
+          <button className="primary" disabled={busy || !to}>{busy ? 'moving…' : 'move'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 // Button + dropdown panel; closes on outside click and Esc.
 export function Popover({ label, title, className = '', onToggle, children }: {
   label: ReactNode; title?: string; className?: string; onToggle?: (open: boolean) => void; children: ReactNode

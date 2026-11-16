@@ -76,6 +76,7 @@ const OWNER_ROUTES: [string, string, unknown?][] = [
   ['PUT', `/api/tasks/${PNOTE}`, { title: 'pwned' }], ['GET', `/api/tasks/${PNOTE}`], ['POST', '/api/notes', { title: 'planted', project: P }],
   ['POST', `/api/tasks/${T}/snippets`, { ids: [TPL] }], ['POST', `/api/tasks/${MT}/snippets`, { ids: [TPL] }],
   ['POST', `/api/tasks/${T}/promote`, { picks: [{ item: M }] }],
+  ['POST', `/api/tasks/${T}/move`, { project: MP }], ['POST', `/api/tasks/${MT}/move`, { project: P }],
   ['POST', `/api/tasks/${T}/duplicate`], ['POST', `/api/tasks/${TPL}/duplicate`], ['POST', `/api/projects/${P}/archive-done`, { brainstorm: false }],
   ['POST', `/api/tasks/${T}/runs/${R}/items/${Q}/answer`, { text: 'pwned' }], ['POST', `/api/tasks/${T}/runs/${R}/comments`, { text: 'pwned' }],
   ['PUT', `/api/tasks/${T}/runs/${R}/items/${M}`, { text: 'pwned' }], ['DELETE', `/api/tasks/${T}/runs/${R}/items/${M}`],

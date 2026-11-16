@@ -853,6 +853,29 @@ app.post('/api/tasks/:id/duplicate', auth, (c) => {
   return c.json({ id, url: `${baseUrl(c)}/t/${id}` })
 })
 
+// into another of your projects, with its runs, files and labels (by name: labels are per project)
+app.post('/api/tasks/:id/move', auth, async (c) => {
+  const t = owned<any>(c, 'tasks', c.req.param('id')!)
+  const { project } = await json<{ project?: unknown }>(c)
+  if (!t.project_id) return c.json({ error: 'Templates and notes have no project' }, 400)
+  const p = owned<any>(c, 'projects', String(project ?? ''))
+  if (p.id === t.project_id) return c.json({ error: 'Already in that project' }, 400)
+  const names = taskLabels(t.id)
+  db.exec('begin')
+  try {
+    const info = db.prepare('update tasks set project_id = ?, updated_at = ? where id = ? and (select count(*) from tasks where project_id = ?) < ?')
+      .run(p.id, now(), t.id, p.id, MAX_PROJECT_TASKS)
+    if (!info.changes) throw new HttpError(409, `Task limit reached (${MAX_PROJECT_TASKS} per project)`)
+    setLabels({ id: t.id, project_id: p.id }, names)
+    db.prepare('update projects set updated_at = ? where id in (?, ?)').run(now(), p.id, t.project_id)
+    db.exec('commit')
+  } catch (e) {
+    try { db.exec('rollback') } catch {} // SQLite may have rolled back already (disk full, I/O): keep the first error
+    throw e
+  }
+  return c.json({ ok: true, project: p.id })
+})
+
 app.delete('/api/tasks/:id', auth, (c) => {
   const t = owned<any>(c, 'tasks', c.req.param('id')!)
   db.prepare('delete from tasks where id = ?').run(t.id)
