@@ -1,10 +1,39 @@
 # specdrop
 
-Write a task spec like a Notion page — text, checklists, links, attachments, diagrams — get a link, hand it to your AI agent. The agent reads the spec from the link and posts its results (logs, write-ups, files, PR links, diagrams, HTML reports) back into the task's **Output**.
+Task specs for AI coding agents. If you hand work to Claude Code, Codex or Cursor, write the task in specdrop instead of a chat prompt: a Notion-like page with text, checklists, attachments, diagrams and wireframes. Share its link with the agent; the agent reads the spec from the link and posts its results back into the task: progress logs, a write-up, PR links, files, diagrams, HTML prototypes.
+
+![A task in specdrop: the spec on the left, the agent's run on the right](docs/task.png)
 
 ```
 you: write spec ──► specdrop link ──► AI agent (specdrop skill) ──► results in Output
 ```
+
+## Why
+
+- **A spec as a link, not a chat prompt.** The task lives in one place you can edit, reuse and hand to any agent or computer. Reruns see the previous runs.
+- **The agent posts results back.** Logs with progress, a Markdown write-up, PR and commit links, files and screenshots land in the task's Output, and the agent can ask you a question there and wait for the answer.
+- **Visual specs agents can read.** Flowcharts, architecture and ER diagrams, wireframes and sketches reach the agent as structured text plus a PNG.
+- **Self-hosted and small.** One container, SQLite, no external services required. MIT licensed.
+
+![A wireframe block in a spec](docs/wireframe.png)
+
+## Quick start
+
+```bash
+git clone https://github.com/igorkasyanchuk/specdrop && cd specdrop
+docker build -t specdrop .
+docker run -p 3000:3000 -v specdrop-data:/data -e ADMIN_PASSWORD=change-me specdrop
+```
+
+Open http://localhost:3000, sign in as `admin` / `change-me`, create a project and a task. Then install the agent skill (Claude Code, Codex, Cursor) from your server:
+
+```bash
+curl -fsSL http://localhost:3000/install.sh | sh
+```
+
+and tell your agent: *"Use the specdrop skill to do this task: http://localhost:3000/t/…"* (the task's **Copy prompt for AI** button copies exactly that). Deploying for real: see [Run](#run).
+
+![A project's task list](docs/project.png)
 
 ## Features
 
@@ -160,6 +189,12 @@ npm test && npm run typecheck
 ```
 
 Node ≥ 22.18 (uses built-in `node:sqlite` and TypeScript type stripping — no build step for the server).
+
+## More from the author
+
+- [prunto](https://github.com/igorkasyanchuk/prunto): self-hosted image host so AI agents can put screenshots in PRs.
+- [artifacto](https://github.com/igorkasyanchuk/artifacto): drop an HTML file, get a link with comments your agent can read.
+- All projects: [igorkasyanchuk.com](https://www.igorkasyanchuk.com/)
 
 ## License
 
