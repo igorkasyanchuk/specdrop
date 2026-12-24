@@ -8,6 +8,12 @@ Task specs for AI coding agents. If you hand work to Claude Code, Codex or Curso
 you: write spec ──► specdrop link ──► AI agent (specdrop skill) ──► results in Output
 ```
 
+![specdrop demo: open a task spec, the agent posts progress and a result back into the task's Output](docs/demo.gif)
+
+| Tasks | Spec | Agent result |
+|---|---|---|
+| ![Project page with a list of tasks and their status](docs/task-list.png) | ![Task spec in the block editor with a checklist](docs/spec-editor.png) | ![Agent's run in the task's Output: progress log, write-up and PR link](docs/agent-result.png) |
+
 ## Why
 
 - **A spec as a link, not a chat prompt.** The task lives in one place you can edit, reuse and hand to any agent or computer. Reruns see the previous runs.
